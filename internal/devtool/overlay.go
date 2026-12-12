@@ -26,7 +26,9 @@ type overlay struct {
 	dir  string // <cache>/live/<hash of root>
 	// inTree writes the registration files into the packages instead,
 	// for a module whose builds don't honour GOFLAGS' overlay: vuka's go
-	// shim builds with an overlay of its own.
+	// shim builds with an overlay of its own; or for a project that
+	// already commits them, which a mix of the two would break: a plain
+	// build would register only some packages' templates.
 	inTree bool
 }
 
@@ -36,7 +38,7 @@ func newOverlay(root string) *overlay {
 		base = os.TempDir()
 	}
 	sum := sha256.Sum256([]byte(root))
-	return &overlay{root: root, dir: filepath.Join(base, "live", hex.EncodeToString(sum[:6])), inTree: usesVuka(root)}
+	return &overlay{root: root, dir: filepath.Join(base, "live", hex.EncodeToString(sum[:6])), inTree: usesVuka(root) || committed(root)}
 }
 
 // usesVuka reports whether the module requires vuka, whose go shim
@@ -44,6 +46,30 @@ func newOverlay(root string) *overlay {
 func usesVuka(root string) bool {
 	b, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	return err == nil && strings.Contains(string(b), "github.com/vuka-lang/vuka/")
+}
+
+// committed reports whether the module holds registration files live
+// wrote: the project keeps them in its packages.
+func committed(root string) bool {
+	found := false
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || found {
+			return filepath.SkipDir
+		}
+		if d.IsDir() {
+			n := d.Name()
+			if p != root && (strings.HasPrefix(n, ".") || n == "vendor" || n == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), "zz_live_register") && strings.HasSuffix(p, ".go") && ours(p) {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 // generatedHeader starts every registration file live writes.

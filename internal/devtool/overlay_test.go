@@ -215,3 +215,21 @@ func TestScanPublic(t *testing.T) {
 		t.Fatalf("registered by hand: %+v", units)
 	}
 }
+
+// A project that commits registration files keeps getting them in-tree,
+// so a plain build never registers only some packages' templates.
+func TestOverlayCommitted(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	write(t, root, map[string]string{
+		"go.mod":                   "module example.com/app\n",
+		"mine/zz_live_register.go": "package mine\n\n// hand-written\n",
+	})
+	if newOverlay(root).inTree {
+		t.Fatal("a hand-written file made it in-tree")
+	}
+	write(t, root, map[string]string{"cards/zz_live_register.go": generatedHeader + "\n\npackage cards\n"})
+	if !newOverlay(root).inTree {
+		t.Fatal("committed registration files aren't kept in-tree")
+	}
+}
