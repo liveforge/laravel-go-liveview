@@ -79,6 +79,9 @@ func importEdit(text, line string) map[string]any {
 	return map[string]any{"range": rng{p, p}, "newText": "<script setup>\n  " + line + "\n</script>\n\n"}
 }
 
+// builtin are the tags the engine provides, used without an import.
+var builtin = map[string]bool{"Suspense": true}
+
 // diagnoseImports reports <x-…> tags, component tags no import names,
 // and imports no tag uses.
 func (s *lsp) diagnoseImports(uri, text string) []diag {
@@ -104,7 +107,7 @@ func (s *lsp) diagnoseImports(uri, text string) []diag {
 			continue
 		}
 		used[t.name] = true
-		if _, ok := byName[t.name]; ok || own != nil && own.Name == t.name || !isComponentName(t.name) {
+		if _, ok := byName[t.name]; ok || own != nil && own.Name == t.name || !isComponentName(t.name) || builtin[t.name] {
 			continue
 		}
 		msg := fmt.Sprintf("<%s> is not imported", t.name)
