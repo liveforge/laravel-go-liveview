@@ -470,6 +470,10 @@ laravel live:dev
   you. There are no `live.Register` lines and no generated files. It also
   rebuilds when a `.go` file under `resources/` changes, and Ctrl+C stops
   both the dev server and your app.
+- `laravel dev` runs the app's `npm run dev` (Vite, for islands and
+  component scripts). Without the laravel CLI, live:dev runs it itself
+  when `package.json` has a `dev` script and no Vite dev server answers at
+  `public/hot`; Ctrl+C stops it too.
   Everything `laravel dev` starts (air, a queue worker) builds with the
   components registered, so `.air.toml` needs nothing.
 - In a module that requires vuka, whose `go` shim builds with an overlay
@@ -477,7 +481,17 @@ laravel live:dev
   `zz_live_register.go` files in the packages instead. Commit them: any
   build, `air` and `go test` included, then registers the components.
 - `laravel live:build -o bin/app` is `go build` with the same
-  registration, for the binary you deploy.
+  registration, for the binary you deploy. It runs `npm run build` first
+  (`-no-assets` skips it), so a `public/` package that embeds the build
+  (`//go:embed all:*`) carries the current assets. Pass that FS as
+  `Config.Public` and the binary needs neither `public/` nor Node on the
+  server. Started without a `public/` directory, it writes the embedded
+  manifest there, so the framework's own `{{vite}}` (Inertia's pages)
+  finds it too; the files are served from the embed:
+
+  ```go
+  livelaravel.New(livelaravel.Config{Templates: resources.Views, Vite: true, Public: public.FS()})
+  ```
 - Pages are ordinary framework routes, so `.Name`, `.Middleware` and
   `route:list` work, and pages and events run through the web middleware.
   Inside `route.Prefix` or `route.Group`, use
@@ -688,6 +702,32 @@ func (p *Users) HandleParams(u *url.URL) { p.Page, _ = strconv.Atoi(u.Query().Ge
   browser's behaviour.
 - While a navigate takes over 150 ms, `<html>` has the `lv-navigating`
   class and a 2px `.lv-progress` bar shows.
+
+### Page transitions
+
+A navigation fades the page out and the next one in. Name another
+transition with `lv-transition`, on the page's top element or anything
+around it in the layout, and write its classes as for Vue's
+`<Transition>`:
+
+```html
+<main lv-transition="slide">…</main>
+
+<style>
+  .slide-enter-active, .slide-leave-active { transition: all .2s ease }
+  .slide-enter-from { opacity: 0; transform: translateX(16px) }
+  .slide-leave-to { opacity: 0; transform: translateX(-16px) }
+</style>
+```
+
+- The classes are `NAME-leave-from`, `-active`, `-to` on the old page while
+  the next one loads, then `NAME-enter-from`, `-active`, `-to` on the new.
+- JavaScript hooks instead of classes:
+  `Live.transition("slide", { leave(el, done) { … }, enter(el, done) { … } })`
+  (or return a promise).
+- `lv-transition="none"` turns it off. The default, `lv-page`, is off when
+  the user prefers reduced motion; restyle it with `.lv-page-enter-active`
+  and the rest.
 
 ## Loading after the first paint
 
