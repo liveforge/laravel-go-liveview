@@ -216,20 +216,24 @@ func TestScanPublic(t *testing.T) {
 	}
 }
 
-// A project that commits registration files keeps getting them in-tree,
-// so a plain build never registers only some packages' templates.
-func TestOverlayCommitted(t *testing.T) {
+// Outside vuka, registration files an in-tree run left in the packages
+// are removed: the overlay carries them, at build time only.
+func TestOverlayRemovesInTree(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	write(t, root, map[string]string{
-		"go.mod":                   "module example.com/app\n",
-		"mine/zz_live_register.go": "package mine\n\n// hand-written\n",
+		"go.mod":                    "module example.com/app\n",
+		"mine/zz_live_register.go":  "package mine\n\n// hand-written\n",
+		"cards/zz_live_register.go": generatedHeader + "\n\npackage cards\n",
 	})
-	if newOverlay(root).inTree {
-		t.Fatal("a hand-written file made it in-tree")
+	o := newOverlay(root)
+	if _, err := o.refresh(); err != nil {
+		t.Fatal(err)
 	}
-	write(t, root, map[string]string{"cards/zz_live_register.go": generatedHeader + "\n\npackage cards\n"})
-	if !newOverlay(root).inTree {
-		t.Fatal("committed registration files aren't kept in-tree")
+	if _, err := os.Stat(filepath.Join(root, "cards", "zz_live_register.go")); err == nil {
+		t.Fatal("the generated file stayed in the package")
+	}
+	if _, err := os.Stat(filepath.Join(root, "mine", "zz_live_register.go")); err != nil {
+		t.Fatal("the project's own file was removed")
 	}
 }
