@@ -190,3 +190,28 @@ func TestOverlayInTree(t *testing.T) {
 		t.Fatal("stale file kept")
 	}
 }
+
+// The embed.FS in public/ is registered with live.Public, unless the app
+// does it itself; an .html there is a public file, not a template.
+func TestScanPublic(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"go.mod":            "module example.com/app\n",
+		"public/index.html": "<p>hi</p>",
+		"public/embed.go":   "package public\n\nimport \"embed\"\n\n//go:embed all:*\nvar files embed.FS\n",
+		"other/embed.go":    "package other\n\nimport \"embed\"\n\n//go:embed *.txt\nvar files embed.FS\n",
+	})
+	units, err := scan(root)
+	if err != nil || len(units) != 1 || units[0].public != "files" || units[0].html || units[0].pkg != "public" {
+		t.Fatalf("%+v %v", units, err)
+	}
+	if src := string(source(units[0], false)); !strings.Contains(src, "_ = _live.Public(files)") || strings.Contains(src, "embed") && strings.Contains(src, "_liveFiles") {
+		t.Fatalf("%s", src)
+	}
+	write(t, root, map[string]string{
+		"public/live.go": "package public\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\nvar _ = live.Public(files)\n",
+	})
+	if units, _ := scan(root); len(units) != 0 {
+		t.Fatalf("registered by hand: %+v", units)
+	}
+}

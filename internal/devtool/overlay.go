@@ -63,7 +63,8 @@ type unit struct {
 	dir, pkg string
 	test     bool
 	types    []string
-	html     bool // its folder's templates are registered here (live.Files)
+	html     bool   // its folder's templates are registered here (live.Files)
+	public   string // public/'s embed.FS variable, registered here (live.Public)
 }
 
 // refresh rescans the module and brings the overlay up to date. It
@@ -141,6 +142,9 @@ func source(u unit, inTree bool) []byte {
 		b.WriteString("// The templates beside this package's components.\n//\n//go:embed *.html\nvar _liveFiles embed.FS\n\nvar (\n\t_ = _live.Files(_liveFiles)\n")
 	} else {
 		fmt.Fprintf(&b, "%s%s\n\npackage %s\n\nimport _live %q\n\nvar (\n", generatedHeader, where, u.pkg, livePath)
+	}
+	if u.public != "" {
+		fmt.Fprintf(&b, "\t_ = _live.Public(%s) // the embedded public directory, for a binary deployed alone\n", u.public)
 	}
 	for _, t := range u.types {
 		fmt.Fprintf(&b, "\t_ = _live.Register[%s]()\n", t)
@@ -226,11 +230,20 @@ func scan(root string) ([]unit, error) {
 		if !strings.HasSuffix(p, ".go") || strings.HasPrefix(d.Name(), "zz_live_register") {
 			return nil
 		}
+		test := strings.HasSuffix(p, "_test.go")
 		types, registered, pkg, err := components(p)
-		if err != nil || pkg == "" {
+		if err != nil {
 			return nil // a file go itself would reject is go's to report
 		}
-		test := strings.HasSuffix(p, "_test.go")
+		embedded := ""
+		if !test && filepath.Dir(p) == filepath.Join(root, "public") {
+			if v, vpkg := embedVar(p); v != "" {
+				embedded, pkg = v, vpkg
+			}
+		}
+		if pkg == "" {
+			return nil
+		}
 		key := filepath.Dir(p) + "\x00" + pkg + "\x00" + strconv.FormatBool(test)
 		u := byKey[key]
 		if u == nil {
@@ -239,6 +252,9 @@ func scan(root string) ([]unit, error) {
 			keys = append(keys, key)
 		}
 		u.types = append(u.types, types...)
+		if embedded != "" && u.public == "" {
+			u.public = embedded
+		}
 		for _, r := range registered {
 			u.types = append(u.types, "-"+r)
 		}
@@ -286,14 +302,18 @@ func scan(root string) ([]unit, error) {
 	for _, k := range keys {
 		u := byKey[k]
 		id := u.dir + "\x00" + strings.TrimSuffix(u.pkg, "_test")
-		u.html = !u.test && !strings.HasSuffix(u.pkg, "_test") && !regs[id]["#files"] && hasHTML(u.dir)
+		isPublic := u.dir == filepath.Join(root, "public")
+		u.html = !u.test && !isPublic && !strings.HasSuffix(u.pkg, "_test") && !regs[id]["#files"] && hasHTML(u.dir)
+		if regs[id]["#public"] {
+			u.public = ""
+		}
 		var types []string
 		for _, t := range u.types {
 			if !strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "?") && !regs[id][t] {
 				types = append(types, t)
 			}
 		}
-		if len(types) == 0 && !u.html {
+		if len(types) == 0 && !u.html && u.public == "" {
 			continue
 		}
 		sort.Strings(types)
@@ -362,9 +382,9 @@ func components(path string) (types, registered []string, pkg string, err error)
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.CallExpr:
-			if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Files" {
+			if sel, ok := n.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Files" || sel.Sel.Name == "Public") {
 				if x, ok := sel.X.(*ast.Ident); ok && x.Name == alias {
-					registered = append(registered, "#files")
+					registered = append(registered, "#"+strings.ToLower(sel.Sel.Name))
 				}
 			}
 		case *ast.IndexExpr:
@@ -379,6 +399,58 @@ func components(path string) (types, registered []string, pkg string, err error)
 		return true
 	})
 	return types, registered, f.Name.Name, nil
+}
+
+// embedVar finds a package-level embed.FS variable with a //go:embed
+// directive: the app's embedded public directory, when in public/.
+func embedVar(path string) (name, pkg string) {
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		return "", ""
+	}
+	alias := ""
+	for _, im := range f.Imports {
+		if p, _ := strconv.Unquote(im.Path.Value); p == "embed" {
+			alias = "embed"
+			if im.Name != nil {
+				alias = im.Name.Name
+			}
+		}
+	}
+	if alias == "" || alias == "_" {
+		return "", ""
+	}
+	directive := func(cg *ast.CommentGroup) bool {
+		if cg == nil {
+			return false
+		}
+		for _, c := range cg.List {
+			if strings.HasPrefix(c.Text, "//go:embed ") {
+				return true
+			}
+		}
+		return false
+	}
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range g.Specs {
+			v := spec.(*ast.ValueSpec)
+			sel, ok := v.Type.(*ast.SelectorExpr)
+			if !ok || len(v.Names) != 1 || v.Names[0].Name == "_" || sel.Sel.Name != "FS" {
+				continue
+			}
+			if x, ok := sel.X.(*ast.Ident); !ok || x.Name != alias {
+				continue
+			}
+			if directive(v.Doc) || (len(g.Specs) == 1 && directive(g.Doc)) {
+				return v.Names[0].Name, f.Name.Name
+			}
+		}
+	}
+	return "", ""
 }
 
 // hasHTML reports whether dir holds a template.
