@@ -23,9 +23,11 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -608,6 +610,7 @@ func (e *Engine) sweep() {
 }
 
 func (e *Engine) errorText(err error) string {
+	e.report(err)
 	if e.cfg.ErrorText != nil {
 		return e.cfg.ErrorText(err)
 	}
@@ -619,6 +622,35 @@ func (e *Engine) errorText(err error) string {
 		return err.Error()
 	}
 	return "Something went wrong."
+}
+
+// report logs a failure the visitor can't fix, a PublicError aside, so
+// it shows on the terminal or in the app's log; in development with the
+// stack of a panic.
+func (e *Engine) report(err error) {
+	var pe *PublicError
+	if err == nil || errors.As(err, &pe) {
+		return
+	}
+	var p *panicError
+	if e.cfg.Dev && errors.As(err, &p) {
+		slog.Error(err.Error(), "stack", string(p.stack))
+		return
+	}
+	slog.Error(err.Error())
+}
+
+// panicError is a recovered panic, with the stack where it happened.
+type panicError struct {
+	err   error
+	stack []byte
+}
+
+func (p *panicError) Error() string { return p.err.Error() }
+func (p *panicError) Unwrap() error { return p.err }
+
+func recovered(format string, a ...any) error {
+	return &panicError{err: fmt.Errorf(format, a...), stack: debug.Stack()}
 }
 
 func statusOf(err error) int {

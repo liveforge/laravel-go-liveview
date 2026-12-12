@@ -246,7 +246,7 @@ func callDeferred(ctx context.Context, recv reflect.Value, name string) (val any
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("live: %s.%s panicked: %v", typeLabel(recv.Type()), name, r)
+			err = recovered("live: %s.%s panicked: %v", typeLabel(recv.Type()), name, r)
 		}
 	}()
 	out := recv.MethodByName(name).Call([]reflect.Value{reflect.ValueOf(&ctx).Elem()})
