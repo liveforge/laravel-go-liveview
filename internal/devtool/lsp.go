@@ -253,8 +253,8 @@ func (s *lsp) diagnose(text string) []diag {
 	}
 	for _, t := range scanTags(text) {
 		name := t.component()
-		if name == "" || strings.HasPrefix(t.name, "x-") {
-			continue // diagnoseImports
+		if name == "" || strings.HasPrefix(t.name, "x-") || builtin[t.name] {
+			continue // diagnoseImports, or built in
 		}
 		if ok, in := imported[t.name]; in && !ok {
 			continue // an island

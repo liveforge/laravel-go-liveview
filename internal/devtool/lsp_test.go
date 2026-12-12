@@ -71,7 +71,7 @@ type Data struct {
 	os.MkdirAll(filepath.Join(dir, "components"), 0o755)
 	os.WriteFile(filepath.Join(dir, "components", "data.html"), []byte("<h1>{{.Title}}</h1>"), 0o644)
 	uri := pathURI(filepath.Join(dir, "counter.html"))
-	text := "Hello\n<Data size=\"3\" />\n<Dta />\n<Data title=\"a\" s\n<x-data />"
+	text := "Hello\n<Data size=\"3\" />\n<Dta />\n<Data title=\"a\" s\n<x-data />\n<Suspense>x</Suspense>"
 	var notes []map[string]any
 	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": text}})
 
@@ -90,6 +90,9 @@ type Data struct {
 		if !strings.Contains(diags, want) {
 			t.Fatalf("diagnostics: want %s in %s", want, diags)
 		}
+	}
+	if strings.Contains(diags, "Suspense") {
+		t.Fatalf("diagnostics: the built-in Suspense: %s", diags)
 	}
 
 	// Prop completion at the end: title is set, so size is offered.
