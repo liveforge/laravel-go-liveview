@@ -1,6 +1,7 @@
 package livelaravel
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,14 +17,23 @@ var manifests = []string{"build/.vite/manifest.json", "build/manifest.json"}
 // binary deployed alone still loads its assets.
 type publicDir struct {
 	fsys fs.FS
+	base string // the app's public directory; "" is public
 
 	once sync.Once
 	tmp  string
 }
 
-func (d *publicDir) dir() string {
-	if d == nil || d.fsys == nil || onDisk("public") {
+func (d *publicDir) path() string {
+	if d == nil || d.base == "" {
 		return "public"
+	}
+	return d.base
+}
+
+func (d *publicDir) dir() string {
+	base := d.path()
+	if d == nil || d.fsys == nil || onDisk(base) {
+		return base
 	}
 	d.once.Do(func() {
 		for _, m := range manifests {
@@ -45,7 +55,34 @@ func (d *publicDir) dir() string {
 	if d.tmp != "" {
 		return d.tmp
 	}
-	return "public"
+	return base
+}
+
+// materialize writes the embedded manifest into the app's public
+// directory when the binary runs without one, as deployed alone: the
+// framework's own {{vite}} (Inertia's pages) reads it from there, and
+// serves the files from the embed. A public directory that exists, as
+// in a checkout, is left alone.
+func (d *publicDir) materialize() error {
+	base := d.path()
+	if d == nil || d.fsys == nil {
+		return nil
+	}
+	if _, err := os.Stat(base); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, m := range manifests {
+		b, err := fs.ReadFile(d.fsys, m)
+		if err != nil {
+			continue
+		}
+		p := filepath.Join(base, filepath.FromSlash(m))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(p, b, 0o644)
+	}
+	return nil
 }
 
 // onDisk reports whether dir has a Vite build or a dev server's hot file.

@@ -64,6 +64,7 @@ type Package struct {
 	// plain views too.
 	viewFuncs func(ctx context.Context) template.FuncMap
 	plans     sync.Map // reflect.Type -> []injection
+	pub       *publicDir
 }
 
 // New returns the package; Templates default to resources/views.
@@ -78,6 +79,7 @@ func New(cfg ...Config) *Package {
 		p.cfg.Templates = os.DirFS("resources/views")
 	}
 	pub := &publicDir{fsys: p.cfg.Public}
+	p.pub = pub
 	p.cfg.Funcs = withVite(p.cfg.Funcs, pub)
 	if p.cfg.IslandAssets == nil {
 		a := &islandAssets{public: pub.dir}
@@ -207,6 +209,14 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.Owner = owner
 	}
 	p.appCfg = r.Config()
+	if c := r.Config(); c != nil {
+		// Where the framework reads the manifest too: a binary deployed
+		// without public/ gets the embedded one there.
+		p.pub.base = c.App.PublicPath()
+		if err := p.pub.materialize(); err != nil {
+			return fmt.Errorf("livelaravel: the embedded Vite manifest: %w", err)
+		}
+	}
 	r.Middleware(func(m *laravel.Middleware) {
 		p.mw = m
 		// The app's plain views read their request as live ones do.

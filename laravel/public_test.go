@@ -32,3 +32,28 @@ func TestPublicEmbedded(t *testing.T) {
 		t.Fatalf("the dev server on disk wins: %q", got)
 	}
 }
+
+// Deployed alone, the app's public directory gets the embedded manifest,
+// for the framework's own vite too; a checkout's is left alone.
+func TestPublicMaterialize(t *testing.T) {
+	t.Chdir(t.TempDir())
+	embedded := fstest.MapFS{"build/.vite/manifest.json": {Data: []byte(`{"resources/js/app.js": {"file": "assets/app-1.js", "isEntry": true}}`)}}
+	d := &publicDir{fsys: embedded, base: "srv/public"}
+	if err := d.materialize(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile("srv/public/build/.vite/manifest.json"); err != nil || !strings.Contains(string(b), "app-1.js") {
+		t.Fatalf("%s %v", b, err)
+	}
+	if d.dir() != "srv/public" {
+		t.Fatalf("reads it from there: %s", d.dir())
+	}
+	os.MkdirAll("co/public", 0o755)
+	d = &publicDir{fsys: embedded, base: "co/public"}
+	if err := d.materialize(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("co/public/build"); err == nil {
+		t.Fatal("a checkout's public/ was written")
+	}
+}
