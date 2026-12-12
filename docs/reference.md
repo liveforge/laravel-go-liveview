@@ -483,15 +483,12 @@ laravel live:dev
 - `laravel live:build -o bin/app` is `go build` with the same
   registration, for the binary you deploy. It runs `npm run build` first
   (`-no-assets` skips it), so a `public/` package that embeds the build
-  (`//go:embed all:*`) carries the current assets. Pass that FS as
-  `Config.Public` and the binary needs neither `public/` nor Node on the
-  server. Started without a `public/` directory, it writes the embedded
-  manifest there, so the framework's own `{{vite}}` (Inertia's pages)
-  finds it too; the files are served from the embed:
-
-  ```go
-  livelaravel.New(livelaravel.Config{Templates: resources.Views, Vite: true, Public: public.FS()})
-  ```
+  (`//go:embed all:*`) carries the current assets. Both commands find
+  that `embed.FS` and register it (`live.Public`), so the binary needs
+  neither `public/` nor Node on the server; `Config.Public` overrides it.
+  Started without a `public/` directory, it writes the embedded manifest
+  there, so the framework's own `{{vite}}` (Inertia's pages) finds it
+  too; the files are served from the embed.
 - Pages are ordinary framework routes, so `.Name`, `.Middleware` and
   `route:list` work, and pages and events run through the web middleware.
   Inside `route.Prefix` or `route.Group`, use

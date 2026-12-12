@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	live "github.com/paulmanoni/laravel-go-liveview"
 )
 
 // A binary deployed without public/ reads the manifest from the embedded
@@ -55,5 +57,23 @@ func TestPublicMaterialize(t *testing.T) {
 	}
 	if _, err := os.Stat("co/public/build"); err == nil {
 		t.Fatal("a checkout's public/ was written")
+	}
+}
+
+// Without Config.Public, the directory live.Public registered is used,
+// even when it registers after New.
+func TestPublicRegistered(t *testing.T) {
+	t.Chdir(t.TempDir())
+	d := &publicDir{base: "srv/public"}
+	if d.files() != nil {
+		t.Skip("a public directory is already registered")
+	}
+	live.Public(fstest.MapFS{"build/.vite/manifest.json": {Data: []byte(`{"resources/js/app.js": {"file": "assets/app-1.js", "isEntry": true}}`)}})
+	t.Cleanup(func() { live.Public(nil) })
+	if err := d.materialize(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile("srv/public/build/.vite/manifest.json"); err != nil || !strings.Contains(string(b), "app-1.js") {
+		t.Fatalf("%s %v", b, err)
 	}
 }
