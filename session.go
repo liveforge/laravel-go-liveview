@@ -468,7 +468,7 @@ var (
 func (s *Session) call(ctx context.Context, target any, name string, args map[string]any) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("live: %s panicked: %v", name, r)
+			err = recovered("live: %s panicked: %v", name, r)
 		}
 	}()
 	if name == "" || !unicode.IsUpper(rune(name[0])) || reservedMethods[name] {

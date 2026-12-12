@@ -158,19 +158,7 @@ func Live(path string, page any) *routing.Route {
 	return p.Routes(p.web).Get(path, page)
 }
 
-// devRun reports whether this process runs live:dev, which needs no
-// engine: components register only once live:dev restarts the app with
-// the overlay, so loading templates now could only fail.
-func devRun() bool {
-	for _, a := range os.Args[1:] {
-		if !strings.HasPrefix(a, "-") {
-			return a == devCommand{}.Name() || a == (&buildCommand{}).Name()
-		}
-	}
-	return false
-}
-
-// idle answers pages in a live:dev process, which serves none.
+// idle answers pages in a process that serves none, such as live:dev.
 func idle(*web.Request) *web.Response {
 	return web.Text("live:dev serves no pages").WithStatus(http.StatusServiceUnavailable)
 }
@@ -181,8 +169,11 @@ func Page(page any) web.Handler {
 	if p == nil {
 		panic("livelaravel: Page: add livelaravel.New() to Options.Packages")
 	}
+	if p.dev {
+		return idle
+	}
 	engine, err := p.Engine()
-	if p.dev || err != nil && p.web != nil { // Register reported err
+	if err != nil && p.web != nil { // Register reported err
 		return idle
 	}
 	if err != nil {
@@ -236,9 +227,10 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.Inject = p.inject
 	}
 	r.Commands(devCommand{}, &buildCommand{})
-	// live:dev needs no engine: components register once it restarts
-	// the app with the overlay, so loading templates now could only fail.
-	p.dev = devRun()
+	// Only serve loads templates. Another command (live:dev, make:page,
+	// migrate) runs without the overlay, so its components aren't
+	// registered and loading them could only fail; it serves no pages.
+	p.dev = !serving()
 	var err error
 	if !p.dev {
 		_, err = p.Engine()
@@ -256,12 +248,6 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	})
 	if err != nil && strings.Contains(err.Error(), "no component") {
 		err = fmt.Errorf("%w (start the app with laravel live:dev, or build it with laravel live:build: both register components)", err)
-	}
-	if !serving() {
-		// Another command (make:page, migrate) built without the
-		// overlay: its components aren't registered, and it serves no
-		// pages, so the templates needn't load.
-		return nil
 	}
 	return err
 }

@@ -632,7 +632,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `Layout` | the one component embedding `live.Layout`, else a minimal document | the component that wraps a page on its first render (see below) |
 | `Prefix` | `/_live` | where `Runtime()` is mounted |
 | `SessionTTL` | 1 minute | how long a session waits for its browser to join, or to rejoin |
-| `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event |
+| `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event; any other failure is logged with `slog` (the app's log, the terminal with `LOG_CHANNEL=stderr`), with a panic's stack under `Dev` |
 | `Dev` | false | re-parses templates on every render and shows full errors |
 | `Owner` | none | ties a page's socket to whoever rendered it (the Laravel package sets it to the session and user) |
 | `NoTracking` | false | turns off skipping unchanged parts (see Performance) |
