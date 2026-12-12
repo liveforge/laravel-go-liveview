@@ -79,7 +79,11 @@ func (o *overlay) refresh() (bool, error) {
 		return false, err
 	}
 	pruneGone(filepath.Dir(o.dir), o.dir)
-	changed := writeIfChanged(filepath.Join(o.dir, "root"), []byte(o.root))
+	// Outside vuka the files live only in the overlay: ones an earlier
+	// in-tree run left in the packages would shadow it and register only
+	// some packages in a plain build.
+	stale := !o.inTree && removeStale(o.root, nil)
+	changed := writeIfChanged(filepath.Join(o.dir, "root"), []byte(o.root)) || stale
 
 	replace := map[string]string{}
 	keep := map[string]bool{"overlay.json": true, "root": true}

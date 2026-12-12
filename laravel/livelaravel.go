@@ -257,7 +257,24 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if err != nil && strings.Contains(err.Error(), "no component") {
 		err = fmt.Errorf("%w (start the app with laravel live:dev, or build it with laravel live:build: both register components)", err)
 	}
+	if !serving() {
+		// Another command (make:page, migrate) built without the
+		// overlay: its components aren't registered, and it serves no
+		// pages, so the templates needn't load.
+		return nil
+	}
 	return err
+}
+
+// serving reports whether this process serves the app: the framework
+// runs serve when the arguments name no command.
+func serving() bool {
+	for _, a := range os.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			return a == "serve"
+		}
+	}
+	return true
 }
 
 // Engine is the package's live engine, for mounting pages outside the

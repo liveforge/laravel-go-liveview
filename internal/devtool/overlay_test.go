@@ -215,3 +215,25 @@ func TestScanPublic(t *testing.T) {
 		t.Fatalf("registered by hand: %+v", units)
 	}
 }
+
+// Outside vuka, registration files an in-tree run left in the packages
+// are removed: the overlay carries them, at build time only.
+func TestOverlayRemovesInTree(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	write(t, root, map[string]string{
+		"go.mod":                    "module example.com/app\n",
+		"mine/zz_live_register.go":  "package mine\n\n// hand-written\n",
+		"cards/zz_live_register.go": generatedHeader + "\n\npackage cards\n",
+	})
+	o := newOverlay(root)
+	if _, err := o.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "cards", "zz_live_register.go")); err == nil {
+		t.Fatal("the generated file stayed in the package")
+	}
+	if _, err := os.Stat(filepath.Join(root, "mine", "zz_live_register.go")); err != nil {
+		t.Fatal("the project's own file was removed")
+	}
+}
