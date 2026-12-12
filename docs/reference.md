@@ -485,7 +485,9 @@ laravel live:dev
   (`-no-assets` skips it), so a `public/` package that embeds the build
   (`//go:embed all:*`) carries the current assets. Pass that FS as
   `Config.Public` and the binary needs neither `public/` nor Node on the
-  server:
+  server. Started without a `public/` directory, it writes the embedded
+  manifest there, so the framework's own `{{vite}}` (Inertia's pages)
+  finds it too; the files are served from the embed:
 
   ```go
   livelaravel.New(livelaravel.Config{Templates: resources.Views, Vite: true, Public: public.FS()})
