@@ -38,6 +38,7 @@ var jsOps = map[string]string{
 	"show": "show", "hide": "hide", "toggle": "toggle", "focus": "focus",
 	"addClass": "add_class", "removeClass": "remove_class",
 	"dispatch": "dispatch", "navigate": "navigate",
+	"text": "text", "set": "set_attr",
 }
 
 var keyMods = map[string]bool{
@@ -251,9 +252,11 @@ func parseJS(s string) (Command, error) {
 	switch {
 	case op == "navigate" && len(args) == 1:
 		cmd.Arg = args[0]
-	case (op == "add_class" || op == "remove_class" || op == "dispatch") && len(args) == 2:
+	case (op == "add_class" || op == "remove_class" || op == "dispatch" || op == "text") && len(args) == 2:
 		cmd.Target, cmd.Arg = args[0], args[1]
-	case len(args) == 1 && op != "navigate" && op != "add_class" && op != "remove_class" && op != "dispatch":
+	case op == "set_attr" && len(args) == 3:
+		cmd.Target, cmd.Arg = args[0], []string{args[1], args[2]}
+	case len(args) == 1 && op != "navigate" && op != "add_class" && op != "remove_class" && op != "dispatch" && op != "text" && op != "set_attr":
 		cmd.Target = args[0]
 	default:
 		return Command{}, fmt.Errorf("js.%s: wrong number of arguments", name)

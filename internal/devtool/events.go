@@ -19,6 +19,8 @@ var jsCommands = []struct{ name, snippet, doc string }{
 	{"js.removeClass", "js.removeClass('$1', '$2')", "Remove a class from the elements matching a selector."},
 	{"js.dispatch", "js.dispatch('$1', '$2')", "Dispatch a DOM event on the elements matching a selector."},
 	{"js.navigate", "js.navigate('$1')", "Go to a URL."},
+	{"js.text", "js.text('$1', '$2')", "Set the text of the elements matching a selector, before the server answers."},
+	{"js.set", "js.set('$1', '$2', '$3')", "Set an attribute on the elements matching a selector, before the server answers."},
 }
 
 func isEventAttr(name string) bool {

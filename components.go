@@ -769,7 +769,7 @@ func isLetter(b byte) bool { return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 
 func hasEventAttr(t *tagToken) bool {
 	for _, a := range t.attrs {
-		if isEventAttr(a.name) || strings.HasPrefix(a.name, "bind:") {
+		if isEventAttr(a.name) || strings.HasPrefix(a.name, "bind:") || a.name == "lv-loading" {
 			return true
 		}
 	}
@@ -789,10 +789,30 @@ func (c *compiler) checkNavigate(t *tagToken, ln int) error {
 	return nil
 }
 
+// loadingModified reports whether a tag's lv-loading changes a class,
+// an attribute or hides it (lv-loading.class, .attr, .remove), not shows it.
+func loadingModified(t *tagToken) bool {
+	for _, a := range t.attrs {
+		if a.name == "hidden" || strings.HasPrefix(a.name, "lv-loading.") {
+			return true
+		}
+	}
+	return false
+}
+
 // compileAttrs replaces a tag's @event attributes with lv-* ones.
 func (c *compiler) compileAttrs(t *tagToken, ln int) ([]tagAttr, error) {
 	var out []tagAttr
 	for _, a := range t.attrs {
+		if a.name == "lv-loading" {
+			// Shown only while its events run: hidden until then, from
+			// the first paint, unless it changes another way.
+			out = append(out, a)
+			if !loadingModified(t) {
+				out = append(out, tagAttr{name: "hidden"})
+			}
+			continue
+		}
 		if strings.HasPrefix(a.name, "bind:") {
 			b, err := c.bindAttrs(t, a, ln)
 			if err != nil {

@@ -353,8 +353,11 @@
           const msg = { t: "event", c: scope(root, el), name, args };
           send(msg);
           busy.set(msg.ref, el);
+          el.lvEvents = (el.lvEvents || new Map()).set(msg.ref, name);
           el.setAttribute("aria-busy", "true");
+          el.setAttribute("data-loading", "");
           el.classList.add("lv-busy");
+          loading(root);
         };
         const timed = mods.find((m) => m.startsWith("debounce:") || m.startsWith("throttle:"));
         if (!timed) return fire();
@@ -392,9 +395,33 @@
     const el = root.lvBusy && root.lvBusy.get(ref);
     if (!el) return;
     root.lvBusy.delete(ref);
+    if (el.lvEvents) el.lvEvents.delete(ref);
     if (![...root.lvBusy.values()].includes(el)) {
       el.removeAttribute("aria-busy");
+      el.removeAttribute("data-loading");
       el.classList.remove("lv-busy");
+    }
+    loading(root);
+  }
+
+  // loading shows the root's lv-loading elements while their events run:
+  // lv-loading="Save" for Save (several names: any of them), a bare
+  // lv-loading for any event. lv-loading.class adds classes instead,
+  // lv-loading.attr an attribute, lv-loading.remove hides the element.
+  function loading(root) {
+    const running = new Set();
+    for (const el of root.lvBusy.values()) for (const n of (el.lvEvents || new Map()).values()) running.add(n);
+    for (const el of root.querySelectorAll("[lv-loading]")) {
+      const names = el.getAttribute("lv-loading").split(/[\s,]+/).filter(Boolean);
+      const on = names.length ? names.some((n) => running.has(n)) : running.size > 0;
+      if (el.lvLoading === on) continue;
+      el.lvLoading = on;
+      const cls = el.getAttribute("lv-loading.class");
+      const attr = el.getAttribute("lv-loading.attr");
+      if (cls !== null) for (const c of cls.split(/\s+/).filter(Boolean)) el.classList.toggle(c, on);
+      if (attr !== null) on ? el.setAttribute(attr, "") : el.removeAttribute(attr);
+      if (el.hasAttribute("lv-loading.remove")) el.hidden = on;
+      else if (cls === null && attr === null) el.hidden = !on;
     }
   }
 
@@ -956,6 +983,8 @@
         case "focus": el.focus(); break;
         case "add_class": el.classList.add(cmd.arg); break;
         case "remove_class": el.classList.remove(cmd.arg); break;
+        case "text": el.textContent = cmd.arg; break;
+        case "set_attr": el.setAttribute(cmd.arg[0], cmd.arg[1]); break;
         case "dispatch": el.dispatchEvent(new CustomEvent(cmd.arg, { bubbles: true })); break;
         case "navigate": location.assign(cmd.arg); return;
         case "patch": go(cmd.arg, {}); return;
