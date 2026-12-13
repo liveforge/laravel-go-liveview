@@ -208,8 +208,8 @@ var _ = live.Register[Button]() // optional with the live command
 ```
 
 - A template imports each component it uses, by the path of its template
-  without `.html`: relative (`./card`), or from the templates' root
-  (`@/components/card`). `<Button>` then exists in that file only, so a file's
+  without `.html`: relative (`./card`), or from the app's root, the
+  folder of `go.mod` (`@/handlers/components/card`). `<Button>` then exists in that file only, so a file's
   imports list what it depends on.
 - The import's name is the struct's name: `CartItem` for `cart_item.html`.
   A component may use its own tag without importing itself.
@@ -264,8 +264,10 @@ templates fails, naming both paths, when:
   `live.LiveComponent`, or names another template with `Template()`.
 
 `Config.Templates` then holds only what isn't a component, such as the
-document the framework's views use. Relative imports work across
-folders; `@/` is still `Config.Templates`. In `Config.Dev` the templates
+document the framework's views use. `@/` is the app's root, so
+`@/handlers/components/card` reads the same from any folder, and
+islands import the same way (`@/handlers/islands/chart.vue`); a path
+found only under `Config.Templates` still resolves there. In `Config.Dev` the templates
 are read from their folders, so an edit shows without a rebuild. Names
 stay unique across the app: two structs named `Dashboard` are an error,
 whatever their folders.

@@ -104,6 +104,14 @@ fs.writeFileSync(path.join(root, "notes/readme.html"), "<div><script setup>conso
 const colo = findComponents(root, path.join(root, "templates"), true);
 check(colo.length === 1 && colo[0].tag === "dashboard" && colo[0].script, "finds a template beside Go files");
 check(colo[0].islands[0] === path.join(root, "islands/chart.vue"), "resolves its islands from its folder");
+fs.mkdirSync(path.join(root, "handlers/components"), { recursive: true });
+fs.writeFileSync(path.join(root, "handlers/components/card.go"), "package components\n");
+fs.writeFileSync(path.join(root, "handlers/components/card.html"), "<i></i>");
+fs.writeFileSync(path.join(root, "handlers/pages/orders.html"), "<div><script setup>import Card from \"@/handlers/components/card\"\nimport Chart from \"@/islands/chart.vue\"\nimport Lib from \"@/lib/x\"</script></div>");
+const at = findComponents(root, [root, path.join(root, "templates")], true).find((c) => c.tag === "orders");
+check(at.islands[0] === path.join(root, "islands/chart.vue"), "@/ islands from the app's root");
+const atMod = componentModule(fs.readFileSync(path.join(root, "handlers/pages/orders.html"), "utf8"), path.join(root, "handlers/pages/orders.html"), [root]).code;
+check(!atMod.includes("handlers/components/card") && atMod.includes('"@/lib/x"'), "@/ components from the app's root, other @/ left to Vite: " + atMod);
 
 fs.rmSync(root, { recursive: true });
 {

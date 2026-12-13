@@ -26,7 +26,7 @@ func (s *lsp) importPathCompletion(uri, text string, from, off int) ([]map[strin
 		for _, p := range []struct{ label, doc string }{
 			{"./", "from this template's folder"},
 			{"../", "from the parent folder"},
-			{"@/", "from the templates' root: " + rel(s.root, templatesRoot(s.root, file))},
+			{"@/", "from the app's root" + atNote(s.root, file)},
 		} {
 			if strings.HasPrefix(p.label, typed) {
 				items = append(items, map[string]any{"label": p.label, "kind": 19, "detail": p.doc,
@@ -40,7 +40,7 @@ func (s *lsp) importPathCompletion(uri, text string, from, off int) ([]map[strin
 	var dir string
 	switch {
 	case strings.HasPrefix(typed, "@/"):
-		dir = filepath.Join(templatesRoot(s.root, file), filepath.FromSlash(typed[2:cut]))
+		dir = filepath.Join(atRoot(s.root, file), filepath.FromSlash(typed[2:cut]))
 	case strings.HasPrefix(typed, "./"), strings.HasPrefix(typed, "../"):
 		dir = filepath.Join(filepath.Dir(file), filepath.FromSlash(typed[:cut]))
 	default:
@@ -84,6 +84,36 @@ func (s *lsp) importPathCompletion(uri, text string, from, off int) ([]map[strin
 	return items, true
 }
 
+// atRoot is where @/ starts for completing the template at file: the
+// app's root (the go.mod folder), or the templates' root for a template
+// under resources/views.
+func atRoot(root, file string) string {
+	if t := templatesRoot(root, file); t != root && strings.HasPrefix(file, t+string(filepath.Separator)) {
+		return t
+	}
+	return root
+}
+
+func atNote(root, file string) string {
+	if t := atRoot(root, file); t != root {
+		return ": " + rel(root, t)
+	}
+	return ""
+}
+
+// atTarget is the path @/rest names from file, without its extension
+// when it has none: under the app's root if anything there starts so,
+// else under the templates' root.
+func atTarget(root, file, rest string) string {
+	p := filepath.Join(root, filepath.FromSlash(rest))
+	for _, ext := range []string{"", ".html", ".vue", ".tsx", ".jsx", ".ts", ".js"} {
+		if _, err := os.Stat(p + ext); err == nil {
+			return p
+		}
+	}
+	return filepath.Join(templatesRoot(root, file), filepath.FromSlash(rest))
+}
+
 // templatesRoot is where @/ points for the template at file: the app's
 // resources/views, else the nearest folder above file holding components/,
 // else the module root.
@@ -118,7 +148,7 @@ func (s *lsp) importTarget(uri, text string, off int) string {
 		var p string
 		switch {
 		case strings.HasPrefix(im.spec, "@/"):
-			p = filepath.Join(templatesRoot(s.root, file), filepath.FromSlash(im.spec[2:]))
+			p = atTarget(s.root, file, im.spec[2:])
 		case strings.HasPrefix(im.spec, "./"), strings.HasPrefix(im.spec, "../"):
 			p = filepath.Join(filepath.Dir(file), filepath.FromSlash(im.spec))
 		default:

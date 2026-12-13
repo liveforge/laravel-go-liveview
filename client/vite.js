@@ -117,9 +117,21 @@ const jsTypes = new Set(["", "module", "text/javascript", "application/javascrip
 // readComponent reads a template's scripts as the server takes them out:
 // <script setup> and a plain <script>, not src, inline or data blocks.
 // Component imports go, like island imports: the server compiles them.
+// atFile is the file @/rel names: from the first of roots holding it
+// (the app's root, then the templates' folder).
+function atFile(rel, roots) {
+  for (const r of roots) {
+    const p = path.resolve(r, rel);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
 // With file, an extensionless import is a component's only if its
-// template exists; @/ is from root, the templates' folder.
+// template exists; @/ is from root: the app's folder, or the templates'
+// (root may list both).
 export function readComponent(src, file, root) {
+  const roots = [].concat(root || []);
   const out = { setup: null, setupSrc: null, plain: null, lang: "js", islands: [] };
   for (const m of src.matchAll(scriptTag)) {
     const attrs = m[1];
@@ -145,7 +157,7 @@ export function readComponent(src, file, root) {
       if (ext !== "" && ext !== ".html") return s;
       const rel = ext ? spec : spec + ".html";
       if (spec.startsWith("@/")) {
-        if (!file || !root || !fs.existsSync(path.resolve(root, rel.slice(2)))) return s; // Vite's own @ alias
+        if (!file || !atFile(rel.slice(2), roots)) return s; // Vite's own @ alias
       } else if (file && !fs.existsSync(path.resolve(path.dirname(file), rel))) return s;
       return lead + "\n".repeat(s.split("\n").length - 1);
     });
@@ -207,7 +219,10 @@ export function findComponents(dir, root = dir, colocated = false) {
         tag: path.basename(e.name, ".html").replace(/_/g, "-"),
         script: c.setup != null || c.setupSrc != null || c.plain != null,
         lang: c.lang,
-        islands: c.islands.map((spec) => path.resolve(path.dirname(p), spec)),
+        islands: c.islands.map((spec) =>
+          spec.startsWith("@/")
+            ? atFile(spec.slice(2), [].concat(root)) || path.resolve([].concat(root)[0], spec.slice(2))
+            : path.resolve(path.dirname(p), spec)),
       });
     }
   };
@@ -250,12 +265,12 @@ export default function live(options = {}) {
       if (id.includes(SCRIPT)) return id;
     },
     load(id) {
-      if (id === "\0" + VIRTUAL) return islandsModule(findIslands(dir), [...findComponents(views), ...findComponents(root, views, true)]);
+      if (id === "\0" + VIRTUAL) return islandsModule(findIslands(dir), [...findComponents(views, [root, views]), ...findComponents(root, [root, views], true)]);
       if (!id.includes(SCRIPT)) return;
       const file = id.slice(0, id.indexOf("?"));
       this.addWatchFile(file);
       // An id ending in lang.ts is TypeScript to Vite, which strips it.
-      return { code: componentModule(fs.readFileSync(file, "utf8"), file, views).code, map: null };
+      return { code: componentModule(fs.readFileSync(file, "utf8"), file, [root, views]).code, map: null };
     },
     transform(code, id) {
       if (entry.test(id.split("?")[0])) return { code: `import ${JSON.stringify(VIRTUAL)};\n` + code, map: null };
@@ -270,7 +285,7 @@ export default function live(options = {}) {
       const writeMap = () => {
         try {
           fs.mkdirSync(path.dirname(mapFile), { recursive: true });
-          const map = islandMap(findIslands(dir), [...findComponents(views), ...findComponents(root, views, true)], root);
+          const map = islandMap(findIslands(dir), [...findComponents(views, [root, views]), ...findComponents(root, [root, views], true)], root);
           fs.writeFileSync(mapFile, JSON.stringify(map, null, 2) + "\n");
         } catch (e) {
           server.config.logger.warn("live: " + mapFile + ": " + e.message);

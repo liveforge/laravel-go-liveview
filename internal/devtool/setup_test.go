@@ -168,6 +168,20 @@ func TestImportPathCompletion(t *testing.T) {
 	if got := def(3, 25); !strings.Contains(got, "chart.vue") {
 		t.Errorf("definition of an import's path: %s", got)
 	}
+
+	// @/ is the app's root: the go.mod folder.
+	os.MkdirAll(filepath.Join(root, "handlers", "components"), 0o755)
+	os.MkdirAll(filepath.Join(root, "handlers", "pages"), 0o755)
+	os.WriteFile(filepath.Join(root, "handlers", "components", "card.html"), []byte("<i></i>\n"), 0o644)
+	puri := pathURI(filepath.Join(root, "handlers", "pages", "orders.html"))
+	ptext := "<Card />\n<script setup>\n  import Card from \"@/handlers/components/card\"\n  import X from \"@/handlers/\n</script>\n"
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": puri, "languageId": "html", "version": 1, "text": ptext}})
+	if got := string(c.call("textDocument/definition", map[string]any{"textDocument": map[string]any{"uri": puri}, "position": position{2, 30}}, nil)); !strings.Contains(got, "handlers/components/card.html") {
+		t.Errorf("definition of an @/ import from the app's root: %s", got)
+	}
+	if got := string(c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": puri}, "position": position{3, 28}}, nil)); !strings.Contains(got, `"label":"components/"`) {
+		t.Errorf("@/handlers/: %s", got)
+	}
 	c.call("shutdown", nil, nil)
 	c.notify("exit", nil)
 }

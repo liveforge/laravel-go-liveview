@@ -85,6 +85,18 @@ func colocatedPackages() []*pkgFiles {
 	return out
 }
 
+// appModule is the main module's path when the app's templates are
+// co-located: where @/ starts.
+func appModule() string {
+	if len(colocatedPackages()) == 0 {
+		return ""
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		return bi.Main.Path
+	}
+	return ""
+}
+
 // sourceDir is where a package's templates are named in messages: its
 // folder in the module (handlers/pages/admin), else its import path.
 func sourceDir(pkg string) string {

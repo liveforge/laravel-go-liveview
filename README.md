@@ -86,8 +86,8 @@ type Card struct {
 </Card>
 ```
 
-- Import by path without `.html`, relative or from the templates root
-  (`@/components/card`). The name is the struct's.
+- Import by path without `.html`, relative or from the app's root
+  (`@/handlers/components/card`; islands too). The name is the struct's.
 - `:title` is a Go template expression; `title="…"` is a string.
 - `Children` gets the tag's content, other `live.Node` fields are named
   slots (`<slot:footer>`, or `<x-slot:footer>`), and other attributes land

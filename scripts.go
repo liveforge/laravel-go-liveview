@@ -225,9 +225,9 @@ func checkPascalTags(file, src string, islands map[string]*islandFile, r *import
 		}
 		hint := "; components and islands are imported in <script setup>"
 		if p, ok := r.paths[kebab(name)]; ok && r.comps[kebab(name)].typ.Name() == name {
-			hint = fmt.Sprintf("; add import %s from %q to <script setup>", name, relPath(path.Dir(file), strings.TrimSuffix(p, ".html")))
+			hint = fmt.Sprintf("; add import %s from %q to <script setup>", name, r.spec(file, strings.TrimSuffix(p, ".html")))
 		} else if f := islands[islandTag(name)]; f != nil {
-			hint = fmt.Sprintf("; add import %s from %q to <script setup>", name, relPath(path.Dir(file), f.path))
+			hint = fmt.Sprintf("; add import %s from %q to <script setup>", name, r.spec(file, f.path))
 		} else {
 			var known []string
 			for tag := range r.paths {
