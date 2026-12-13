@@ -430,6 +430,10 @@ func (upgradeCommand) Description() string {
 	return "Upgrade every liveview dependency (Go modules, npm package, live command) to one version"
 }
 
+func (upgradeCommand) Arguments() []laravel.Argument {
+	return []laravel.Argument{{Name: "version", Description: "The version to move to, such as v0.13.2; the latest when omitted"}}
+}
+
 func (upgradeCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("upgrade", c.Args)
 }

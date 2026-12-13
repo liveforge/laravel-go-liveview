@@ -152,3 +152,24 @@ func TestLiveUpgrade(t *testing.T) {
 		t.Fatalf("ran:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// live:upgrade takes the version as its one argument.
+func TestLiveUpgradeArgument(t *testing.T) {
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = []string{"app", "live:upgrade"}
+	a, err := laravel.New(laravel.Options{
+		Config:   laraveltest.Config(),
+		Env:      config.NewEnv(nil),
+		Packages: []laravel.Package{livelaravel.New(livelaravel.Config{Templates: fstest.MapFS{"x.html": {Data: []byte(`<i></i>`)}}})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	var out bytes.Buffer
+	err = a.Call(context.Background(), console.New(nil, &out, &out), "live:upgrade", "v0.13.2", "extra")
+	if err == nil || !strings.Contains(err.Error(), "unexpected argument `extra`") {
+		t.Fatalf("want the version taken and a second argument refused, got %v", err)
+	}
+}
