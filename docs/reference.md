@@ -733,14 +733,31 @@ Other editors can run `live lsp` as an HTML language server.
   alias of `@click`.
 - Client commands: `js.show`, `js.hide`, `js.toggle`, `js.focus` (each
   takes a selector), `js.addClass` / `js.removeClass` (a selector and a
-  class), `js.dispatch` (a selector and an event), `js.navigate` (a URL).
+  class), `js.dispatch` (a selector and an event), `js.navigate` (a URL),
+  `js.text` (a selector and text) and `js.set` (a selector, an attribute
+  and its value). They change the page at once; the server's patch then
+  sets it as the server has it.
   You can chain several, then a handler:
   `@click="js.hide('#menu'); Save"`.
 - `live.Push(ctx, live.Command{...})` runs the same commands from a handler.
   `live.PushPatch(ctx, url)` and `live.PushNavigate(ctx, url)` move like an
   `lv-navigate` link (see [Navigation](#navigation)).
-- While an event is in flight, its element has `aria-busy="true"` and the
-  `lv-busy` class.
+- While an event is in flight, its element has `aria-busy="true"`,
+  `data-loading` and the `lv-busy` class.
+
+### Loading states
+
+```html
+<span lv-loading="Save">Saving…</span>
+<button @click="Save" lv-loading="Save" lv-loading.attr="disabled">Save</button>
+<table lv-loading lv-loading.class="opacity-50">…</table>
+```
+
+- `lv-loading="Save"` shows an element while `Save` runs, and hides it
+  from the first paint until then. Several names: any of them. No name:
+  any event of the page.
+- `lv-loading.class` adds classes instead, `lv-loading.attr` an
+  attribute, and `lv-loading.remove` hides the element while it runs.
 
 ## Navigation
 
