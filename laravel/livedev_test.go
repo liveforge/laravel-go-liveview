@@ -112,3 +112,43 @@ func TestLiveBuild(t *testing.T) {
 		t.Fatalf("go got %q", got)
 	}
 }
+
+// live:upgrade moves every liveview dependency to one version: both Go
+// modules, the npm package and the live command.
+func TestLiveUpgrade(t *testing.T) {
+	dir, bin := t.TempDir(), t.TempDir()
+	log := filepath.Join(t.TempDir(), "log")
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n\nrequire (\n\tgithub.com/paulmanoni/laravel-go-liveview v0.12.4\n\tgithub.com/paulmanoni/laravel-go-liveview/laravel v0.12.4\n)\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"dependencies":{"laravel-go-liveview":"github:paulmanoni/laravel-go-liveview#v0.12.4"}}`), 0o644)
+	fake := "#!/bin/sh\ncase \"$1 $2\" in\n\"env GOMOD\") echo \"$PWD/go.mod\";;\n\"env GOPRIVATE\") echo;;\n\"list -m\") echo v0.13.0;;\n*) echo \"$(basename $0) $* GOPRIVATE=$GOPRIVATE\" >> " + log + ";;\nesac\n"
+	for _, name := range []string{"go", "npm"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GOPRIVATE", "")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Chdir(dir)
+
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = []string{"app", "live:upgrade"}
+	a, err := laravel.New(laravel.Options{Config: laraveltest.Config(), Env: config.NewEnv(nil),
+		Packages: []laravel.Package{livelaravel.New(livelaravel.Config{Templates: fstest.MapFS{}})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	var stdout bytes.Buffer
+	if err := a.Call(context.Background(), console.New(nil, &stdout, &stdout), "live:upgrade"); err != nil {
+		t.Fatalf("live:upgrade: %v\n%s", err, stdout.String())
+	}
+	got, _ := os.ReadFile(log)
+	want := "go get github.com/paulmanoni/laravel-go-liveview@latest github.com/paulmanoni/laravel-go-liveview/laravel@latest GOPRIVATE=github.com/paulmanoni/laravel-go-liveview\n" +
+		"npm install github:paulmanoni/laravel-go-liveview#v0.13.0 GOPRIVATE=\n" +
+		"go install github.com/paulmanoni/laravel-go-liveview/cmd/live@v0.13.0 GOPRIVATE=github.com/paulmanoni/laravel-go-liveview\n"
+	if string(got) != want {
+		t.Fatalf("ran:\n%s\nwant:\n%s", got, want)
+	}
+}

@@ -749,6 +749,12 @@ into your project.
 - `live overlay` prints the overlay file, for
   `GOFLAGS=-overlay=$(live overlay)` in scripts and CI.
 - `live clean` removes this project's overlay.
+- `live upgrade [version]` (`laravel live:upgrade` in an app) moves every
+  liveview dependency to one version, the latest when none is given: the
+  Go modules (`go get`, with the library in `GOPRIVATE`), the
+  `laravel-go-liveview` npm package when `package.json` lists it, and the
+  `live` command itself, which the editor runs. Restart `live:dev` and
+  reload the editor after it.
 - `live types` writes TypeScript types for component scripts into
   `.live/types` (gitignored), and `live dev` keeps them current from then
   on. See [Types](#types).
