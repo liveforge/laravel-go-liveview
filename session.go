@@ -54,6 +54,10 @@ type Session struct {
 	lastRef   int         // the last HTTP message's ref
 	lastReply []serverMsg // and its reply, sent again for a retry
 
+	// Forms (forms.go): failing fields by handler, and the last one sent.
+	errs     map[string]FormErrors
+	lastForm string
+
 	// Server push (pubsub.go): messages waiting for their listeners.
 	listening  atomic.Bool // a listener was ever registered
 	inMu       sync.Mutex
@@ -92,6 +96,10 @@ type Patch struct {
 	// Listen tells a page on the HTTP transport to open the event stream:
 	// it listens for messages the server publishes.
 	Listen bool `json:"listen,omitempty"`
+	// Errors are a form's failing fields after this event; Valid says
+	// the form that had errors passed.
+	Errors map[string][]string `json:"errors,omitempty"`
+	Valid  bool                `json:"valid,omitempty"`
 }
 
 type sessionKey struct{}
@@ -198,11 +206,24 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 		ctx = context.WithValue(ctx, componentKey{}, path)
 	}
 	var err error
-	if name == SetEvent {
+	var shown map[string][]string // a form's errors, for the browser
+	valid := false
+	switch name {
+	case SetEvent:
 		field, _ := args["field"].(string)
 		err = setField(target, field, args["value"])
-	} else {
+	case ValidateEvent:
+		shown, err = s.validateField(ctx, target, args)
+		valid = err == nil && len(shown) == 0
+	default:
 		err = s.call(ctx, target, name, args)
+		if fe := s.e.fieldErrors(err); fe != nil {
+			s.setErrors(name, fe)
+			shown, err = fe, nil
+		} else if err == nil && s.errs[name] != nil {
+			s.setErrors(name, nil)
+			valid = true
+		}
 	}
 	if err != nil {
 		return Patch{Error: s.e.errorText(err), JS: s.js}
@@ -249,7 +270,7 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 	if err != nil {
 		return Patch{Error: s.e.errorText(err), JS: s.js}
 	}
-	return s.stamp(Patch{Trees: trees, JS: s.js, Listen: s.upgrade()})
+	return s.stamp(Patch{Trees: trees, JS: s.js, Listen: s.upgrade(), Errors: shown, Valid: valid})
 }
 
 // upgrade moves a page on the HTTP transport that started listening to
@@ -519,6 +540,12 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 		}
 	} else if mt.NumIn() > 2 {
 		return &PublicError{Msg: fmt.Sprintf("live: %s takes %d arguments; pass them as @event=\"%s(…)\"", name, mt.NumIn()-1, name)}
+	} else if mt.NumIn() == 2 && s.e.validates(mt.In(1)) {
+		v, err := s.bindForm(ctx, mt.In(1), args)
+		if err != nil {
+			return err
+		}
+		in = append(in, v)
 	} else if mt.NumIn() == 2 {
 		v, err := bindArg(mt.In(1), args)
 		if err != nil {
@@ -559,28 +586,9 @@ func bindArg(t reflect.Type, args map[string]any) (reflect.Value, error) {
 		base = base.Elem()
 	}
 	if base.Kind() == reflect.Struct {
-		v := reflect.New(base).Elem()
-		for i := 0; i < base.NumField(); i++ {
-			f := base.Field(i)
-			if !f.IsExported() {
-				continue
-			}
-			key := f.Tag.Get("live")
-			if key == "" {
-				key = f.Name
-			}
-			raw, ok := lookup(args, key)
-			if !ok {
-				continue
-			}
-			fv, err := convert(f.Type, raw)
-			if err != nil {
-				return reflect.Value{}, fmt.Errorf("field %s: %w", key, err)
-			}
-			v.Field(i).Set(fv)
-		}
-		if t.Kind() == reflect.Pointer {
-			return v.Addr(), nil
+		v, bad := bindStruct(t, args, false)
+		for key, msgs := range bad {
+			return reflect.Value{}, fmt.Errorf("field %s: %s", key, msgs[0])
 		}
 		return v, nil
 	}
@@ -593,7 +601,67 @@ func bindArg(t reflect.Type, args map[string]any) (reflect.Value, error) {
 	return reflect.Zero(t), nil
 }
 
+// bindStruct binds args into a new struct of type t (or a pointer to
+// one) by field name, `live` tag or `json` name; the fields whose value
+// doesn't convert come back by key. A form (lenient) takes "" as no
+// value, for its rules to judge.
+func bindStruct(t reflect.Type, args map[string]any, lenient bool) (reflect.Value, map[string][]string) {
+	base := t
+	if base.Kind() == reflect.Pointer {
+		base = base.Elem()
+	}
+	v := reflect.New(base).Elem()
+	var bad map[string][]string
+	for i := 0; i < base.NumField(); i++ {
+		f := base.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		key := f.Tag.Get("live")
+		raw, ok := lookup(args, key)
+		if key == "" {
+			if j, _, _ := strings.Cut(f.Tag.Get("json"), ","); j != "" && j != "-" {
+				key = j
+				raw, ok = lookup(args, j)
+			}
+		}
+		if !ok {
+			key = cmpStr(key, f.Name)
+			raw, ok = lookup(args, f.Name)
+		}
+		if !ok {
+			continue
+		}
+		if str, isStr := raw.(string); lenient && isStr && strings.TrimSpace(str) == "" && f.Type.Kind() != reflect.String {
+			continue
+		}
+		fv, err := convert(f.Type, raw)
+		if err != nil {
+			if bad == nil {
+				bad = map[string][]string{}
+			}
+			bad[key] = []string{err.Error()}
+			continue
+		}
+		v.Field(i).Set(fv)
+	}
+	if t.Kind() == reflect.Pointer {
+		return v.Addr(), bad
+	}
+	return v, bad
+}
+
+func cmpStr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
 func lookup(args map[string]any, key string) (any, bool) {
+	if key == "" {
+		return nil, false
+	}
 	if v, ok := args[key]; ok {
 		return v, true
 	}

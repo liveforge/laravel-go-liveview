@@ -227,6 +227,12 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.Inject == nil {
 		p.cfg.Inject = p.inject
 	}
+	if p.cfg.Validate == nil {
+		p.cfg.Validate = validateForm
+	}
+	if p.cfg.FieldErrors == nil {
+		p.cfg.FieldErrors = fieldErrors
+	}
 	r.Commands(devCommand{}, &buildCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.

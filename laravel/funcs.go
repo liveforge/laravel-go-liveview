@@ -5,9 +5,12 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/url"
 	"reflect"
+	"slices"
 
+	live "github.com/paulmanoni/laravel-go-liveview"
 	"go.laravel.com/head"
 	"go.laravel.com/session"
 	"go.laravel.com/validation"
@@ -86,6 +89,14 @@ func contextFuncs(ctx context.Context) template.FuncMap {
 		return v, ok, nil
 	}
 	errs := func(bag ...string) (validation.Errors, error) {
+		// A live form's errors, from its last event, come first.
+		if fe := live.Errors(ctx, bag...); len(fe) > 0 {
+			out := make(validation.Errors, 0, len(fe))
+			for _, k := range slices.Sorted(maps.Keys(fe)) {
+				out = append(out, validation.FieldError{Field: k, Messages: fe[k]})
+			}
+			return out, nil
+		}
 		s, err := sess("errors")
 		if s == nil {
 			return nil, err

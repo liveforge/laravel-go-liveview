@@ -108,6 +108,8 @@ var setupScope = []struct{ name, detail, doc, example string }{
 		"onReconnect(() => el.classList.remove(\"offline\"));"},
 	{"push", "push(event, args)", "Sends an event to the server, like @click: the handler gets args as its struct argument.",
 		"el.addEventListener(\"change\", (e) => push(\"Select\", { id: e.target.value }));"},
+	{"call", "call(event, args)", "Sends an event like push, and resolves with {ok, errors, error} once its reply is applied: a form's failing fields, or the event's error.",
+		"const { ok, errors } = await call(\"Save\", { name: input.value });"},
 }
 
 // scopeDoc is the markdown of a setup name: what it is and an example.
@@ -374,6 +376,7 @@ export interface SetupContext<P, E extends Element = HTMLElement, Ev extends str
   onReconnect(fn: () => void): void;
   /** Sends an event, like @click: push("Select", { id }). */
   push(event: Ev, args?: Record<string, unknown>): void;
+  call(event: Ev, args?: Record<string, unknown>): Promise<{ ok: boolean; errors: Record<string, string[]>; error: string | null }>;
 }
 `
 
