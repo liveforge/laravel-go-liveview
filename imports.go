@@ -57,6 +57,18 @@ func (r *importResolver) atPath(rest string) string {
 	return rest
 }
 
+// namesTemplate reports whether a component template elsewhere has p's
+// name: an @/ path that misses it is a wrong path, not Vite's alias.
+func (r *importResolver) namesTemplate(p string) bool {
+	base := path.Base(p)
+	for f := range r.files {
+		if path.Base(f) == base {
+			return true
+		}
+	}
+	return false
+}
+
 // spec is how file imports the template or script to (without .html):
 // ./ beside it, @/ from the app's root when it is elsewhere in a
 // co-located app, ../ otherwise.
@@ -98,7 +110,7 @@ func (r *importResolver) resolve(file, spec string, ln int) (string, bool, error
 		return "", false, fmt.Errorf("%s:%d: import from %q: %s has no component struct: define a struct %s embedding live.Component, and run the app with laravel live:dev or the live command, or add var _ = live.Register[%s]()",
 			file, ln, spec, p, pascal(base), pascal(base))
 	}
-	if r.vite && strings.HasPrefix(spec, "@/") {
+	if r.vite && strings.HasPrefix(spec, "@/") && !r.namesTemplate(p) {
 		return "", false, nil // Vite's alias, if not a template
 	}
 	if path.Ext(spec) == "" && r.vite {
@@ -117,7 +129,20 @@ func (r *importResolver) resolve(file, spec string, ln int) (string, bool, error
 		}
 	}
 	sort.Strings(specs)
-	return "", false, fmt.Errorf("%s:%d: import from %q: no component %s%s", file, ln, spec, p, didYouMean(spec, specs))
+	hint := didYouMean(spec, specs)
+	for f := range r.files {
+		if path.Base(f) == path.Base(p) {
+			// The component is elsewhere: name its path.
+			to := strings.TrimSuffix(f, ".html")
+			sp := r.spec(file, to)
+			if strings.HasPrefix(spec, "@/") {
+				sp = "@/" + strings.TrimPrefix(to, r.app+"/")
+			}
+			hint = " (did you mean " + sp + "?)"
+			break
+		}
+	}
+	return "", false, fmt.Errorf("%s:%d: import from %q: no component %s%s", file, ln, spec, p, hint)
 }
 
 // takeImports moves setup's component and island imports out of its code.
