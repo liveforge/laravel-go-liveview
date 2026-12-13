@@ -64,6 +64,11 @@ type Session struct {
 	inbox      []inbound
 	delivering bool
 
+	// Failures (failure.go): the errors whose page the browser may load.
+	failMu   sync.Mutex
+	failures map[int]error
+	failN    int
+
 	// Uploads (upload.go): the session's temporary files.
 	upMu  sync.Mutex
 	files map[string]*File
@@ -88,8 +93,12 @@ type Patch struct {
 	Trees []TreeEntry `json:"trees,omitempty"`
 	// JS are commands pushed while handling the event.
 	JS []Command `json:"js,omitempty"`
-	// Error is the visitor-safe text of a failed event.
-	Error string `json:"error,omitempty"`
+	// Error is the visitor-safe text of a failed event, Status the HTTP
+	// status its error stands for, and Page, when set, the address of
+	// the error's page, shown over the live page instead.
+	Error  string `json:"error,omitempty"`
+	Status int    `json:"status,omitempty"`
+	Page   string `json:"page,omitempty"`
 	// V is the version of the trees after this patch, Base the version
 	// it changes: a browser holding another version asks for a resync.
 	// A full render has no Base.
@@ -207,7 +216,7 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 		path = s.byCID[cid]
 		entry = s.comps[path]
 		if entry == nil {
-			return Patch{Error: s.e.errorText(&PublicError{Msg: "live: that component is gone; reload the page"})}
+			return s.fail(ctx, &PublicError{Msg: "live: that component is gone; reload the page"}, nil)
 		}
 		target = entry.inst.Interface()
 		ctx = context.WithValue(ctx, componentKey{}, path)
@@ -235,13 +244,13 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 		}
 	}
 	if err != nil {
-		return Patch{Error: s.e.errorText(err), JS: s.js}
+		return s.fail(ctx, err, s.js)
 	}
 	// Emitted events run their parents' handlers; the render then starts
 	// at the outermost component whose state may have changed.
 	for n := 0; len(s.emits) > 0; n++ {
 		if n == 64 {
-			return Patch{Error: s.e.errorText(errors.New("live: emitted events keep emitting")), JS: s.js}
+			return s.fail(ctx, errors.New("live: emitted events keep emitting"), s.js)
 		}
 		em := s.emits[0]
 		s.emits = s.emits[1:]
@@ -264,7 +273,7 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			pctx = context.WithValue(ctx, componentKey{}, from.parent)
 		}
 		if err := s.call(pctx, parent, h, map[string]any{"$args": em.args}); err != nil {
-			return Patch{Error: s.e.errorText(err), JS: s.js}
+			return s.fail(ctx, err, s.js)
 		}
 		if len(from.parent) < len(path) {
 			path = from.parent
@@ -277,7 +286,7 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 	}
 	trees, err := s.update(ctx, path, entry)
 	if err != nil {
-		return Patch{Error: s.e.errorText(err), JS: s.js}
+		return s.fail(ctx, err, s.js)
 	}
 	return s.stamp(Patch{Trees: trees, JS: s.js, Listen: s.upgrade(), Errors: shown, Valid: valid})
 }
@@ -338,7 +347,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	ctx = context.WithValue(ctx, sessionKey{}, s)
 	if hook {
 		if err := connectedHook(pv, ctx); err != nil {
-			return Patch{Error: s.e.errorText(err), JS: s.js}, true
+			return s.fail(ctx, err, s.js), true
 		}
 	}
 	if s.suspended.Load() {
@@ -346,7 +355,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	}
 	trees, err := s.update(ctx, "", nil)
 	if err != nil {
-		return Patch{Error: s.e.errorText(err), JS: s.js}, true
+		return s.fail(ctx, err, s.js), true
 	}
 	return s.stamp(Patch{Trees: trees, JS: s.js}), true
 }
@@ -499,7 +508,7 @@ func (s *Session) RenderContext(ctx context.Context) Patch {
 	clear(s.streams)
 	out, err := s.e.renderPage(context.WithValue(ctx, sessionKey{}, s), s, s.page)
 	if err != nil {
-		return Patch{Error: s.e.errorText(err)}
+		return s.fail(ctx, err, nil)
 	}
 	insts, order := pageTrees(out)
 	trees := s.sh.entries(insts, order)

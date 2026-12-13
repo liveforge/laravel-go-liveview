@@ -256,7 +256,7 @@ func (s *Session) patchTo(ctx context.Context, raw string) Patch {
 	s.mu.Lock()
 	if s.req == nil {
 		s.mu.Unlock()
-		return Patch{Error: s.e.errorText(errors.New("live: this session has no page request to patch"))}
+		return s.fail(ctx, errors.New("live: this session has no page request to patch"), nil)
 	}
 	u, err := s.req.URL.Parse(raw)
 	ok := err == nil && (u.Host == "" || u.Host == s.req.Host) && s.e.sameRoute(s.req.URL, u) &&
@@ -283,12 +283,12 @@ func (s *Session) patchIn(ctx context.Context, u *url.URL) Patch {
 	req.RequestURI = u.RequestURI()
 	pv := reflect.ValueOf(s.page)
 	if err := callHook(pv, "HandleParams", ctx, req); err != nil {
-		return Patch{Error: s.e.errorText(err), JS: s.js}
+		return s.fail(ctx, err, s.js)
 	}
 	s.req = req.Clone(context.Background())
 	trees, err := s.update(ctx, "", nil)
 	if err != nil {
-		return Patch{Error: s.e.errorText(err), JS: s.js}
+		return s.fail(ctx, err, s.js)
 	}
 	p := s.stamp(Patch{Trees: trees, JS: s.js})
 	p.URL = u.RequestURI()

@@ -98,6 +98,7 @@
         retry = 0;
         failures = 0;
         root.classList.add("lv-connected");
+        offline(root, false);
         if (dropped) setupCalls(root, "reconnect");
         dropped = false;
         queue.splice(0).forEach((m) => conn(m));
@@ -140,6 +141,7 @@
 
     const lost = () => {
       root.classList.remove("lv-connected");
+      if (joined || dropped) offline(root, true);
       if (joined) {
         dropped = true;
         setupCalls(root, "disconnect");
@@ -167,10 +169,12 @@
             if (!res.ok) throw new Error("live: " + res.status);
             const msgs = await res.json();
             if (joined) root.classList.add("lv-connected");
+            offline(root, false);
             if (conn === post) msgs.forEach(receive); // not once a socket took over
             return;
           } catch (e) {
             root.classList.remove("lv-connected");
+            offline(root, true);
             if (attempt >= 5) return location.reload();
             await sleep(Math.min(10000, 250 * 2 ** attempt));
           }
@@ -539,12 +543,111 @@
         ok = false;
       }
     }
-    if (msg.error) {
-      root.dispatchEvent(new CustomEvent("lv:error", { detail: msg.error, bubbles: true }));
-      console.error("live:", msg.error);
-    }
+    if (msg.error || msg.page) failed(root, msg);
+    else if (msg.ref) root.classList.remove("lv-error");
     for (const cmd of msg.js || []) run(root, cmd);
     return ok;
+  }
+
+  // Failures. A failed action marks its live root lv-error until the next
+  // one succeeds, and fires lv:error (detail: the visitor's text; status
+  // and page on the event). Unless a listener prevents it, the error's
+  // page, when it has one (the framework's debug page, the app's 403
+  // view), opens over the page; else its text shows in a toast. Both are
+  // plain elements to restyle: .lv-error-page, .lv-toast.
+  function failed(root, msg) {
+    root.classList.add("lv-error");
+    console.error("live:", msg.error || "error " + (msg.status || ""));
+    const ev = new CustomEvent("lv:error", { detail: msg.error || "", bubbles: true, cancelable: true });
+    ev.status = msg.status || 0;
+    ev.page = msg.page || null;
+    root.dispatchEvent(ev);
+    if (ev.defaultPrevented) return;
+    if (msg.page) errorPage(msg.page);
+    else if (msg.error) toast(msg.error);
+  }
+
+  function errorStyles() {
+    if (document.getElementById("lv-errors")) return;
+    const style = document.createElement("style");
+    style.id = "lv-errors";
+    style.textContent =
+      ":where(.lv-toasts){position:fixed;z-index:2147483646;right:1rem;bottom:1rem;display:flex;flex-direction:column;gap:.5rem;max-width:min(24rem,calc(100vw - 2rem))}" +
+      ":where(.lv-toast){display:flex;gap:.75rem;align-items:flex-start;padding:.75rem 1rem;border-radius:.5rem;background:#18181b;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,.2)}" +
+      ":where(.lv-toast button){all:unset;cursor:pointer;opacity:.7;margin-left:auto}" +
+      ":where(.lv-error-page){position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.5);display:flex;padding:2rem}" +
+      ":where(.lv-error-page iframe){flex:1;border:0;border-radius:.5rem;background:#fff}" +
+      ":where(.lv-error-page button){all:unset;position:absolute;top:.5rem;right:.75rem;color:#fff;font:24px/1 system-ui,sans-serif;cursor:pointer}" +
+      ":where(.lv-offline-banner){position:fixed;z-index:2147483646;top:0;left:50%;transform:translateX(-50%);padding:.375rem .875rem;border-radius:0 0 .5rem .5rem;background:#b45309;color:#fff;font:13px/1.4 system-ui,sans-serif}";
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function toast(text) {
+    errorStyles();
+    let box = document.querySelector(".lv-toasts");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "lv-toasts";
+      document.body.appendChild(box);
+    }
+    const el = document.createElement("div");
+    el.className = "lv-toast";
+    el.setAttribute("role", "alert");
+    const span = document.createElement("span");
+    span.textContent = text;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.setAttribute("aria-label", "Dismiss");
+    close.textContent = "\u00d7";
+    close.onclick = () => el.remove();
+    el.append(span, close);
+    box.appendChild(el);
+    setTimeout(() => el.remove(), 6000);
+  }
+
+  function errorPage(src) {
+    errorStyles();
+    document.querySelectorAll(".lv-error-page").forEach((el) => el.remove());
+    const el = document.createElement("div");
+    el.className = "lv-error-page";
+    const frame = document.createElement("iframe");
+    frame.src = src;
+    frame.title = "Error";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close");
+    close.textContent = "\u00d7";
+    const done = () => {
+      el.remove();
+      document.removeEventListener("keydown", esc);
+    };
+    const esc = (e) => e.key === "Escape" && done();
+    close.onclick = done;
+    el.onclick = (e) => e.target === el && done();
+    document.addEventListener("keydown", esc);
+    el.append(frame, close);
+    document.body.appendChild(el);
+  }
+
+  // offline marks a live root lv-offline, with a banner, once its
+  // connection has been gone a second; back online clears both.
+  function offline(root, gone) {
+    clearTimeout(root.lvOffline);
+    if (!gone) {
+      root.classList.remove("lv-offline");
+      if (!document.querySelector(".lv-offline")) document.querySelectorAll(".lv-offline-banner").forEach((el) => el.remove());
+      return;
+    }
+    root.lvOffline = setTimeout(() => {
+      root.classList.add("lv-offline");
+      if (document.querySelector(".lv-offline-banner")) return;
+      errorStyles();
+      const el = document.createElement("div");
+      el.className = "lv-offline-banner";
+      el.setAttribute("role", "status");
+      el.textContent = "Reconnecting\u2026";
+      document.body.appendChild(el);
+    }, 1000);
   }
 
   // Render trees. The browser keeps each live instance's tree (the page

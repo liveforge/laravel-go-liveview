@@ -206,7 +206,7 @@ func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 		}
 		lctx := context.WithValue(ctx, componentKey{}, l.path)
 		if err := runListener(lctx, l, in.msg); err != nil {
-			return Patch{Error: s.e.errorText(err), JS: s.js}
+			return s.fail(ctx, err, s.js)
 		}
 		path, first = common(path, l.path, first), false
 	}
@@ -222,7 +222,7 @@ func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 	}
 	trees, err := s.update(ctx, path, entry)
 	if err != nil {
-		return Patch{Error: s.e.errorText(err), JS: s.js}
+		return s.fail(ctx, err, s.js)
 	}
 	return s.stamp(Patch{Trees: trees, JS: s.js})
 }

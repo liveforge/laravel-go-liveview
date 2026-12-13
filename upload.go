@@ -248,7 +248,7 @@ func (e *Engine) serveUpload(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			err = &PublicError{Msg: "live: that component is gone; reload the page"}
 		}
-		writeMsgs(w, []serverMsg{{T: "ok", Patch: Patch{Error: e.errorText(err)}}})
+		writeMsgs(w, []serverMsg{{T: "ok", Patch: s.fail(r.Context(), err, nil)}})
 		return
 	}
 
