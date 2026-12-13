@@ -29,6 +29,7 @@ import (
 	live "github.com/paulmanoni/laravel-go-liveview"
 	"github.com/paulmanoni/laravel-go-liveview/internal/devtool"
 	"go.laravel.com"
+	"go.laravel.com/broadcast"
 	"go.laravel.com/config"
 	"go.laravel.com/console"
 	"go.laravel.com/routing"
@@ -227,6 +228,14 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.Inject = p.inject
 	}
 	r.Commands(devCommand{}, &buildCommand{})
+	// A broadcast event reaches the live pages listening on its channels'
+	// names too (live.Listen), as it reaches Echo's.
+	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
+		for _, ch := range e.BroadcastOn() {
+			live.Publish(ctx, ch.Name(), e)
+		}
+		return nil
+	}))
 	// Only serve loads templates. Another command (live:dev, make:page,
 	// migrate) runs without the overlay, so its components aren't
 	// registered and loading them could only fail; it serves no pages.

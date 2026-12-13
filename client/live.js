@@ -116,6 +116,11 @@
       if (msg.v) root.lvV = msg.v;
       if (!ok && msg.t !== "render") send({ t: "resync" });
       if (msg.url && how) addressed(msg.url, how);
+      // The page started listening for what the server publishes.
+      if (msg.listen && transport === "http") {
+        transport = "sse";
+        events();
+      }
       const changed = root.lvObs.takeRecords();
       syncBinds(root);
       settle(root, msg.ref);

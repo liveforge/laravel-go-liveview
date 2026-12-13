@@ -141,9 +141,16 @@ func writeMsgs(w http.ResponseWriter, msgs []serverMsg) {
 	_ = json.NewEncoder(w).Encode(msgs)
 }
 
+// maxQueued bounds the messages waiting for a browser that isn't reading.
+const maxQueued = 256
+
 // enqueue queues a message for the event stream.
 func (s *Session) enqueue(m serverMsg) {
 	s.outMu.Lock()
+	if len(s.out) >= maxQueued {
+		// Nobody reads them: the browser resyncs from the next one.
+		s.out = s.out[len(s.out)-maxQueued/2:]
+	}
 	s.out = append(s.out, m)
 	s.outMu.Unlock()
 	select {

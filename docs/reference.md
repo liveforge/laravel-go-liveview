@@ -331,6 +331,45 @@ func (f *Feed) Remove(ctx context.Context, id int) error {
   them from the far end.
 - After a reconnect, the browser keeps the items it has.
 
+## Updates from the server
+
+A page changes on its own events. To change it when something happens
+elsewhere (an order ships, a teammate edits a row), listen on a topic:
+
+```go
+func (p *OrderShow) Connected(ctx context.Context) error {
+	live.Listen(ctx, "orders."+p.ID, func(ctx context.Context, e OrderShipped) error {
+		p.Status = e.Status
+		return nil
+	})
+	return nil
+}
+```
+
+and publish to it from anywhere on the server:
+
+```go
+live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})
+```
+
+- In a go.laravel.com app, an event with `BroadcastOn()` dispatched with
+  `event.Dispatch` is published on each channel's name (`orders.42`), so
+  the code that updates Echo pages updates live pages too.
+- A listener runs like an event handler, one at a time with the
+  session's events; what it changes reaches the browser as a patch.
+  Messages that arrive together are sent as one patch.
+- A listener takes messages of its type only. Listening again on the same
+  topic and type replaces it.
+- Call `Listen` in `Connected` or an event handler, in the page or a live
+  component. It stops when the page is left, the component goes, or the
+  session expires.
+- Topics are the server's: a browser can't listen on one, so they need no
+  authorization.
+- A page listening from an event handler opens the event stream; one
+  listening from `Connected` already has it.
+- Messages reach the sessions of this process. Several app servers need a
+  shared bus (not built in yet).
+
 ## Islands
 
 An island is a client component, written in React or Vue, inside a live

@@ -15,11 +15,15 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	live "github.com/paulmanoni/laravel-go-liveview"
 	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"
 	"go.laravel.com"
+	"go.laravel.com/broadcast"
 	"go.laravel.com/config"
+	"go.laravel.com/event"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
+	"go.laravel.com/web"
 )
 
 type Order struct {
@@ -43,6 +47,21 @@ func (o *Order) Add(ctx context.Context, n int) error {
 	return nil
 }
 
+// OrderShipped is a broadcast event: it reaches live pages too.
+type OrderShipped struct{ ID string }
+
+func (e OrderShipped) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private("orders." + e.ID)}
+}
+
+func (o *Order) Watch(ctx context.Context) error {
+	live.Listen(ctx, "orders."+o.ID, func(ctx context.Context, e OrderShipped) error {
+		o.Qty = 99
+		return nil
+	})
+	return nil
+}
+
 func app(t *testing.T) *httptest.Server {
 	t.Helper()
 	lv := livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata")})
@@ -54,6 +73,12 @@ func app(t *testing.T) *httptest.Server {
 			livelaravel.Live("/orders/{order}", &Order{})
 			route.Prefix("/admin").Get("/orders/{order}", livelaravel.Page(&Order{})).Name("admin.order")
 			lv.Routes(route).Get("/old/orders/{order}", &Order{}).Name("old.order")
+			route.Post("/ship/{order}", func(r *web.Request) *web.Response {
+				if err := event.Dispatch(r, OrderShipped{ID: r.PathValue("order")}); err != nil {
+					return web.Fail(err)
+				}
+				return web.NoContent()
+			})
 		}},
 	})
 	if err != nil {
@@ -191,6 +216,27 @@ func TestHTTPTransport(t *testing.T) {
 	}
 	// Order has no HandleParams, so even its own path loads anew,
 	// through the route's middleware.
+	// A broadcast event reaches the page that listens on its channel.
+	if r = post(`{"t":"event","ref":10,"name":"Watch"}`); r[0]["listen"] != true {
+		t.Fatalf("watch: %v", r)
+	}
+	ship, _ := http.NewRequest("POST", srv.URL+"/ship/42", nil)
+	ship.Header.Set("Sec-Fetch-Site", "same-origin")
+	if res, err := client.Do(ship); err != nil || res.StatusCode != 204 {
+		t.Fatalf("ship: %v %v", res, err)
+	}
+	var pushed []map[string]any
+	for i := 0; i < 3 && len(pushed) == 0; i++ {
+		res, err := client.Get(srv.URL + "/_live/s/" + sid + "/poll")
+		if err != nil {
+			t.Fatal(err)
+		}
+		json.NewDecoder(res.Body).Decode(&pushed)
+		res.Body.Close()
+	}
+	if len(pushed) != 1 || !strings.Contains(fmt.Sprint(pushed[0]["trees"]), "99") {
+		t.Fatalf("pushed: %v", pushed)
+	}
 	if r = post(`{"t":"patch","ref":2,"url":"/orders/42?tab=items"}`); !strings.Contains(fmt.Sprint(r[0]["js"]), "visit") {
 		t.Fatalf("patch without HandleParams: %v", r)
 	}
