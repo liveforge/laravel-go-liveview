@@ -215,8 +215,9 @@ func uploadField(target any, field string) (reflect.Value, uploadRules, error) {
 }
 
 // serveUpload stores one file the browser sends and applies it to its
-// field: POST Prefix/s/{id}/upload?c=<component>&field=<name>, with the
-// file as the multipart part "file".
+// field: POST Prefix/s/{id}/upload?c=<component>&field=<field>&name=<file
+// name>, with the file as the body. A plain body, not a multipart form:
+// it streams to disk, and no framework middleware parses it.
 func (e *Engine) serveUpload(w http.ResponseWriter, r *http.Request) {
 	if !sameOrigin(r) {
 		http.Error(w, "live: forbidden", http.StatusForbidden)
@@ -270,53 +271,42 @@ func (e *Engine) serveUpload(w http.ResponseWriter, r *http.Request) {
 	writeMsgs(w, []serverMsg{{T: "ok", Patch: p}})
 }
 
-// receive streams the request's file to a temporary file and checks it
-// against rules. A file it returns with an error is to be removed.
+// receive streams the request's body, the file, to a temporary file and
+// checks it against rules. A file it returns with an error is to be
+// removed.
 func (s *Session) receive(w http.ResponseWriter, r *http.Request, rules uploadRules) (*File, error) {
-	r.Body = http.MaxBytesReader(w, r.Body, rules.max+1<<20)
-	mr, err := r.MultipartReader()
+	tooLarge := fmt.Errorf("the file is larger than %s", sizeText(rules.max))
+	if r.ContentLength > rules.max {
+		return nil, tooLarge
+	}
+	src := http.MaxBytesReader(w, r.Body, rules.max+1)
+	name := r.URL.Query().Get("name")
+	tmp, err := os.CreateTemp("", "live-upload-*")
 	if err != nil {
-		return nil, fmt.Errorf("no file was sent")
+		return nil, err
 	}
-	for {
-		part, err := mr.NextPart()
-		if err != nil {
-			if strings.Contains(err.Error(), "too large") {
-				return nil, fmt.Errorf("the file is larger than %s", sizeText(rules.max))
-			}
-			return nil, fmt.Errorf("no file was sent")
+	f := &File{Name: cleanName(name), id: newID(), path: tmp.Name(), s: s}
+	s.keepFile(f)
+	n, err := io.Copy(tmp, io.LimitReader(src, rules.max+1))
+	tmp.Close()
+	f.Size = n
+	if err != nil {
+		if strings.Contains(err.Error(), "too large") {
+			return f, tooLarge
 		}
-		if part.FormName() != "file" {
-			part.Close()
-			continue
-		}
-		tmp, err := os.CreateTemp("", "live-upload-*")
-		if err != nil {
-			return nil, err
-		}
-		f := &File{Name: cleanName(part.FileName()), id: newID(), path: tmp.Name(), s: s}
-		s.keepFile(f)
-		n, err := io.Copy(tmp, io.LimitReader(part, rules.max+1))
-		tmp.Close()
-		f.Size = n
-		if err != nil {
-			if strings.Contains(err.Error(), "too large") {
-				return f, fmt.Errorf("the file is larger than %s", sizeText(rules.max))
-			}
-			return f, fmt.Errorf("the upload was cut off")
-		}
-		if n > rules.max {
-			return f, fmt.Errorf("the file is larger than %s", sizeText(rules.max))
-		}
-		f.Type = sniff(f.path, f.Name)
-		if !rules.accepts(f.Name, f.Type) {
-			return f, fmt.Errorf("%s is not an accepted file type", f.Name)
-		}
-		if previewable(f.Type) {
-			f.URL = s.e.cfg.Prefix + "/s/" + s.id + "/file/" + f.id
-		}
-		return f, nil
+		return f, fmt.Errorf("the upload was cut off")
 	}
+	if n > rules.max {
+		return f, tooLarge
+	}
+	f.Type = sniff(f.path, f.Name)
+	if !rules.accepts(f.Name, f.Type) {
+		return f, fmt.Errorf("%s is not an accepted file type", f.Name)
+	}
+	if previewable(f.Type) {
+		f.URL = s.e.cfg.Prefix + "/s/" + s.id + "/file/" + f.id
+	}
+	return f, nil
 }
 
 // sniff is the type the file's contents show; for contents too plain to

@@ -406,7 +406,7 @@
   function upload(root, sid, c, field, file, onProgress) {
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
-      const q = new URLSearchParams({ c, field });
+      const q = new URLSearchParams({ c, field, name: file.name });
       xhr.open("POST", PREFIX + "/s/" + encodeURIComponent(sid) + "/upload?" + q);
       xhr.withCredentials = true;
       xhr.responseType = "json";
@@ -414,9 +414,8 @@
       const fail = () => resolve([{ t: "ok", error: "The upload failed. Try again." }]);
       xhr.onload = () => (xhr.status === 200 && Array.isArray(xhr.response) ? resolve(xhr.response) : fail());
       xhr.onerror = fail;
-      const body = new FormData();
-      body.append("file", file);
-      xhr.send(body);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.send(file);
     });
   }
 

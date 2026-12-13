@@ -257,9 +257,11 @@ func (p *Package) Register(r *laravel.Registrar) error {
 			return
 		}
 		// No timeout: the socket is a long-lived stream, and the
-		// timeout's cleanup would flush the hijacked connection.
+		// timeout's cleanup would flush the hijacked connection. No body
+		// limit: the engine caps its messages, and an upload by its
+		// field's max.
 		route.Any(strings.TrimSuffix(prefix, "/")+"/{path...}", p.handler(p.engine.Runtime())).
-			Name("live.runtime").Timeout(0)
+			Name("live.runtime").Timeout(0).Limits(web.Limits{Body: web.NoLimit})
 	})
 	if err != nil && strings.Contains(err.Error(), "no component") {
 		err = fmt.Errorf("%w (start the app with laravel live:dev, or build it with laravel live:build: both register components)", err)

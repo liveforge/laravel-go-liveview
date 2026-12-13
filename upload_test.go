@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -25,13 +25,8 @@ var pngBytes = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x
 
 func postFile(t *testing.T, srv *httptest.Server, sid, field, name string, data []byte, origin string) []serverMsg {
 	t.Helper()
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	fw, _ := mw.CreateFormFile("file", name)
-	fw.Write(data)
-	mw.Close()
-	req, _ := http.NewRequest("POST", srv.URL+"/_live/s/"+sid+"/upload?field="+field, &body)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req, _ := http.NewRequest("POST", srv.URL+"/_live/s/"+sid+"/upload?field="+field+"&name="+url.QueryEscape(name), bytes.NewReader(data))
+	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Origin", origin)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
