@@ -11,6 +11,7 @@
 //	live test ./...        # also run, vet, install
 //	live overlay           # refresh it; prints the overlay file's path
 //	live clean             # remove this project's overlay
+//	live upgrade [v0.13.0] # move the go modules, npm package and this command to a version (latest)
 //
 // The overlay is one small directory per project under the user cache
 // directory, rewritten in place only when a registration changes, so the

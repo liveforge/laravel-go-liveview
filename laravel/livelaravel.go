@@ -233,7 +233,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.FieldErrors == nil {
 		p.cfg.FieldErrors = fieldErrors
 	}
-	r.Commands(devCommand{}, &buildCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -398,6 +398,21 @@ func (devCommand) Description() string {
 
 func (devCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("dev", nil)
+}
+
+// upgradeCommand is laravel live:upgrade [version]: the live modules
+// the app requires, its laravel-go-liveview npm package and the live
+// command, at one version (the latest when none is given).
+type upgradeCommand struct{}
+
+func (upgradeCommand) Name() string { return "live:upgrade" }
+
+func (upgradeCommand) Description() string {
+	return "Upgrade every liveview dependency (Go modules, npm package, live command) to one version"
+}
+
+func (upgradeCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("upgrade", c.Args)
 }
 
 // buildCommand is laravel live:build: go build with every component
