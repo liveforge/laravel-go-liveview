@@ -104,6 +104,9 @@ type Patch struct {
 	// the form that had errors passed.
 	Errors map[string][]string `json:"errors,omitempty"`
 	Valid  bool                `json:"valid,omitempty"`
+	// Pending, on a join's reply, says the page's Connected runs: its
+	// patch follows outside the reply.
+	Pending bool `json:"pending,omitempty"`
 }
 
 type sessionKey struct{}

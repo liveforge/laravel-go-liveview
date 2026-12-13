@@ -700,6 +700,35 @@ livelaravel.New().Services(func(ctx context.Context) any { return services.From(
 - On a websocket, a session the message saves keeps its cookie; a
   sign-in or sign-out changes the page's owner, and the page reloads.
 
+### Testing live pages
+
+`livetest` drives a live page through the app's own handler, as
+`webtest` drives a route: same middleware, session and validation.
+
+```go
+func TestLevels(t *testing.T) {
+	client := webtest.New(t, app).ActingAs(admin)
+
+	page := livetest.Visit(t, client, "/admin/levels")
+	page.Submit("Save", url.Values{"name": {""}}).AssertInvalid("name")
+	page.Submit("Save", url.Values{"name": {"PhD"}}).AssertValid().AssertSee("PhD")
+	page.Call("Delete", 3).AssertDontSee("Diploma")
+}
+```
+
+- `Visit` loads and joins the page; a page's `Connected` has run when
+  it returns.
+- Actions: `Call(handler, args...)` (by position, as
+  `@click="Delete(.ID)"`), `Submit(handler, url.Values)` (as
+  `@submit`), `Set(field, value)` (as `bind:value`),
+  `Upload(field, webtest.FakeImage(...))` (as `bind:file`), and
+  `Receive()` for what the server sends on its own, such as a
+  `Publish`. `Component(cid)` aims them at a live component.
+- Assertions read the page the browser would show: `AssertSee`,
+  `AssertDontSee`, `AssertInvalid`, `AssertValid`, `AssertOK`,
+  `AssertError`, `AssertRedirect` and `AssertPushed`. `HTML()` is the
+  page itself.
+
 ## The live command
 
 ```sh

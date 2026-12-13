@@ -110,6 +110,7 @@ func (s *Session) handle(ctx context.Context, m clientMsg) []serverMsg {
 	case "join":
 		msgs := []serverMsg{{T: "render", Ref: m.Ref, Patch: s.RenderContext(ctx)}}
 		if s.waits() {
+			msgs[0].Pending = true
 			// What the page loads once the browser is there arrives on
 			// the event stream, so the join answers at once.
 			bctx := context.WithoutCancel(ctx)
