@@ -300,7 +300,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			handlers[key] = uses
 		}
 		for _, b := range c.binds {
-			b.nargs = bindUse
+			if b.nargs != bindFileUse {
+				b.nargs = bindUse
+			}
 			handlers[key] = append(handlers[key], b)
 		}
 		if f.tag != "" && files2[f.tag].ct.live {

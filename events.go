@@ -278,8 +278,12 @@ func splitCallAny(s string) (string, []string, bool, error) {
 	return s[:open], args, true, nil
 }
 
-// bindUse marks a handlerUse that is a bound field, not a handler.
-const bindUse = -2
+// bindUse marks a handlerUse that is a bound field, not a handler;
+// bindFileUse one bound with bind:file, a live.Upload.
+const (
+	bindUse     = -2
+	bindFileUse = -3
+)
 
 // bindAttrs compiles bind:value="Query" (and bind:checked="Done") on a
 // form field: the field renders with the value, and the browser writes
@@ -288,8 +292,11 @@ const bindUse = -2
 func (c *compiler) bindAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) {
 	parts := strings.Split(strings.TrimPrefix(a.name, "bind:"), ".")
 	prop := parts[0]
+	if prop == "file" {
+		return c.bindFile(t, a, ln)
+	}
 	if prop != "value" && prop != "checked" {
-		return nil, fmt.Errorf("%s:%d: %s: bind value or checked%s", c.file, ln, a.name, didYouMean(prop, []string{"value", "checked"}))
+		return nil, fmt.Errorf("%s:%d: %s: bind value, checked or file%s", c.file, ln, a.name, didYouMean(prop, []string{"value", "checked", "file"}))
 	}
 	tag := strings.ToLower(t.name)
 	if tag != "input" && tag != "textarea" && tag != "select" {
@@ -338,6 +345,29 @@ func (c *compiler) bindAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) 
 		out = append(out, tagAttr{name: "value", value: "{{." + field + "}}", hasValue: true})
 	}
 	return out, nil
+}
+
+// bindFile compiles bind:file="Photo" on a file input: what the user
+// picks uploads to the live.Upload field Photo.
+func (c *compiler) bindFile(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) {
+	if a.name != "bind:file" {
+		return nil, fmt.Errorf("%s:%d: %s: bind:file takes no modifiers", c.file, ln, a.name)
+	}
+	isFile := false
+	for _, x := range t.attrs {
+		if x.name == "type" && x.value == "file" {
+			isFile = true
+		}
+	}
+	if strings.ToLower(t.name) != "input" || !isFile {
+		return nil, fmt.Errorf("%s:%d: <%s %s>: bind:file works on <input type=\"file\">", c.file, ln, t.name, a.name)
+	}
+	field := strings.TrimSpace(a.value)
+	if field == "" || !unicode.IsUpper(rune(field[0])) || strings.ContainsAny(field, ". ()") {
+		return nil, fmt.Errorf("%s:%d: %s=%q: name a live.Upload field of the page, like bind:file=\"Photo\"", c.file, ln, a.name, field)
+	}
+	c.binds = append(c.binds, handlerUse{name: field, nargs: bindFileUse, file: c.file, line: ln})
+	return []tagAttr{{name: "lv-upload", value: field, hasValue: true}}, nil
 }
 
 func hasAttrNamed(t *tagToken, name string) bool {
