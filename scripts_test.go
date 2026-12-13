@@ -302,3 +302,19 @@ func TestSetupSrc(t *testing.T) {
 type ratedPage struct{}
 
 func (ratedPage) Template() string { return "rated" }
+
+// With Vite, an @/ path that isn't a template is Vite's alias, unless a
+// component template has its name: then the path is wrong.
+func TestAtImportTypo(t *testing.T) {
+	fsys := fstest.MapFS{
+		"components/product_card.html": {Data: []byte(`<div>card</div>`)},
+		"cards.html":                   {Data: []byte(`<script setup>import ProductCard from "@/product_card"; import Lib from "@/lib/x"</script><main><ProductCard /></main>`)},
+	}
+	if _, err := New(Config{Templates: fsys, Vite: true}); err == nil || !strings.Contains(err.Error(), `(did you mean @/components/product_card?)`) {
+		t.Fatalf("a wrong @/ path: %v", err)
+	}
+	fsys["cards.html"] = &fstest.MapFile{Data: []byte(`<script setup>import ProductCard from "@/components/product_card"</script><main><ProductCard /></main>`)}
+	if _, err := New(Config{Templates: fsys, Vite: true}); err != nil {
+		t.Fatalf("the right path: %v", err)
+	}
+}
