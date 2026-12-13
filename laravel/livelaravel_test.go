@@ -17,13 +17,13 @@ import (
 	"github.com/coder/websocket/wsjson"
 	live "github.com/paulmanoni/laravel-go-liveview"
 	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"
-	"go.laravel.com/broadcast"
-	"go.laravel.com/event"
-	"go.laravel.com/web"
 	"go.laravel.com"
+	"go.laravel.com/broadcast"
 	"go.laravel.com/config"
+	"go.laravel.com/event"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
+	"go.laravel.com/web"
 )
 
 type Order struct {
