@@ -68,9 +68,9 @@ const adapters = {
     return reactIsland({ createElement, createRoot, flushSync }, c.default);
   }`,
   vue: (file) => `async () => {
-    const [c, { createApp, h, reactive }, { vueIsland }] = await Promise.all([
+    const [c, { createApp, h, reactive, shallowReactive }, { vueIsland }] = await Promise.all([
       import(${JSON.stringify(file)}), import("vue"), import("laravel-go-liveview/vue")]);
-    return vueIsland({ createApp, h, reactive }, c.default);
+    return vueIsland({ createApp, h, reactive, shallowReactive }, c.default);
   }`,
 };
 

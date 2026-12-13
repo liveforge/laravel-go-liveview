@@ -605,13 +605,15 @@
     setTimeout(() => el.remove(), 6000);
   }
 
-  function errorPage(src) {
+  // errorPage opens src, or html when src is null, over the page.
+  function errorPage(src, html) {
     errorStyles();
     document.querySelectorAll(".lv-error-page").forEach((el) => el.remove());
     const el = document.createElement("div");
     el.className = "lv-error-page";
     const frame = document.createElement("iframe");
-    frame.src = src;
+    if (src) frame.src = src;
+    else frame.srcdoc = html;
     frame.title = "Error";
     const close = document.createElement("button");
     close.type = "button";
@@ -627,6 +629,27 @@
     document.addEventListener("keydown", esc);
     el.append(frame, close);
     document.body.appendChild(el);
+  }
+
+  // scriptError is an error in the browser: an island that failed to
+  // mount or render, a component script, one of its hooks. It is logged
+  // and fires lv:error (with script set); in development (Config.Dev)
+  // it opens over the page too, as a server error does, rather than
+  // leaving a blank where the island should be.
+  function scriptError(root, where, err) {
+    console.error("live: " + where + ":", err);
+    if (!root || !root.dispatchEvent) return;
+    const text = (err && err.message) || String(err);
+    const ev = new CustomEvent("lv:error", { detail: text, bubbles: true, cancelable: true });
+    ev.status = 0;
+    ev.page = null;
+    ev.script = where;
+    root.dispatchEvent(ev);
+    if (ev.defaultPrevented || !root.hasAttribute("data-lv-dev")) return;
+    import(PREFIX + "/errors.js")
+      .then((m) => m.page(where, err))
+      .then((html) => errorPage(null, html))
+      .catch((e) => console.error("live: the error page:", e));
   }
 
   // offline marks a live root lv-offline, with a banner, once its
@@ -888,7 +911,7 @@
 
   function destroyIsland(inst) {
     // A component that fails to unmount must not stop the new ones.
-    try { if (inst.destroy) inst.destroy(); } catch (e) { console.error("live: island", e); }
+    try { if (inst.destroy) inst.destroy(); } catch (e) { scriptError(null, "island", e); }
     inst.gone = true;
   }
 
@@ -923,7 +946,7 @@
     el.replaceWith(kept);
     root.lvIslands.set(kept, inst);
     if (inst.update) {
-      try { inst.update(islandProps(root, kept)); } catch (e) { console.error("live: island", e); }
+      try { inst.update(islandProps(root, kept)); } catch (e) { scriptError(root, "island " + kept.getAttribute("data-lv-island"), e); }
     }
     return true;
   }
@@ -1007,7 +1030,7 @@
       const tag = el.getAttribute("data-lv-setup");
       const load = loaders.get(tag);
       if (!load) continue;
-      const inst = { props: {}, mount: [], update: [], destroy: [], disconnect: [], reconnect: [], ready: false };
+      const inst = { el, props: {}, mount: [], update: [], destroy: [], disconnect: [], reconnect: [], ready: false };
       root.lvSetups.set(el, inst);
       // What the server rendered, so a patch leaves what the script set.
       el.lvServerAttrs = new Map([...el.attributes].map((a) => [a.name, a.value]));
@@ -1040,10 +1063,10 @@
             const undo = fn();
             if (typeof undo === "function") inst.destroy.push(undo);
           } catch (e) {
-            console.error("live: onMount:", e);
+            scriptError(root, tag + " onMount", e);
           }
         }
-      }).catch((e) => console.error("live: the script of component " + tag + ":", e));
+      }).catch((e) => scriptError(root, "the script of component " + tag, e));
     }
   }
 
@@ -1077,14 +1100,14 @@
       try {
         fn();
       } catch (e) {
-        console.error("live: on" + kind[0].toUpperCase() + kind.slice(1) + ":", e);
+        scriptError(inst.el && inst.el.closest("[data-lv-root]"), (inst.el ? inst.el.getAttribute("data-lv-setup") + " " : "") + "on" + kind[0].toUpperCase() + kind.slice(1), e);
       }
     }
   }
 
   // when runs mount as the element's data-lv-load asks.
   function when(el, mount) {
-    const run = () => mount().catch((e) => console.error("live: island", el.getAttribute("data-lv-island"), e));
+    const run = () => mount().catch((e) => scriptError(el.closest("[data-lv-root]"), "island " + el.getAttribute("data-lv-island"), e));
     const load = el.getAttribute("data-lv-load");
     if (load === "visible" && "IntersectionObserver" in window) {
       const io = new IntersectionObserver((entries) => {
@@ -1106,6 +1129,11 @@
       return r && r.lvSend ? r : first;
     };
     return {
+      // error reports an error the island's framework caught, such as
+      // one in a later render: it shows as a failed mount does.
+      error(err, info) {
+        scriptError(at(), "island " + el.getAttribute("data-lv-island") + (info ? " (" + info + ")" : ""), err);
+      },
       set(prop, value) {
         const field = parse(el, "data-lv-bind")[prop];
         if (!field) throw new Error("live: island prop " + prop + " is not bound; use bind in the template");
