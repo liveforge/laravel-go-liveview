@@ -15,7 +15,8 @@
 export function reactIsland({ createElement, createRoot, flushSync }, component) {
   return (el, props, live) => {
     const bound = JSON.parse(el.getAttribute("data-lv-bind") || "{}");
-    const root = createRoot(el);
+    // React 19 reports what no error boundary caught here; 18 ignores it.
+    const root = createRoot(el, live && live.error ? { onUncaughtError: (err) => live.error(err) } : undefined);
     let current = props;
     const render = () => {
       const p = { ...current };

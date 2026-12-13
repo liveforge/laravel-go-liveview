@@ -80,6 +80,13 @@ document.addEventListener("lv:error", (e) => {
 })
 ```
 
+An island or component script that throws (on mount, in a render, in
+a hook) shows the same way under `Config.Dev`: a debug page over the
+page with the error, the lines around it in your `.vue`/`.jsx` file
+(read through Vite's source map) and the stack, instead of a blank where
+the island should be. Outside development it is logged, and `lv:error`
+fires with `e.script` naming the island.
+
 A live root has the class `lv-error` until its next action succeeds,
 and `lv-offline` (with a `.lv-offline-banner` saying "Reconnecting…")
 while its connection is down.
@@ -565,9 +572,9 @@ Register the island yourself, with the adapter from `/_live/`:
 <island:week :days=".Days" bind:picked="Picked" @book="Book" />
 
 <script type="module">
-  import { createApp, h, reactive } from "vue";
+  import { createApp, h, shallowReactive } from "vue";
   import { vueIsland } from "/_live/vue.js";
-  Live.island("Week", vueIsland({ createApp, h, reactive }, Week));
+  Live.island("Week", vueIsland({ createApp, h, shallowReactive }, Week));
 </script>
 ```
 

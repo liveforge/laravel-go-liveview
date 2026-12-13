@@ -178,6 +178,9 @@ func (s *Session) wrap(html string) string {
 	if s.tr != "" {
 		tr = ` data-lv-transport="` + s.tr + `"`
 	}
+	if s.e.cfg.Dev {
+		tr += ` data-lv-dev` // the browser shows script errors over the page
+	}
 	return `<div data-lv-root data-lv-session="` + s.id + `"` + tr + `>` + html + `</div>`
 }
 
