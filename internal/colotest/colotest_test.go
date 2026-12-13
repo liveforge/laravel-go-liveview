@@ -36,7 +36,7 @@ func TestColocatedPages(t *testing.T) {
 				t.Errorf("dev=%v: dashboard lacks %q:\n%s", dev, want, body)
 			}
 		}
-		if body := get(t, e, func() any { return &pages.About{Title: "Hi"} }); !strings.Contains(body, "<h1>Hi</h1>") {
+		if body := get(t, e, func() any { return &pages.About{Title: "Hi"} }); !strings.Contains(body, "<h1>Hi</h1>") || !strings.Contains(body, `<p class="empty">Nothing yet</p>`) {
 			t.Errorf("dev=%v: about:\n%s", dev, body)
 		}
 	}

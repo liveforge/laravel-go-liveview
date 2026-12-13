@@ -87,7 +87,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	var files []file
 	var scripts []*componentScript
 	files2 := map[string]*componentFile{}
-	r := &importResolver{fsys: fsys, comps: comps, paths: map[string]string{}, files: map[string]string{}, vite: vite}
+	r := &importResolver{fsys: fsys, comps: comps, paths: map[string]string{}, files: map[string]string{}, vite: vite, app: appModule()}
 	// A template named after a component struct (data.html for Data)
 	// is that component's, wherever it sits. Other templates are pages,
 	// except in a components folder, where they wait for a struct.

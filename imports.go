@@ -17,7 +17,9 @@ import (
 //	</script>
 //
 // The path is the component's template without .html, relative to the
-// importing file, or to the templates' root with @/ ("@/components/card"). The tag <CartItem> exists only in that file. A page may
+// importing file, or from the app's root with @/: the folder of go.mod
+// ("@/handlers/components/card"), or the templates' root
+// ("@/components/card" in resources/views). The tag <CartItem> exists only in that file. A page may
 // hold a <script setup> of imports only.
 
 // importedComponent is a component a template imports.
@@ -34,6 +36,38 @@ type importResolver struct {
 	paths map[string]string // tag → its template file
 	files map[string]string // template file → tag
 	vite  bool
+	app   string // the main module's path in fsys, when templates are co-located
+}
+
+// atPath is where @/rest names in fsys: from the app's root (co-located
+// templates are mounted under the module's path), else the templates'.
+func (r *importResolver) atPath(rest string) string {
+	rest = path.Clean(rest)
+	if r.app != "" {
+		p := path.Join(r.app, rest)
+		for _, q := range []string{p, p + ".html"} {
+			if _, ok := r.files[q]; ok {
+				return p
+			}
+			if _, err := fs.Stat(r.fsys, q); err == nil {
+				return p
+			}
+		}
+	}
+	return rest
+}
+
+// spec is how file imports the template or script to (without .html):
+// ./ beside it, @/ from the app's root when it is elsewhere in a
+// co-located app, ../ otherwise.
+func (r *importResolver) spec(file, to string) string {
+	rel := relPath(path.Dir(file), to)
+	if r.app != "" && strings.HasPrefix(rel, "../") {
+		if rest, ok := strings.CutPrefix(to, r.app+"/"); ok {
+			return "@/" + rest
+		}
+	}
+	return rel
 }
 
 var defaultImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"']+)["']`)
@@ -43,7 +77,7 @@ func (r *importResolver) resolve(file, spec string, ln int) (string, bool, error
 	var p string
 	switch {
 	case strings.HasPrefix(spec, "@/"):
-		p = path.Clean(spec[2:]) // from the templates' root
+		p = r.atPath(spec[2:]) // from the app's root
 	case strings.HasPrefix(spec, "./"), strings.HasPrefix(spec, "../"):
 		p = path.Join(path.Dir(file), spec)
 	default:
@@ -76,7 +110,11 @@ func (r *importResolver) resolve(file, spec string, ln int) (string, bool, error
 	}
 	var specs []string
 	for f := range r.files {
-		specs = append(specs, relPath(path.Dir(file), strings.TrimSuffix(f, ".html")))
+		to := strings.TrimSuffix(f, ".html")
+		specs = append(specs, relPath(path.Dir(file), to))
+		if sp := r.spec(file, to); strings.HasPrefix(sp, "@/") {
+			specs = append(specs, sp)
+		}
 	}
 	sort.Strings(specs)
 	return "", false, fmt.Errorf("%s:%d: import from %q: no component %s%s", file, ln, spec, p, didYouMean(spec, specs))
@@ -91,7 +129,11 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 		name, spec := body[m[2]:m[3]], body[m[4]:m[5]]
 		ln := cs.setupLine + strings.Count(body[:m[0]], "\n")
 		if _, ok := islandKinds[path.Ext(spec)]; ok {
-			cs.islands = append(cs.islands, importedIsland{name: name, spec: spec, path: path.Join(path.Dir(cs.file), spec), line: ln})
+			p := path.Join(path.Dir(cs.file), spec)
+			if strings.HasPrefix(spec, "@/") {
+				p = r.atPath(spec[2:])
+			}
+			cs.islands = append(cs.islands, importedIsland{name: name, spec: spec, path: p, line: ln})
 			cut = append(cut, [2]int{m[0], m[1]})
 			continue
 		}
@@ -211,7 +253,7 @@ func checkXTags(file, src string, r *importResolver) error {
 			name := ct.typ.Name()
 			hint := ""
 			if p, ok := r.paths[tag]; ok {
-				hint = fmt.Sprintf(" and add import %s from %q to <script setup>", name, relPath(path.Dir(file), strings.TrimSuffix(p, ".html")))
+				hint = fmt.Sprintf(" and add import %s from %q to <script setup>", name, r.spec(file, strings.TrimSuffix(p, ".html")))
 			}
 			return fmt.Errorf("%s:%d: <x-%s>: components are imported; write <%s>%s", file, line(src, i), src[at:j], name, hint)
 		}

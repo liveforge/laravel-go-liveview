@@ -66,7 +66,16 @@ func (s *lsp) importLine(uri, tag string) string {
 	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("import %s from %q", pascal(tag), importSpec(uriPath(uri), tpl))
+	file := uriPath(uri)
+	spec := importSpec(file, tpl)
+	// Up and over: from the app's root instead, as it reads the same
+	// from any folder.
+	if strings.HasPrefix(spec, "../") && atRoot(s.root, file) == s.root {
+		if r, err := filepath.Rel(s.root, strings.TrimSuffix(tpl, ".html")); err == nil && !strings.HasPrefix(r, "..") {
+			spec = "@/" + filepath.ToSlash(r)
+		}
+	}
+	return fmt.Sprintf("import %s from %q", pascal(tag), spec)
 }
 
 // importEdit adds line to the file's <script setup>, or adds one.
