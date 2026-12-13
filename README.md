@@ -278,6 +278,14 @@ templates for you, with Vite (`npm run dev`) beside it. `laravel live:build` bui
 `live:dev` after upgrading the library, so the new generator writes the
 registration files.
 
+Test a page as `webtest` tests a route
+([reference](docs/reference.md#testing-live-pages)):
+
+```go
+page := livetest.Visit(t, webtest.New(t, app), "/levels")
+page.Submit("Save", url.Values{"name": {""}}).AssertInvalid("name")
+```
+
 ## Tools
 
 - `go install github.com/paulmanoni/laravel-go-liveview/cmd/live@latest`
