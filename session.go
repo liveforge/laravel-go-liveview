@@ -64,6 +64,10 @@ type Session struct {
 	inbox      []inbound
 	delivering bool
 
+	// Uploads (upload.go): the session's temporary files.
+	upMu  sync.Mutex
+	files map[string]*File
+
 	outMu  sync.Mutex
 	out    []serverMsg   // messages for the browser outside a reply (SSE, poll)
 	outSig chan struct{} // signalled when out grows
@@ -212,6 +216,8 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 	case SetEvent:
 		field, _ := args["field"].(string)
 		err = setField(target, field, args["value"])
+	case uploadEvent:
+		err = s.applyUpload(ctx, target)
 	case ValidateEvent:
 		shown, err = s.validateField(ctx, target, args)
 		valid = err == nil && len(shown) == 0

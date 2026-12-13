@@ -1,0 +1,1 @@
+{{define "photo"}}<input type="file" bind:file="Photo" accept="image/*"><progress lv-progress="Photo"></progress><i>{{.Photo.Error}}</i>{{with .Photo.File}}<b>{{.Name}} {{.Size}} {{.Type}}</b><img src="{{.URL}}">{{end}}<u>{{len .Docs.Files}}</u>{{end}}

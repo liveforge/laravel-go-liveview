@@ -46,6 +46,7 @@ Every option, rule and edge case is in the
 <form @submit="Save">…</form>                     <!-- sends the form's fields -->
 <input name="q" @input.debounce.300ms="Search">   <!-- sends the value -->
 <input bind:value="Query">                        <!-- two-way, live:"client" field -->
+<input type="file" bind:file="Photo">             <!-- uploads to a live.Upload field -->
 ```
 
 ```go

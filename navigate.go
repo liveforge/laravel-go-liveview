@@ -296,6 +296,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request) (Patc
 		return Patch{}, false
 	}
 	hub.drop(s, nil) // the old page's listeners; the new page's Connected adds its own
+	s.dropFiles()    // and its uploads
 	return s.stamp(Patch{Trees: trees, JS: s.js}), true
 }
 

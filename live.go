@@ -592,6 +592,7 @@ func (e *Engine) take(id string, r *http.Request) *Session {
 	}
 	if time.Now().After(p.expires) {
 		hub.drop(p.s, nil)
+		p.s.dropFiles()
 		return nil
 	}
 	e.sockets.Store(id, p)
@@ -618,6 +619,7 @@ func (e *Engine) sweep() {
 		e.pending.Range(func(k, v any) bool {
 			if p := v.(*pendingSession); now.After(p.expires) && e.pending.CompareAndDelete(k, v) {
 				hub.drop(p.s, nil)
+				p.s.dropFiles()
 			}
 			return true
 		})
@@ -728,7 +730,7 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 		}
 	}
 	for _, u := range uses {
-		if u.nargs == bindUse {
+		if u.nargs == bindUse || u.nargs == bindFileUse {
 			f, ok := pt.Elem().FieldByName(u.name)
 			if !ok || len(f.Index) != 1 {
 				var fields []string
@@ -736,6 +738,15 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 					fields = append(fields, pt.Elem().Field(i).Name)
 				}
 				return fmt.Errorf("live: %s:%d: bind: %s has no field %s%s", u.file, u.line, page, u.name, didYouMean(u.name, fields))
+			}
+			if u.nargs == bindFileUse {
+				if f.Type != uploadType {
+					return fmt.Errorf("live: %s:%d: bind:file: %s.%s is a %s; make it a live.Upload", u.file, u.line, page, u.name, f.Type)
+				}
+				if _, err := rulesOf(f); err != nil {
+					return fmt.Errorf("live: %s:%d: bind:file: %w", u.file, u.line, err)
+				}
+				continue
 			}
 			if !hasTagOption(f.Tag.Get("live"), "client") {
 				return fmt.Errorf("live: %s:%d: bind: %s.%s is not writable from the browser; tag it `live:\"client\"`", u.file, u.line, page, u.name)

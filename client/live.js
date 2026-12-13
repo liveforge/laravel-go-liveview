@@ -297,6 +297,33 @@
     }
     syncBinds(root);
 
+    // bind:file: each file the user picks uploads as they pick it, its
+    // progress on the field's lv-progress elements; the reply is a patch.
+    root.lvUploading = new Map(); // field -> uploads running
+    root.addEventListener("change", async (ev) => {
+      const el = ev.target.closest("[lv-upload]");
+      if (!el || !root.contains(el) || !el.files || !el.files.length) return;
+      const field = el.getAttribute("lv-upload");
+      const files = [...el.files];
+      el.value = "";
+      root.lvUploading.set(field, (root.lvUploading.get(field) || 0) + 1);
+      el.setAttribute("data-loading", "");
+      loading(root);
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const msgs = await upload(root, sid, scope(root, el), field, files[i], (p) =>
+            progress(root, field, (i + p) / files.length));
+          for (const m of msgs) receive(m);
+        }
+      } finally {
+        progress(root, field, null);
+        const n = root.lvUploading.get(field) - 1;
+        if (n) root.lvUploading.set(field, n);
+        else { root.lvUploading.delete(field); el.removeAttribute("data-loading"); }
+        loading(root);
+      }
+    });
+
     // validate="blur" (or "input") on a form with @submit checks the fields
     // the user has been through, with the handler's rules, as they go.
     const validateTimers = new WeakMap();
@@ -375,6 +402,45 @@
     }
   }
 
+  // upload posts one file to a live.Upload field; onProgress gets 0..1.
+  function upload(root, sid, c, field, file, onProgress) {
+    return new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      const q = new URLSearchParams({ c, field, name: file.name });
+      xhr.open("POST", PREFIX + "/s/" + encodeURIComponent(sid) + "/upload?" + q);
+      xhr.withCredentials = true;
+      xhr.responseType = "json";
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      const fail = () => resolve([{ t: "ok", error: "The upload failed. Try again." }]);
+      xhr.onload = () => (xhr.status === 200 && Array.isArray(xhr.response) ? resolve(xhr.response) : fail());
+      xhr.onerror = fail;
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.send(file);
+    });
+  }
+
+  // progress shows an upload's share done (null: finished) on the
+  // field's lv-progress elements: a <progress>'s value, else a --lv-progress
+  // style property and data-progress.
+  function progress(root, field, share) {
+    for (const el of root.querySelectorAll("[lv-progress]")) {
+      if (el.getAttribute("lv-progress") !== field) continue;
+      const pct = share === null ? null : Math.round(share * 100);
+      if (el.tagName === "PROGRESS") {
+        el.max = 100;
+        if (pct === null) el.removeAttribute("value");
+        else el.value = pct;
+      }
+      if (pct === null) {
+        el.removeAttribute("data-progress");
+        el.style.removeProperty("--lv-progress");
+      } else {
+        el.setAttribute("data-progress", pct);
+        el.style.setProperty("--lv-progress", pct + "%");
+      }
+    }
+  }
+
   // syncBinds sets bound fields to the server's value, except the one
   // the user is typing in.
   function syncBinds(root) {
@@ -411,6 +477,7 @@
   function loading(root) {
     const running = new Set();
     for (const el of root.lvBusy.values()) for (const n of (el.lvEvents || new Map()).values()) running.add(n);
+    for (const f of (root.lvUploading || new Map()).keys()) running.add(f);
     for (const el of root.querySelectorAll("[lv-loading]")) {
       const names = el.getAttribute("lv-loading").split(/[\s,]+/).filter(Boolean);
       const on = names.length ? names.some((n) => running.has(n)) : running.size > 0;

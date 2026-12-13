@@ -50,7 +50,7 @@ func TestBind(t *testing.T) {
 
 func TestBindErrors(t *testing.T) {
 	load := map[string]string{
-		`<input bind:valu="Query">`:        `bind value or checked (did you mean value?)`,
+		`<input bind:valu="Query">`:        `bind value, checked or file (did you mean value?)`,
 		`<div bind:value="Query">`:         `bind works on input, textarea and select`,
 		`<input bind:value=".Query">`:      `name a field of the page`,
 		`<input bind:value.lazzy="Query">`: `no modifier "lazzy" (did you mean lazy?)`,

@@ -133,6 +133,47 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - From an island, `live.call("Save", data)` resolves with
   `{ok, errors, error}`.
 
+### Uploads
+
+A `live.Upload` field takes the files an input with `bind:file` picks,
+as the user picks them:
+
+```go
+type Profile struct {
+	Photo live.Upload `accept:"image/*" max:"5MB"`
+}
+
+func (p *Profile) Save(ctx context.Context) error {
+	if f := p.Photo.File(); f != nil {
+		return f.SaveAs("storage/avatars/" + f.Name)
+	}
+	return nil
+}
+```
+
+```html
+<input type="file" accept="image/*" bind:file="Photo">
+<progress lv-progress="Photo"></progress>
+{{.Photo.Error}}
+{{with .Photo.File}}<img src="{{.URL}}" alt="{{.Name}}">{{end}}
+<button @click="Save">Save</button>
+```
+
+- The field's type is what makes it writable from the browser: no
+  `live:"client"` tag. Each file streams to a temporary file, removed
+  when the field lets it go (`Clear`, `Remove(i)`, a new file) or the
+  session ends; keep one with `SaveAs` or read it with `Open`.
+- `accept` lists extensions (`.pdf`) and types (`image/*`,
+  `image/png`), checked against the file's contents, not its name's
+  claim. `max` is one file's size (10MB when empty). `files:"3"` holds
+  up to three (add `multiple` to the input); with one, a new file
+  replaces the old. A refused file leaves its reason in `Error`.
+- `File` has `Name`, `Size`, `Type` (from the contents) and, for
+  images, `URL`: a preview only the uploading page can load.
+- `lv-progress="Photo"` sets a `<progress>`'s value, or `data-progress`
+  and `--lv-progress` on any element; `lv-loading="Photo"` shows while
+  it uploads.
+
 ## Components
 
 A component is a Go struct plus a template with the same name. Its
