@@ -16,6 +16,7 @@
 package live
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -89,6 +90,18 @@ type Config struct {
 	// ErrorText decides the text a visitor sees for a failed event.
 	// Nil shows PublicError messages and a generic text for the rest.
 	ErrorText func(error) string
+
+	// Failure decides how a failed callback (an event, a patch,
+	// Connected, a push) shows in the browser, and reports the error:
+	// see Failure. ctx is the callback's. Nil logs the error, shows
+	// ErrorText's text, and in development the error's page.
+	Failure func(ctx context.Context, err error) Failure
+
+	// PageError answers a page whose first render failed (Mount,
+	// HandleParams, the render) instead of the error's text: livelaravel
+	// renders the framework's error page. It may write nothing when the
+	// host answers the request itself.
+	PageError func(w http.ResponseWriter, r *http.Request, err error)
 
 	// Dev re-parses templates on every render.
 	Dev bool
@@ -172,6 +185,22 @@ type LayoutData struct {
 	Title   string
 	Content template.HTML
 	Script  template.HTML
+}
+
+// Failure is how a failed callback shows in the browser.
+type Failure struct {
+	// Message is the text the visitor sees, in a toast.
+	Message string
+	// Status is the HTTP status the error stands for: 4xx the visitor's
+	// doing, 5xx the server's.
+	Status int
+	// Page shows the error's own page over the live page instead of a
+	// toast, loaded from Prefix/s/{id}/error/{n}; the host serves that
+	// address from Engine.Failed (livelaravel: the framework's error
+	// page, its debug page in debug mode).
+	Page bool
+	// Visit sends the browser there instead, as a redirect does.
+	Visit string
 }
 
 // PublicError is an error whose message is safe to show a visitor.
@@ -399,11 +428,11 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		r = r.WithContext(e.injecting(r.Context()))
 		e.inject(r.Context(), page)
 		if err := callHook(reflect.ValueOf(page), "Mount", r.Context(), r); err != nil {
-			http.Error(w, e.errorText(err), statusOf(err))
+			e.pageError(w, r, err)
 			return
 		}
 		if err := callHook(reflect.ValueOf(page), "HandleParams", r.Context(), r); err != nil {
-			http.Error(w, e.errorText(err), statusOf(err))
+			e.pageError(w, r, err)
 			return
 		}
 		if r.Header.Get("X-Live-Navigate") != "" {
@@ -422,12 +451,12 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		s.req = r.Clone(context.Background())
 		html, err := s.renderRoot(r.Context())
 		if err != nil {
-			http.Error(w, e.errorText(err), http.StatusInternalServerError)
+			e.pageError(w, r, err)
 			return
 		}
 		doc, err := e.document(r.Context(), layout, page, html)
 		if err != nil {
-			http.Error(w, e.errorText(err), http.StatusInternalServerError)
+			e.pageError(w, r, err)
 			return
 		}
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.owner(r), expires: time.Now().Add(e.cfg.SessionTTL)})
@@ -626,6 +655,15 @@ func (e *Engine) sweep() {
 	}
 }
 
+// pageError answers a page whose first render failed.
+func (e *Engine) pageError(w http.ResponseWriter, r *http.Request, err error) {
+	if e.cfg.PageError != nil {
+		e.cfg.PageError(w, r, err)
+		return
+	}
+	http.Error(w, e.errorText(err), statusOf(err))
+}
+
 func (e *Engine) errorText(err error) string {
 	e.report(err)
 	if e.cfg.ErrorText != nil {
@@ -667,8 +705,31 @@ type panicError struct {
 func (p *panicError) Error() string { return p.err.Error() }
 func (p *panicError) Unwrap() error { return p.err }
 
+// PanicStack is the stack where the panic happened, for a host's error
+// page (livelaravel's debug page shows it).
+func (p *panicError) PanicStack() []byte { return p.stack }
+
 func recovered(format string, a ...any) error {
-	return &panicError{err: fmt.Errorf(format, a...), stack: debug.Stack()}
+	return &panicError{err: fmt.Errorf(format, a...), stack: panicStack(debug.Stack())}
+}
+
+// panicStack is stack from the frame that panicked: the goroutine line,
+// then the frames after the deepest panic and the runtime's own.
+func panicStack(stack []byte) []byte {
+	lines := bytes.SplitAfter(stack, []byte("\n"))
+	at := 0
+	for i := 1; i+1 < len(lines); i += 2 {
+		if bytes.HasPrefix(lines[i], []byte("panic(")) {
+			at = i + 2
+		}
+	}
+	if at == 0 {
+		return stack
+	}
+	for at+1 < len(lines) && bytes.HasPrefix(lines[at], []byte("runtime.")) {
+		at += 2
+	}
+	return bytes.Join(append(lines[:1:1], lines[at:]...), nil)
 }
 
 func statusOf(err error) int {

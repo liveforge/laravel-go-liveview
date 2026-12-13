@@ -59,6 +59,7 @@ type Package struct {
 
 	mw       *laravel.Middleware // the app's, for its global middleware
 	appCfg   *config.Config
+	shown    sync.Map // error pages' errors, reported already
 	disp     dispatcher
 	services []func(ctx context.Context) any
 	// viewFuncs are the app's Config.ContextFuncs, registered for its
@@ -233,6 +234,13 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.FieldErrors == nil {
 		p.cfg.FieldErrors = fieldErrors
 	}
+	if p.cfg.Failure == nil {
+		p.cfg.Failure = p.failure
+	}
+	if p.cfg.PageError == nil {
+		p.cfg.PageError = pageError
+	}
+	r.Errors(web.Errors{Ignore: p.reported})
 	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
@@ -260,6 +268,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		// timeout's cleanup would flush the hijacked connection. No body
 		// limit: the engine caps its messages, and an upload by its
 		// field's max.
+		route.Get(strings.TrimSuffix(prefix, "/")+"/s/{id}/error/{n}", p.errorPage).Name("live.error")
 		route.Any(strings.TrimSuffix(prefix, "/")+"/{path...}", p.handler(p.engine.Runtime())).
 			Name("live.runtime").Timeout(0).Limits(web.Limits{Body: web.NoLimit})
 	})
@@ -293,7 +302,8 @@ func (p *Package) Engine() (*live.Engine, error) {
 func (p *Package) handler(h http.Handler) web.Handler {
 	wrapped := web.WrapHandler(h)
 	return func(r *web.Request) *web.Response {
-		return wrapped(r.WithContext(context.WithValue(r.Context(), requestKey{}, r)))
+		ctx := context.WithValue(r.Context(), requestKey{}, r)
+		return wrapped(r.WithContext(context.WithValue(ctx, transportKey{}, r)))
 	}
 }
 
@@ -301,8 +311,10 @@ func (p *Package) handler(h http.Handler) web.Handler {
 // a redirect after an Inertia form, such as a sign-in) gets a 409 with
 // X-Inertia-Location, so the browser loads the page in full instead of
 // Inertia showing its HTML in a dialog.
+//
+// The page renders before its response goes out, so a failed render
+// answers with the framework's error response.
 func (p *Package) pageHandler(h http.Handler) web.Handler {
-	serve := p.handler(h)
 	return func(r *web.Request) *web.Response {
 		if runMessage(r) {
 			return web.NoContent()
@@ -314,7 +326,14 @@ func (p *Package) pageHandler(h http.Handler) web.Handler {
 				return nil
 			})
 		}
-		return serve(r)
+		failed := new(error)
+		ctx := context.WithValue(context.WithValue(r.Context(), requestKey{}, r), pageFailKey{}, failed)
+		out := &buffered{header: http.Header{}}
+		h.ServeHTTP(out, r.WithContext(ctx).Request)
+		if *failed != nil {
+			return web.Fail(framed(*failed))
+		}
+		return web.WrapHandler(out)(r)
 	}
 }
 

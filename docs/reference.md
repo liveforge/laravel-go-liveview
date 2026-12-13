@@ -47,8 +47,42 @@ func (c *Counter) Template() string                                  // template
 A method that has a built-in name but the wrong signature is an error at
 startup, so it can't silently never run.
 
-To show an error to the visitor, return `live.Errorf("…")`. Other errors
-show a generic message, or the full text with `Config.Dev`.
+## Errors
+
+```go
+func (p *Orders) Cancel(ctx context.Context, id int) error {
+	if !p.owns(id) {
+		return live.Errorf("That order is not yours.")
+	}
+	return p.orders.Cancel(ctx, id)
+}
+```
+
+`live.Errorf` text shows the visitor in a toast. Any other error is
+logged and shows a generic message; with `Config.Dev` its page opens
+over the live page instead: the error, what it wraps, a panic's stack.
+
+In a go.laravel.com app a live error goes through the framework, as a
+handler's does: the app's logger and `Errors.Report` get it, the
+visitor sees `web.PublicMessage`, a `web.Errorf(403, …)` or a not found
+opens the app's error view over the page, and in debug mode a server
+error opens the framework's debug page. An error that redirects (a
+`web.Responder`) sends the browser on. A page whose `Mount` fails
+answers with the framework's error page.
+
+To show errors your own way, cancel the `lv:error` event; restyle the
+defaults with `.lv-toast` and `.lv-error-page`:
+
+```js
+document.addEventListener("lv:error", (e) => {
+	e.preventDefault()
+	notify(e.detail, e.status) // e.page: the error page's address, if any
+})
+```
+
+A live root has the class `lv-error` until its next action succeeds,
+and `lv-offline` (with a `.lv-offline-banner` saying "Reconnecting…")
+while its connection is down.
 
 ## Events
 
@@ -728,8 +762,9 @@ func TestLevels(t *testing.T) {
   `Publish`. `Component(cid)` aims them at a live component.
 - Assertions read the page the browser would show: `AssertSee`,
   `AssertDontSee`, `AssertInvalid`, `AssertValid`, `AssertOK`,
-  `AssertError`, `AssertRedirect` and `AssertPushed`. `HTML()` is the
-  page itself.
+  `AssertError`, `AssertStatus`, `AssertRedirect` and `AssertPushed`.
+  `HTML()` is the page itself; `ErrorPage()` loads the page a failure
+  opens over it.
 
 ## The live command
 
@@ -792,6 +827,8 @@ Other editors can run `live lsp` as an HTML language server.
 | `Prefix` | `/_live` | where `Runtime()` is mounted |
 | `SessionTTL` | 1 minute | how long a session waits for its browser to join, or to rejoin |
 | `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event; any other failure is logged with `slog` (the app's log, the terminal with `LOG_CHANNEL=stderr`), with a panic's stack under `Dev` |
+| `Failure` | `ErrorText`, and the error's page under `Dev` (livelaravel: the framework's) | `func(ctx, err) live.Failure`: how a failed callback shows (text, status, page, redirect), and reports it |
+| `PageError` | the error's text (livelaravel: the framework's error page) | answers a page whose first render failed |
 | `Dev` | false | re-parses templates on every render and shows full errors |
 | `Owner` | none | ties a page's socket to whoever rendered it (the Laravel package sets it to the session and user) |
 | `NoTracking` | false | turns off skipping unchanged parts (see Performance) |

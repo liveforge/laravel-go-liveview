@@ -61,6 +61,8 @@ type msg struct {
 	Trees   json.RawMessage     `json:"trees,omitempty"`
 	JS      []live.Command      `json:"js,omitempty"`
 	Error   string              `json:"error,omitempty"`
+	Status  int                 `json:"status,omitempty"`
+	Page    string              `json:"page,omitempty"`
 	URL     string              `json:"url,omitempty"`
 	Errors  map[string][]string `json:"errors,omitempty"`
 	Valid   bool                `json:"valid,omitempty"`
@@ -279,6 +281,27 @@ func (p *Page) AssertError(text string) *Page {
 		p.fail("want the action to fail with %q, got %q", text, p.last.Error)
 	}
 	return p
+}
+
+// AssertStatus fails unless the last action failed with an error of
+// status, such as 403 for a web.Abort(403).
+func (p *Page) AssertStatus(status int) *Page {
+	p.t.Helper()
+	if p.last.Status != status {
+		p.fail("want the action to fail with status %d, got %d (%q)", status, p.last.Status, p.last.Error)
+	}
+	return p
+}
+
+// ErrorPage loads the error page the last action's failure shows over
+// the page, as the browser does: the framework's debug page for a
+// server error in debug mode, the app's error view for a 403.
+func (p *Page) ErrorPage() *webtest.Response {
+	p.t.Helper()
+	if p.last.Page == "" {
+		p.t.Fatalf("livetest: the last action shows no error page (error %q, status %d)", p.last.Error, p.last.Status)
+	}
+	return p.client.Get(p.last.Page)
 }
 
 // AssertInvalid fails unless the last action's form failed on each of
