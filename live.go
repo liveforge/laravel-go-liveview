@@ -110,6 +110,17 @@ type Config struct {
 	// livelaravel reads them from the Vite manifest.
 	IslandAssets func(name string) []string
 
+	// Validate checks a form, the argument of a handler that has a Rules
+	// or Authorize method, before the handler runs: it returns the
+	// failing fields' messages by name. data is what the browser sent.
+	// livelaravel validates with the framework's rules. Nil: forms aren't
+	// validated.
+	Validate func(ctx context.Context, form any, data map[string]any) (map[string][]string, error)
+
+	// FieldErrors finds a form's failing fields in an error a handler
+	// returns (livelaravel: a validation error of the framework's).
+	FieldErrors func(err error) map[string][]string
+
 	// Public is the app's public directory, embedded (//go:embed all:*
 	// in public/), for a binary deployed without it: livelaravel reads
 	// the Vite manifest from it when public/ has no build or dev server.
@@ -234,7 +245,7 @@ func New(cfg Config) (*Engine, error) {
 
 func (e *Engine) parse() (*template.Template, error) {
 	fsys, pkgs := templateFS(e.cfg.Templates, e.cfg.Dev)
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: e.cfg.ContextFuncs, dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets})
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets})
 	if err != nil {
 		return nil, err
 	}
@@ -633,7 +644,8 @@ func (e *Engine) errorText(err error) string {
 // stack of a panic.
 func (e *Engine) report(err error) {
 	var pe *PublicError
-	if err == nil || errors.As(err, &pe) {
+	var inv *InvalidError
+	if err == nil || errors.As(err, &pe) || errors.As(err, &inv) {
 		return
 	}
 	var p *panicError

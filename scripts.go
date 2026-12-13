@@ -20,7 +20,7 @@ import (
 //
 //	<script setup> … </script>   runs for each instance when it appears,
 //	                              with el, props, onMount, onUpdate, onDestroy,
-//	                              onDisconnect, onReconnect and push in scope
+//	                              onDisconnect, onReconnect, push and call in scope
 //	<script> … </script>         runs once per page, the first time the
 //	                              page shows the component
 //
@@ -378,7 +378,7 @@ func componentOf(t reflect.Type) *componentType {
 
 var (
 	propsUse = regexp.MustCompile(`\bprops\s*\.\s*([A-Za-z_$][\w$]*)`)
-	pushUse  = regexp.MustCompile(`\bpush\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
+	pushUse  = regexp.MustCompile(`\b(?:push|call)\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
 	vueHook  = regexp.MustCompile(`\b(onMounted|onBeforeMount|onUpdated|onBeforeUpdate|onUnmounted|onBeforeUnmount|onDestroyed)\s*\(`)
 )
 
@@ -519,7 +519,7 @@ func bundleScripts(prefix string, fsys fs.FS, scripts []*componentScript) (*scri
 		case cs.setupSrc != "":
 			m.WriteString("export { default } from " + strconv.Quote(relPath(path.Dir(cs.file), cs.setupSrc)) + ";\n")
 		case cs.hasSetup:
-			m.WriteString("export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, push }) => {" + setup + "};\n")
+			m.WriteString("export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, push, call }) => {" + setup + "};\n")
 		default:
 			m.WriteString("export default null;\n")
 		}

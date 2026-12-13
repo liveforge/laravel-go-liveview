@@ -78,6 +78,7 @@
     root.lvIslands = new Map();
     root.lvSetups = new Map();
     root.lvPatches = new Map(); // ref -> how the address changes once its reply is applied
+    root.lvWaiters = new Map(); // ref -> the resolve of a live.call
     // Records what a patch changes, for the onUpdate of the instances
     // around it; read synchronously, so the callback has nothing to do.
     root.lvObs = new MutationObserver(() => {});
@@ -116,6 +117,13 @@
       if (msg.v) root.lvV = msg.v;
       if (!ok && msg.t !== "render") send({ t: "resync" });
       if (msg.url && how) addressed(msg.url, how);
+      if (msg.errors || msg.valid) markInvalid(root, msg.errors || {});
+      const waiter = root.lvWaiters.get(msg.ref);
+      if (waiter) {
+        root.lvWaiters.delete(msg.ref);
+        const errors = msg.errors || {};
+        waiter({ ok: !msg.error && !Object.keys(errors).length, errors, error: msg.error || null });
+      }
       // The page started listening for what the server publishes.
       if (msg.listen && transport === "http") {
         transport = "sse";
@@ -289,6 +297,24 @@
     }
     syncBinds(root);
 
+    // validate="blur" (or "input") on a form with @submit checks the fields
+    // the user has been through, with the handler's rules, as they go.
+    const validateTimers = new WeakMap();
+    const validate = (ev, on) => {
+      const form = ev.target.form;
+      if (!form || !root.contains(form) || !ev.target.name) return;
+      const mode = form.getAttribute("validate");
+      const handler = form.getAttribute("lv-submit");
+      if (!handler || (mode !== on && !(mode === "input" && on === "blur"))) return;
+      (form.lvTouched = form.lvTouched || new Set()).add(ev.target.name);
+      const go = () => send({ t: "event", c: scope(root, form), name: "$validate", args: { handler, fields: [...form.lvTouched], data: formArgs(form) } });
+      if (on === "blur") return go();
+      clearTimeout(validateTimers.get(form));
+      validateTimers.set(form, setTimeout(go, 300));
+    };
+    root.addEventListener("focusout", (ev) => validate(ev, "blur"));
+    root.addEventListener("input", (ev) => validate(ev, "input"));
+
     const busy = new Map(); // ref -> element
     root.lvBusy = busy;
     for (const [domType, type] of Object.entries(EVENTS)) {
@@ -378,6 +404,24 @@
       if (a.name.startsWith("lv-value-")) args[a.name.slice(9)] = a.value;
     }
     return args;
+  }
+
+  // markInvalid sets aria-invalid on the inputs a form's errors name, and
+  // takes it off the ones they no longer do.
+  function markInvalid(root, errors) {
+    for (const el of root.querySelectorAll("[data-lv-invalid]")) {
+      if (!(el.name in errors)) {
+        el.removeAttribute("aria-invalid");
+        el.removeAttribute("data-lv-invalid");
+      }
+    }
+    for (const name of Object.keys(errors)) {
+      for (const el of root.querySelectorAll("[name]")) {
+        if (el.name !== name) continue;
+        el.setAttribute("aria-invalid", "true");
+        el.setAttribute("data-lv-invalid", "");
+      }
+    }
   }
 
   function formArgs(form) {
@@ -787,6 +831,9 @@
           onDisconnect: on("disconnect"),
           onReconnect: on("reconnect"),
           push: (name, args) => root.lvSend({ t: "event", c: scope(root, el), name, args: args || {} }),
+          call: (name, args) => new Promise((resolve) => {
+            root.lvWaiters.set(root.lvSend({ t: "event", c: scope(root, el), name, args: args || {} }), resolve);
+          }),
         });
         inst.ready = true;
         // onMount runs once setup is done; a function it returns runs
@@ -871,6 +918,16 @@
       push(name, args) {
         const root = at();
         root.lvSend({ t: "event", c: scope(root, el), name, args: args || {} });
+      },
+      // call runs handler name with args and resolves with {ok, errors,
+      // error} once its reply is applied: a form's failing fields, or the
+      // event's error text.
+      call(name, args) {
+        const root = at();
+        return new Promise((resolve) => {
+          const ref = root.lvSend({ t: "event", c: scope(root, el), name, args: args || {} });
+          root.lvWaiters.set(ref, resolve);
+        });
       },
     };
   }

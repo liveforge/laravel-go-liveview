@@ -91,6 +91,48 @@ type Search struct {
 }
 ```
 
+### Forms
+
+A handler whose argument has a `Rules()` method, the form a framework
+route validates with `r.Validate`, gets it validated before it runs:
+
+```go
+type LevelForm struct {
+	Name  string `json:"name"`
+	Level int64  `json:"level"`
+}
+
+func (f *LevelForm) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Name, rule.Required), rule.Field(&f.Level, rule.Required))
+}
+
+func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
+```
+
+```html
+<form @submit="Save">
+  <input name="name"> {{error "name"}}
+  <input name="level" type="number"> {{error "level"}}
+</form>
+```
+
+- An invalid form doesn't reach the handler. `{{error "name"}}` is the
+  field's first message, `{{(errors).Messages "name"}}` all of them, and
+  the inputs of failing names get `aria-invalid`.
+- Fields bind by their `json` name, as `r.Validate` binds them; a value
+  that doesn't convert (`abc` for a number) fails its field.
+- In a go.laravel.com app the framework's validator runs, so messages,
+  `Rules(r)` and `Authorize(r)` work as in a route. Elsewhere, set
+  `Config.Validate`.
+- A handler reports what it finds itself with
+  `return live.Invalid("name", "Already taken.")`.
+- Errors are kept per handler: `{{error "name" "Save"}}` reads one form's
+  when a page has several.
+- `validate="blur"` on the form checks each field as the user leaves it
+  (`validate="input"`: as they type), without calling the handler.
+- From an island, `live.call("Save", data)` resolves with
+  `{ok, errors, error}`.
+
 ## Components
 
 A component is a Go struct plus a template with the same name. Its
