@@ -98,6 +98,10 @@ func (p *Package) within(w http.ResponseWriter, base *http.Request, u string, ru
 		}
 	}
 	hr.Header.Set("Accept", "text/html")
+	// The run has its own capture: a webtest client's, inherited from the
+	// request, would be written while the client reads it (Connected
+	// runs in the background).
+	hr = web.Capture(hr, new(web.Captured))
 	rec := &recorder{header: http.Header{}}
 	k.ServeHTTP(rec, hr)
 	if ran {
