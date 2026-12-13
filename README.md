@@ -199,6 +199,25 @@ func (f *Feed) Mount() { f.Posts.Append(latest()...) }
 <ul>{{range stream .Posts}}<li id="post-{{.ID}}">{{.Text}}</li>{{end}}</ul>
 ```
 
+## Updates from the server
+
+A page can listen on a topic, and anything on the server can publish to it.
+A broadcast event dispatched with `event.Dispatch` reaches live pages too.
+
+```go
+func (p *OrderShow) Connected(ctx context.Context) error {
+	live.Listen(ctx, "orders."+p.ID, func(ctx context.Context, e OrderShipped) error {
+		p.Status = e.Status
+		return nil
+	})
+	return nil
+}
+
+live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})
+```
+
+See [updates from the server](docs/reference.md#updates-from-the-server).
+
 ## Browser code
 
 A component's `<script setup>` runs for each instance, with `el`, `props`

@@ -54,6 +54,12 @@ type Session struct {
 	lastRef   int         // the last HTTP message's ref
 	lastReply []serverMsg // and its reply, sent again for a retry
 
+	// Server push (pubsub.go): messages waiting for their listeners.
+	listening  atomic.Bool // a listener was ever registered
+	inMu       sync.Mutex
+	inbox      []inbound
+	delivering bool
+
 	outMu  sync.Mutex
 	out    []serverMsg   // messages for the browser outside a reply (SSE, poll)
 	outSig chan struct{} // signalled when out grows
@@ -83,6 +89,9 @@ type Patch struct {
 	Base int `json:"base,omitempty"`
 	// URL is the page's new address after a patch.
 	URL string `json:"url,omitempty"`
+	// Listen tells a page on the HTTP transport to open the event stream:
+	// it listens for messages the server publishes.
+	Listen bool `json:"listen,omitempty"`
 }
 
 type sessionKey struct{}
@@ -240,7 +249,17 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 	if err != nil {
 		return Patch{Error: s.e.errorText(err), JS: s.js}
 	}
-	return s.stamp(Patch{Trees: trees, JS: s.js})
+	return s.stamp(Patch{Trees: trees, JS: s.js, Listen: s.upgrade()})
+}
+
+// upgrade moves a page on the HTTP transport that started listening to
+// the event stream, which carries what the server publishes; s.mu is held.
+func (s *Session) upgrade() bool {
+	if s.tr != transportHTTP || !s.listening.Load() || hub.count(s) == 0 {
+		return false
+	}
+	s.tr = transportSSE
+	return true
 }
 
 // stamp versions a patch of changes; s.mu is held.
@@ -430,6 +449,9 @@ func (s *Session) drop(path string, seen map[string]bool) {
 			delete(s.comps, p)
 			delete(s.byCID, en.cid)
 		}
+	}
+	if s.listening.Load() {
+		hub.drop(s, func(p string) bool { return p == "" || s.comps[p] != nil })
 	}
 }
 

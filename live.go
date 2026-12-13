@@ -576,7 +576,11 @@ func (e *Engine) take(id string, r *http.Request) *Session {
 	if p.owner != e.owner(r) {
 		return nil
 	}
-	if !e.pending.CompareAndDelete(id, v) || time.Now().After(p.expires) {
+	if !e.pending.CompareAndDelete(id, v) {
+		return nil
+	}
+	if time.Now().After(p.expires) {
+		hub.drop(p.s, nil)
 		return nil
 	}
 	e.sockets.Store(id, p)
@@ -601,8 +605,8 @@ func (e *Engine) sweep() {
 	for range time.Tick(e.cfg.SessionTTL) {
 		now := time.Now()
 		e.pending.Range(func(k, v any) bool {
-			if now.After(v.(*pendingSession).expires) {
-				e.pending.Delete(k)
+			if p := v.(*pendingSession); now.After(p.expires) && e.pending.CompareAndDelete(k, v) {
+				hub.drop(p.s, nil)
 			}
 			return true
 		})
