@@ -344,7 +344,7 @@ var _ = live.Register[Button]() // optional with the live command
 
 <Card :title=".Title">
   <Button variant="primary" class="sm" @click="Add(1)">+1</Button>
-  <x-slot:footer>Updated {{.When}}</x-slot:footer>
+  <slot:footer>Updated {{.When}}</slot:footer>
 </Card>
 ```
 
@@ -358,7 +358,9 @@ var _ = live.Register[Button]() // optional with the live command
   string converted to the field's type (`id="row-{{.ID}}"`). A `:`
   attribute is a template expression in the caller (`:title=".Title"`).
 - `Children live.Node` receives the tag's children. Any other `live.Node`
-  field is a named slot (`Footer` is `<x-slot:footer>`).
+  field is a named slot (`Footer` is `<slot:footer>`; `<x-slot:footer>`
+  works too). A slot tag with nothing inside closes itself:
+  `<slot:col label="ID" />`.
 - Other attributes, such as `class` or `@click`, fall through to the
   component's root element.
 - Mistakes fail when templates load, with the file, the line and a
@@ -1386,8 +1388,7 @@ Without an error slot, the page fails as it would without Suspense.
 
 - The fallback stays invisible for its first 200ms, keeping its space:
   content that loads sooner replaces it without a flash of skeleton.
-- Slots are spelled `<slot:name>` or `<x-slot:name>`. Without a fallback,
-  nothing shows until the join.
+- Without a fallback, nothing shows until the join.
 - `<Suspense eager>` starts the page's deferred values the content reads
   (see Deferred values) with the first paint, so they are ready, or
   nearer, when the browser joins. A visitor that never joins, such as a

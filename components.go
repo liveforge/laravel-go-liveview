@@ -889,7 +889,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		}
 		slot := strings.TrimPrefix(st.name, "x-slot:")
 		if as := ct.argSlots[slot]; as != nil {
-			close, after, err := findClose(children, st.end, st.name)
+			close, after, err := slotClose(children, st)
 			if err != nil {
 				return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, line(file, childOffset+i), st.name, err)
 			}
@@ -916,6 +916,10 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 				names = append(names, n)
 			}
 			return "", fmt.Errorf("%s:%d: <%s>: %s has no slot %q (add a live.Node field %s)%s", c.file, line(file, childOffset+i), st.name, ct.typ.Name(), slot, pascal(slot), didYouMean(slot, names))
+		}
+		if st.selfClosing {
+			i = st.end // nothing to put in the slot
+			continue
 		}
 		close, after, err := findClose(children, st.end, st.name)
 		if err != nil {
@@ -1099,6 +1103,15 @@ func (c *compiler) define(body string) string {
 	name := fmt.Sprintf("slot:%s:%d", c.file, c.n)
 	fmt.Fprintf(&c.slots, "{{define %q}}{{range slotDot $}}%s{{end}}{{end}}", name, body)
 	return name
+}
+
+// slotClose is where a slot tag's content ends and what follows its
+// close: none for <slot:name … />.
+func slotClose(src string, st *tagToken) (close, after int, err error) {
+	if st.selfClosing {
+		return st.end, st.end, nil
+	}
+	return findClose(src, st.end, st.name)
 }
 
 // interpolate turns an attribute value with {{actions}} into one
