@@ -504,7 +504,7 @@ type upgradeCommand struct{}
 func (upgradeCommand) Name() string { return "live:upgrade" }
 
 func (upgradeCommand) Description() string {
-	return "Upgrade every liveview dependency (Go modules, npm package, live command) to one version"
+	return "Upgrade every liveview dependency (Go modules, npm package, live command) to one version, then run live:init"
 }
 
 func (upgradeCommand) Arguments() []laravel.Argument {
