@@ -337,6 +337,57 @@ live.Config{Presign: func(ctx context.Context, f live.FileInfo) (live.Presigned,
 - A field tagged `upload:"direct"` with no `Config.Presign` fails when
   the page is registered.
 
+## Go syntax in templates
+
+An action, a `:prop` value or an event's arguments can be written as a Go
+expression, with the template's data in scope by bare name, as a Vue
+template's are:
+
+```html
+<h2>{{ if Dialog.Mode == "add" }}Add{{ else }}Edit {{ Table.Noun }}{{ end }}</h2>
+{{ for i, row := range Table.Rows }}
+  <tr class="{{ i%2 == 0 ? "bg-muted" : "" }}">
+    <td>{{ row.Name }}</td>
+    <td>{{ if CanEdit(row) && Table.Can.Delete }}…{{ end }}</td>
+    <td><a href="{{ route("posts.show", "post", row.ID) }}">{{ icon("view", "") }}</a></td>
+    <td><button @click="Remove(row.ID)">Delete</button></td>
+  </tr>
+{{ end }}
+<LiveForm :dialog="true" :open="DialogOpen" :form="Dialog.Form" />
+```
+
+- **Names.** An exported name (`Title`, `CanEdit(row)`) is a field or
+  method of the data. A lowercase name is a variable from `for`, `with`
+  or `:=`, or else a template function (`route`, `icon`, `printf`,
+  `len`). Inside a loop the data stays in scope, so there's no `$.`.
+- **Operators.** `== != < <= > >=`, `&& || !` (short-circuiting),
+  `+ - * / %` (and `+` joins strings), `x[k]`, `x[a:b]`, calls with
+  arguments, and `x | printf("%q")` as the template language's pipe.
+  `a ? b : c` is the one addition to Go: as a whole action it draws one
+  side only, so `{{ Note != nil ? *Note : "none" }}` is safe; inside an
+  expression or a prop both sides are computed.
+- **Statements.** `{{ if … }}`, `{{ else if … }}`, `{{ else }}`,
+  `{{ end }}`, `{{ with v := … }}`, `{{ x := … }}`, `{{ x = … }}` and
+  loops: `for i, v := range x`, `for _, v := range x`, `for range x`.
+  As in Go, `for i := range x` gives the index of a slice or map and the
+  value of an int or an iterator.
+- **State.** A `live.State` field reads as its value: `{{ if DialogOpen }}`.
+- **Checked at startup.** In a component's template every name is checked
+  against its struct, and loop variables against the element type:
+  `gs_card.html:2: GsCard has no field or method Titel (did you mean
+  Title?)`.
+- **Not supported:** function literals, composite literals, type
+  assertions and assignments to fields. Compute those in Go, in a method.
+
+The template language works as before and both can be mixed in a file:
+what starts with `.` or `$`, or isn't a Go expression (`{{icon "x" ""}}`,
+`{{eq .A 1}}`), is read as the template language. Go syntax is rewritten
+into it as the templates load, so rendering, escaping and change tracking
+are the same.
+
+A component's children and slots read the variables around its tag, in
+either syntax: `{{ for _, r := range Rows }}<Card>{{ r.Name }}</Card>{{ end }}`.
+
 ## Components
 
 A component is a Go struct plus a template with the same name. Its
