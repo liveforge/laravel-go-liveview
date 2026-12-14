@@ -87,6 +87,8 @@ var pure = map[string]bool{
 	// The caller's scope for events in a slot: fixed by where the part
 	// stands, which a kept part's check holds to.
 	"liveScope": true, "liveScopeAttr": true,
+	// A component's props for its script: read from the component alone.
+	"lvProps": true,
 }
 
 // reads walks a part's nodes for what it reads. ok is false when the part
