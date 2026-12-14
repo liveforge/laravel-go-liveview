@@ -332,3 +332,27 @@ func TestJoinTakesTheFirstRender(t *testing.T) {
 		t.Fatalf("join after an event took the first render: %+v", join)
 	}
 }
+
+// live.js is linked with its hash, so the browser caches it for good,
+// and is sent gzipped to a browser that takes it.
+func TestClientScriptCaching(t *testing.T) {
+	e := engine(t)
+	rec := httptest.NewRecorder()
+	e.Page(Proto(&counter{})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	src := regexp.MustCompile(`src="(/_live/live\.js\?v=[0-9a-f]+)"`).FindStringSubmatch(rec.Body.String())
+	if src == nil {
+		t.Fatalf("no hashed live.js: %s", rec.Body)
+	}
+	req := httptest.NewRequest("GET", src[1], nil)
+	req.Header.Set("Accept-Encoding", "gzip, br")
+	rec = httptest.NewRecorder()
+	e.Runtime().ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Body.Len() > len(clientJS)/2 {
+		t.Fatalf("%v, %d bytes of %d", rec.Header(), rec.Body.Len(), len(clientJS))
+	}
+	rec = httptest.NewRecorder()
+	e.Runtime().ServeHTTP(rec, httptest.NewRequest("GET", "/_live/live.js", nil))
+	if rec.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(rec.Body.String(), "lvSend") {
+		t.Fatalf("plain: %v", rec.Header())
+	}
+}

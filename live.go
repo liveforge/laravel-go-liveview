@@ -248,8 +248,10 @@ func Errorf(format string, a ...any) error { return &PublicError{Msg: fmt.Sprint
 type Engine struct {
 	cfg Config
 
-	mu   sync.RWMutex
-	tmpl *template.Template
+	mu         sync.RWMutex
+	tmpl       *template.Template
+	clientOnce sync.Once
+	clientJS   *clientScript
 	// untracked are the parts change tracking can't skip (Untracked).
 	untrackedMu sync.Mutex
 	untracked   []string
@@ -575,7 +577,7 @@ func (e *Engine) document(ctx context.Context, ct *componentType, page any, cont
 	data := LayoutData{
 		Title:   titleOf(page),
 		Content: template.HTML(content),
-		Script:  e.bundle().scriptTag(e.cfg.Prefix) + template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js"></script>`),
+		Script:  e.bundle().scriptTag(e.cfg.Prefix) + template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"></script>`),
 	}
 	if ct == nil {
 		var b strings.Builder
