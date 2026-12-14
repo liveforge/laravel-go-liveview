@@ -1284,10 +1284,12 @@ into your project.
 - `live clean` removes this project's overlay.
 - `live upgrade [version]` (`laravel live:upgrade` in an app) moves every
   liveview dependency to one version, the latest when none is given: the
-  Go modules (`go get`, with the library in `GOPRIVATE`), the
-  `laravel-go-liveview` npm package when `package.json` lists it, and the
-  `live` command itself, which the editor runs. Restart `live:dev` and
-  reload the editor after it.
+  Go modules (`go get`), the `laravel-go-liveview` npm package when
+  `package.json` lists it, and the `live` command itself, which the editor
+  runs. Then it runs `live:init`. The library is fetched from GitHub
+  (`GONOPROXY`), so a tag just pushed arrives at once, and it is still
+  checked against the checksum database. Restart `live:dev` and reload
+  the editor after it.
 - `live types` writes TypeScript types for component scripts into
   `.live/types` (gitignored), and `live dev` keeps them current from then
   on. See [Types](#types).

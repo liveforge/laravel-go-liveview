@@ -64,7 +64,7 @@ func Run(cmd string, args []string) error {
 	case "upgrade":
 		return upgrade(ov, args)
 	case "init":
-		out, err := quiet(root, privateEnv(), "go", "list", "-m", "-f", "{{.Version}}", modPath)
+		out, err := quiet(root, directEnv(), "go", "list", "-m", "-f", "{{.Version}}", modPath)
 		if err != nil || strings.TrimSpace(out) == "" {
 			return fmt.Errorf("live:init: the module doesn't require %s yet: go get %s/laravel first", modPath, modPath)
 		}
