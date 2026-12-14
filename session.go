@@ -73,6 +73,13 @@ type Session struct {
 	upMu  sync.Mutex
 	files map[string]*File
 
+	// Background work (async.go): the Async runs going on, and whether
+	// work started before the browser joined waits for it.
+	asyncMu      sync.Mutex
+	asyncs       map[*asyncRun]bool
+	pendingStart atomic.Bool
+	painted      bool // the first render is done; s.mu guards it
+
 	outMu  sync.Mutex
 	out    []serverMsg   // messages for the browser outside a reply (SSE, poll)
 	outSig chan struct{} // signalled when out grows
@@ -140,6 +147,8 @@ func (s *Session) renderRoot(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	s.pendingStart.Store(s.pendingWork())
+	s.painted = true
 	s.tr = s.e.transportFor(s)
 	return s.wrap(stripMarkers(out)), nil
 }
@@ -297,7 +306,7 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 // upgrade moves a page on the HTTP transport that started listening to
 // the event stream, which carries what the server publishes; s.mu is held.
 func (s *Session) upgrade() bool {
-	if s.tr != transportHTTP || !s.listening.Load() || hub.count(s) == 0 {
+	if s.tr != transportHTTP || !(s.listening.Load() && hub.count(s) > 0 || s.running()) {
 		return false
 	}
 	s.tr = transportSSE
@@ -343,7 +352,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	s.joined = true
 	pv := reflect.ValueOf(s.page)
 	hook := pv.MethodByName("Connected").IsValid()
-	if !hook && !s.suspended.Load() {
+	if !hook && !s.suspended.Load() && !s.pendingStart.Load() {
 		return Patch{}, false
 	}
 	s.js, s.emits = nil, nil
@@ -356,6 +365,9 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	if s.suspended.Load() {
 		s.prefetch(ctx)
 	}
+	if s.pendingStart.Swap(false) {
+		s.startPendingWork(ctx)
+	}
 	trees, err := s.update(ctx, "", nil)
 	if err != nil {
 		return s.fail(ctx, err, s.js), true
@@ -364,9 +376,10 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 }
 
 // waits reports whether the page renders again once a browser joins:
-// it has a Connected hook, or showed a <Suspense> fallback.
+// it has a Connected hook, showed a <Suspense> fallback, or started an
+// Async's work before the join.
 func (s *Session) waits() bool {
-	return s.suspended.Load() || reflect.ValueOf(s.page).MethodByName("Connected").IsValid()
+	return s.suspended.Load() || s.pendingStart.Load() || reflect.ValueOf(s.page).MethodByName("Connected").IsValid()
 }
 
 // connectedHook runs Connected, which runs outside a request's handler,
@@ -495,6 +508,7 @@ func (s *Session) drop(path string, seen map[string]bool) {
 	if s.listening.Load() {
 		hub.drop(s, func(p string) bool { return p == "" || s.comps[p] != nil })
 	}
+	s.stopAsync(func(p string) bool { return p == "" || s.comps[p] != nil })
 }
 
 // Render returns every instance's whole tree, for a browser that joins

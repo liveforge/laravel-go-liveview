@@ -622,6 +622,7 @@ func (e *Engine) take(id string, r *http.Request) *Session {
 	if time.Now().After(p.expires) {
 		hub.drop(p.s, nil)
 		p.s.dropFiles()
+		p.s.stopAsync(nil)
 		return nil
 	}
 	e.sockets.Store(id, p)
@@ -649,6 +650,7 @@ func (e *Engine) sweep() {
 			if p := v.(*pendingSession); now.After(p.expires) && e.pending.CompareAndDelete(k, v) {
 				hub.drop(p.s, nil)
 				p.s.dropFiles()
+				p.s.stopAsync(nil)
 			}
 			return true
 		})

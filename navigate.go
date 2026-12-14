@@ -286,7 +286,9 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request) (Patc
 	s.deferred = nil
 	s.deferMu.Unlock()
 	trees, err := s.update(context.WithValue(ctx, sessionKey{}, s), "", nil)
+	pending := s.pendingStart.Swap(s.pendingWork())
 	if err != nil || s.e.transportFor(s) != s.tr {
+		s.pendingStart.Store(pending)
 		s.page, s.comps, s.byCID, s.nextC, s.req, s.joined = old.page, old.comps, old.byCID, old.nextC, old.req, old.joined
 		s.sh.restore(old.snap)
 		s.suspended.Store(suspended)
@@ -297,6 +299,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request) (Patc
 	}
 	hub.drop(s, nil) // the old page's listeners; the new page's Connected adds its own
 	s.dropFiles()    // and its uploads
+	s.stopAsync(nil) // and its background work
 	return s.stamp(Patch{Trees: trees, JS: s.js}), true
 }
 
