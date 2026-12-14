@@ -374,10 +374,40 @@ for each instance when it appears; a plain `<script>` runs once per page.
 - `props` is the component's props as JSON, kept current: `Points` is
   `props.points`, or the field's `json` name.
 - `push("Select", { id })` sends an event, like `@click`.
+- `on("ChartPoints", fn)` hears what the server sends with `live.Send`
+  (see [Sending to browser code](#sending-to-browser-code)).
 - The page downloads a component's script the first time it shows that
   component, and never inlines it, so a strict CSP needs no nonces.
 - Mistakes fail when templates load: `{{.Points}}` inside a script,
   `props.piont`, `push("Selct")`, or Vue's `onMounted`.
+
+### Sending to browser code
+
+A handler sends data to the page's scripts with `live.Send`. The
+message's Go type is its name, and its JSON is the data:
+
+```go
+type ChartPoints struct{ Points []float64 `json:"points"` }
+
+func (p *Sales) Zoom(ctx context.Context, days int) error {
+	return live.Send(ctx, ChartPoints{Points: p.points(days)})
+}
+```
+
+```html
+<script setup>
+  on("ChartPoints", (m) => chart.update(m.points));
+</script>
+```
+
+- Sent from a live component, it reaches the scripts inside that
+  component; from the page, every script on it.
+- Islands and other scripts use `Live.on("ChartPoints", fn)`, which
+  hears every message of that name and returns a function that stops
+  listening (call it in a `useEffect` cleanup or Vue's `onUnmounted`).
+- `Send` works in an event handler, `Connected` and a listener. It
+  fails outside a live session, for a value of an unnamed type (a map),
+  and for one `encoding/json` can't encode.
 
 ### With Vite
 
@@ -769,7 +799,9 @@ func TestLevels(t *testing.T) {
   `Publish`. `Component(cid)` aims them at a live component.
 - Assertions read the page the browser would show: `AssertSee`,
   `AssertDontSee`, `AssertInvalid`, `AssertValid`, `AssertOK`,
-  `AssertError`, `AssertStatus`, `AssertRedirect` and `AssertPushed`.
+  `AssertError`, `AssertStatus`, `AssertRedirect`, `AssertPushed` and
+  `AssertSent(ChartPoints{…})` (a zero value matches any message of
+  its type). `Receive()` also applies a `live.Async`'s result.
   `HTML()` is the page itself; `ErrorPage()` loads the page a failure
   opens over it.
 
@@ -1038,6 +1070,47 @@ func (p *Dashboard) Refresh(ctx context.Context) error {
 - The page must be one `Page` names, or a registered component. Methods
   run concurrently, so they shouldn't write the struct.
 
+### Background work
+
+A slow query started by a click shouldn't freeze the page. Make the
+field a `live.Async[T]` and start the work: it runs in its own
+goroutine while the page keeps answering events, and its result is
+patched in when it returns.
+
+```go
+type Report struct{ Sales live.Async[[]Sale] }
+
+func (p *Report) Refresh(ctx context.Context) error {
+	from := p.From // read the page here, not in the work
+	p.Sales.Start(ctx, func(ctx context.Context) ([]Sale, error) {
+		return p.db.Sales(ctx, from)
+	})
+	return nil
+}
+```
+
+```html
+{{if .Sales.Loading}}<div class="skeleton"></div>
+{{else if .Sales.Err}}<p>{{.Sales.Err}}</p>
+{{else}}{{range .Sales.Value}}…{{end}}{{end}}
+```
+
+- `Loading`, `Value`, `Err` and `Done` (a run finished, none running)
+  read the field. A new run keeps the old `Value` until it finishes.
+- The work takes its inputs as arguments or a closure and returns its
+  result. It must not change the page, which events change while it
+  runs. Its error is the field's (`Err`), not the page's; a panic is an
+  error.
+- Its `ctx` has the request's values, and is cancelled when `Start`
+  runs again, on `Cancel()`, or when its page or live component goes.
+  `Set(v, err)` gives the field a value at once.
+- Started in `Mount` or a component's `Init`, the work runs once the
+  browser joins, so the first paint isn't held up; the field is
+  `Loading` until then.
+- The field belongs to a page or a live component (a stateless
+  component renders anew each time). A page on the HTTP transport opens
+  the event stream for the result.
+
 ## Component rules
 
 - `default:"…"` sets a prop's default, and `live:",required"` makes it
@@ -1157,8 +1230,9 @@ type Layout struct {
 
 - In scope in `<script setup>`: `el` (the root element), `props`,
   `onMount(fn)` (a function it returns runs on destroy), `onUpdate(fn)`,
-  `onDestroy(fn)`, `onDisconnect(fn)`, `onReconnect(fn)`
-  and `push(event, args)`. Variables belong to the instance.
+  `onDestroy(fn)`, `onDisconnect(fn)`, `onReconnect(fn)`,
+  `on(name, fn)`, `push(event, args)` and `call(event, args)`. Variables
+  belong to the instance.
 - Setup needs one root element, the one attributes fall through to.
 - Imports at the top of setup are hoisted into the module. Without Vite,
   relative imports of `.js` files resolve beside the template and are

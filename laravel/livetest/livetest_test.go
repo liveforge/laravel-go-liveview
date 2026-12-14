@@ -34,6 +34,18 @@ type Orders struct {
 	Orders   []string
 	Query    string      `live:"client"`
 	Receipt  live.Upload `accept:"image/*" max:"5MB"`
+	Total    live.Async[int]
+}
+
+type OrderCount struct {
+	N int `json:"n"`
+}
+
+// Count counts the orders in the background, and tells the browser.
+func (p *Orders) Count(ctx context.Context) error {
+	n := len(p.Orders)
+	p.Total.Start(ctx, func(ctx context.Context) (int, error) { return n, nil })
+	return live.Send(ctx, OrderCount{N: n})
 }
 
 func (p *Orders) Connected(ctx context.Context) error {
@@ -98,6 +110,8 @@ func TestPage(t *testing.T) {
 	big.Content = append(big.Content, make([]byte, 3<<20)...)
 	page.Upload("Receipt", big).AssertSee("larger than 5MB")
 	page.Upload("Receipt", webtest.FakeFile("", "r.exe", 1)).AssertSee("not an accepted file type")
+
+	page.Call("Count").AssertSent(OrderCount{N: 1}).AssertSent(OrderCount{}).Receive().AssertSee("<b>total=1</b>")
 
 	page.Call("Checkout").AssertRedirect("/thanks")
 }

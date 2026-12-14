@@ -200,6 +200,27 @@ func (f *Feed) Mount() { f.Posts.Append(latest()...) }
 <ul>{{range stream .Posts}}<li id="post-{{.ID}}">{{.Text}}</li>{{end}}</ul>
 ```
 
+## Background work
+
+A `live.Async[T]` field loads in its own goroutine, so a slow query
+doesn't freeze the page. Starting it again, or leaving the page,
+cancels its `ctx`.
+
+```go
+type Report struct{ Sales live.Async[[]Sale] }
+
+func (p *Report) Refresh(ctx context.Context) error {
+	p.Sales.Start(ctx, func(ctx context.Context) ([]Sale, error) { return db.Sales(ctx) })
+	return nil
+}
+```
+
+```html
+{{if .Sales.Loading}}Loading…{{else if .Sales.Err}}{{.Sales.Err}}{{else}}{{range .Sales.Value}}…{{end}}{{end}}
+```
+
+See [background work](docs/reference.md#background-work).
+
 ## Updates from the server
 
 A page can listen on a topic, and anything on the server can publish to it.
@@ -233,6 +254,11 @@ and `onUpdate` in scope:
   onUpdate(() => chart.redraw(props.points));
 </script>
 ```
+
+`live.Send(ctx, ChartPoints{…})` sends data to scripts: the type's
+name is the event's, heard with `on("ChartPoints", fn)` in
+`<script setup>` or `Live.on` anywhere else
+([reference](docs/reference.md#sending-to-browser-code)).
 
 React and Vue components work as islands. With the
 [Vite plugin](docs/reference.md#islands), import one and use it as a tag:

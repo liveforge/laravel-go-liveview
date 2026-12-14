@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -369,6 +370,44 @@ func (p *Page) AssertPushed(op string) *Page {
 	}
 	p.fail("want the command %q pushed; got %v", op, ops)
 	return p
+}
+
+// AssertSent fails unless the last action sent want with live.Send: a
+// message of want's type whose JSON is want's. A zero want matches any
+// message of its type.
+func (p *Page) AssertSent(want any) *Page {
+	p.t.Helper()
+	name := reflect.TypeOf(want)
+	for name != nil && name.Kind() == reflect.Pointer {
+		name = name.Elem()
+	}
+	if name == nil || name.Name() == "" {
+		p.t.Fatalf("livetest: AssertSent(%T): want a value of a named type, as live.Send sends", want)
+	}
+	wantJSON := mustJSON(p.t, want)
+	anyData := reflect.ValueOf(want).IsZero()
+	var got []string
+	for _, c := range p.last.JS {
+		if c.Op != "event" {
+			continue
+		}
+		var ev struct {
+			Name string          `json:"name"`
+			Data json.RawMessage `json:"data"`
+		}
+		_ = json.Unmarshal(mustJSON(p.t, c.Arg), &ev)
+		if ev.Name == name.Name() && (anyData || jsonEqual(ev.Data, wantJSON)) {
+			return p
+		}
+		got = append(got, ev.Name+" "+string(ev.Data))
+	}
+	p.fail("want %s %s sent; got %v", name.Name(), wantJSON, got)
+	return p
+}
+
+func jsonEqual(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 
 func (p *Page) contains(text string) bool {
