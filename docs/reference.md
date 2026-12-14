@@ -588,7 +588,8 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
 ```
 
 - `Mount(ctx)` runs once, before the first render. `Update(ctx)` runs when
-  the parent passes props that differ from last time.
+  the parent passes props that differ from last time; a component without
+  `Update` runs `Mount` again then.
 - Inside `{{range}}` each instance needs a `key`. An instance whose key or
   place disappears is dropped.
 - `live.Emit(ctx, "removed", c.Item.ID)` tells the parent:

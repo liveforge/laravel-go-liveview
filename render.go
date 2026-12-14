@@ -383,7 +383,12 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				return nil, err
 			}
 		case !reflect.DeepEqual(props, entry.props):
-			if err := callHook(v, "Update", withSession(r.ctx, r.s), nil); err != nil {
+			// New props: Update, or Mount again when there is no Update.
+			hook := "Update"
+			if !v.MethodByName("Update").IsValid() {
+				hook = "Mount"
+			}
+			if err := callHook(v, hook, withSession(r.ctx, r.s), nil); err != nil {
 				return nil, err
 			}
 		}

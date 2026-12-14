@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"fmt"
 	"html/template"
 	"strings"
 	"sync/atomic"
@@ -121,5 +122,48 @@ func TestLiveComponentFieldsChecked(t *testing.T) {
 	}})
 	if err == nil || !strings.Contains(err.Error(), "Nn") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+type Loader struct {
+	LiveComponent
+	ID     int
+	Loaded string
+	Mounts int `live:"-"`
+}
+
+func (l *Loader) Mount(ctx context.Context) error {
+	l.Mounts++
+	l.Loaded = fmt.Sprint("item ", l.ID)
+	return nil
+}
+
+var _ = Register[Loader]()
+
+type loaderPage struct{ Pick int }
+
+func (p *loaderPage) Template() string               { return "loader_page" }
+func (p *loaderPage) Next(ctx context.Context) error { p.Pick++; return nil }
+
+// A live component without Update mounts again when its props change.
+func TestMountAgainWithoutUpdate(t *testing.T) {
+	e, err := New(Config{Templates: fstest.MapFS{
+		"loader_page.html":       {Data: []byte(`<script setup>import Loader from "./components/loader"</script><Loader :id=".Pick" />`)},
+		"components/loader.html": {Data: []byte(`<p>{{.Loaded}}</p>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &loaderPage{})
+	s.renderRoot(context.Background())
+	b := newBrowser()
+	b.apply(t, s.Render().Trees)
+	p := s.Event(context.Background(), "Next", nil)
+	if p.Error != "" {
+		t.Fatal(p.Error)
+	}
+	b.apply(t, p.Trees)
+	if h := b.html("c1"); !strings.Contains(h, "item 1") {
+		t.Fatalf("after new props: %s", h)
 	}
 }
