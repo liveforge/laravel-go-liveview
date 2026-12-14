@@ -62,6 +62,9 @@ func (p *Orders) Cancel(ctx context.Context, id int) error {
 `live.Errorf` text shows the visitor in a toast. Any other error is
 logged and shows a generic message; with `Config.Dev` its page opens
 over the live page instead: the error, what it wraps, a panic's stack.
+The page points to your code: the line that panicked, or the method
+that returned the error (a returned error carries no stack, so its own
+line is gone). `live.Frame(err)` gives that location.
 
 In a go.laravel.com app a live error goes through the framework, as a
 handler's does: the app's logger and `Errors.Report` get it, the

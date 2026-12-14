@@ -650,7 +650,7 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 	}
 	out := m.Call(in)
 	if len(out) == 1 && !out[0].IsNil() {
-		return out[0].Interface().(error)
+		return returnedBy(out[0].Interface().(error), reflect.ValueOf(target), name)
 	}
 	return nil
 }

@@ -181,7 +181,7 @@ func callFunc(name string, fn any, args []any) (any, error) {
 	}
 	out := fv.Call(in)
 	if len(out) == 2 && !out[1].IsNil() {
-		return nil, out[1].Interface().(error)
+		return nil, returned(out[1].Interface().(error), fv)
 	}
 	if len(out) == 0 {
 		return nil, nil

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strconv"
+	"strings"
 
 	live "github.com/paulmanoni/laravel-go-liveview"
 	"go.laravel.com/config"
@@ -89,17 +91,65 @@ func redirectOf(r *web.Request, err error) string {
 	return res.Header.Get("Location")
 }
 
-// framed is err as the framework knows a recovered panic, so its log
-// line and debug page show where it panicked and the stack.
+// framed is err as the framework's debug page shows where the app's
+// code failed: the stack of a panic, or, for an error the app's method
+// returned, that method. The page's caller location would otherwise be
+// livelaravel's own call to web.Fail.
 func framed(err error) error {
+	var wp *web.PanicError
+	if errors.As(err, &wp) {
+		return err
+	}
 	var ps interface{ PanicStack() []byte }
 	if errors.As(err, &ps) {
-		var wp *web.PanicError
-		if !errors.As(err, &wp) {
-			return &web.PanicError{Value: err, Stack: ps.PanicStack()}
-		}
+		return &web.PanicError{Value: err, Stack: ps.PanicStack()}
+	}
+	if stack := appStack(err); stack != nil {
+		return &liveError{err: err, stack: &web.PanicError{Stack: stack}}
 	}
 	return err
+}
+
+// liveError is an error the app's code returned, with its stack for the
+// debug page. It reads as the app's error; the framework finds the
+// stack as a *web.PanicError, the one error whose stack it shows.
+type liveError struct {
+	err   error
+	stack *web.PanicError
+}
+
+func (e *liveError) Error() string { return e.err.Error() }
+func (e *liveError) Unwrap() error { return e.err }
+
+// As finds the stack.
+func (e *liveError) As(target any) bool {
+	if p, ok := target.(**web.PanicError); ok {
+		*p = e.stack
+		return true
+	}
+	return false
+}
+
+// appStack is where the app's code failed with err, as a Go stack
+// reads, or nil when err doesn't say: the live engine's errors answer
+// Callers with the method that returned them.
+func appStack(err error) []byte {
+	var at interface{ Callers() []uintptr }
+	if !errors.As(err, &at) || len(at.Callers()) == 0 {
+		return nil
+	}
+	var b bytes.Buffer
+	frames := runtime.CallersFrames(at.Callers())
+	for {
+		f, more := frames.Next()
+		if f.File != "" && !strings.HasPrefix(f.Function, "runtime.") {
+			fmt.Fprintf(&b, "%s(...)\n\t%s:%d\n", f.Function, f.File, f.Line)
+		}
+		if !more {
+			break
+		}
+	}
+	return b.Bytes()
 }
 
 // errorPage serves Prefix/s/{id}/error/{n}: the error of a failed live
