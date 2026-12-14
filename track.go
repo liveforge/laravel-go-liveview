@@ -229,7 +229,7 @@ func (rd *reader) deferRead(c *parse.CommandNode, dot bool) bool {
 	}
 	id, ok := c.Args[0].(*parse.IdentifierNode)
 	name, ok2 := c.Args[3].(*parse.StringNode)
-	if !ok || !ok2 || id.Ident != "lvDefer" {
+	if !ok || !ok2 || id.Ident != "lvDefer" && id.Ident != "lvSlot" {
 		return false
 	}
 	return rd.readAt(c.Args[2], []string{name.Text}, dot)
@@ -442,6 +442,11 @@ func lvSkip(root any, id int, dot any, vars ...any) lvMark {
 	binary.LittleEndian.PutUint64(b[:], uint64(occ))
 	h.Write(b[:])
 	for _, rd := range p.reads {
+		if len(f.slots) > 0 && len(rd.path) > 0 && (rd.base == '$' || rd.base == '.' && f.owns(dot)) {
+			if _, lazy := f.slots[rd.path[0]]; lazy {
+				return noMark // a slot not drawn yet: the part runs
+			}
+		}
 		var base reflect.Value
 		switch rd.base {
 		case '.':

@@ -42,6 +42,8 @@ type templateSet struct {
 	// hold is, per live component that can be held, the fields its
 	// render reads (trackCtx.holdFields).
 	hold map[string][][]int
+	// lazy are the components whose slots are drawn when read.
+	lazy map[string]bool
 }
 
 // componentFile is what the compiler knows of a component's template.
@@ -392,11 +394,20 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if f.tag == "" || files2[f.tag] == nil || files2[f.tag].ct.base != nil {
 			continue
 		}
-		if tt := t.Lookup("x-" + f.tag); tt != nil && tt.Tree != nil {
+		name := "x-" + f.tag
+		if files2[f.tag].ct.live {
+			name += ":live"
+		}
+		if tt := t.Lookup(name); tt != nil && tt.Tree != nil {
 			if err := fieldProblem(checkFields(tt.Tree, reflect.PointerTo(files2[f.tag].ct.typ)), fo.dev); err != nil {
 				return nil, nil, nil, nil, err
 			}
 		}
+	}
+	lazy, slotNames := lazySlots(t, comps)
+	set.lazy = lazy
+	if len(slotNames) > 0 {
+		rewriteReads(t, slotNames, "lvSlot", map[string]bool{})
 	}
 	passContext(t, ctxNames)
 	passRender(t)

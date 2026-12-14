@@ -131,6 +131,12 @@ func passDefer(t *template.Template, names map[string]bool) {
 	if len(names) == 0 {
 		return
 	}
+	rewriteReads(t, names, "lvDefer", used)
+}
+
+// rewriteReads turns each read .Name or $.Name of names into fn $ x
+// "Name" (x the dot or $), which finds the value at run time.
+func rewriteReads(t *template.Template, names map[string]bool, fn string, used map[string]bool) {
 	for _, tt := range t.Templates() {
 		if tt.Tree == nil || tt.Tree.Root == nil {
 			continue
@@ -160,7 +166,7 @@ func passDefer(t *template.Template, names map[string]bool) {
 				used[idents[0]] = true
 				pos := a.Position()
 				call := []parse.Node{
-					&parse.IdentifierNode{NodeType: parse.NodeIdentifier, Pos: pos, Ident: "lvDefer"},
+					&parse.IdentifierNode{NodeType: parse.NodeIdentifier, Pos: pos, Ident: fn},
 					&parse.VariableNode{NodeType: parse.NodeVariable, Pos: pos, Ident: []string{"$"}},
 					dot,
 					&parse.StringNode{NodeType: parse.NodeString, Pos: pos, Quoted: strconv.Quote(idents[0]), Text: idents[0]},

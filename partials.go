@@ -25,7 +25,7 @@ type partialCall struct{ dot any }
 // rootFuncs are the functions that find the render through $.
 var rootFuncs = map[string]bool{
 	"xnew": true, "slotDot": true, "liveScope": true, "liveScopeAttr": true,
-	"lvBase": true, "lvBody": true, "lvC": true, "lvCtx": true, "lvDefer": true, "lvPartial": true, "lvArg": true,
+	"lvBase": true, "lvBody": true, "lvC": true, "lvCtx": true, "lvDefer": true, "lvSlot": true, "lvPartial": true, "lvArg": true,
 	"slotArg": true, "lvSlotEntry": true,
 }
 

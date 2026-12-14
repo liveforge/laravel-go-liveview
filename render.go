@@ -43,6 +43,8 @@ type frame struct {
 	// held is set for a live component the browser holds as it would
 	// render: its body isn't rendered (lvBody).
 	held bool
+	// slots are a stateless component's slot contents, drawn when read.
+	slots map[string]pendingSlot
 	// hash is holdHash's, when hashed.
 	hash   uint64
 	hashed bool
@@ -141,7 +143,8 @@ func (s *templateSet) funcs() template.FuncMap {
 			}
 			return template.HTMLAttr(`lv-scope="` + f.cid + `"`), nil
 		},
-		"xnew": s.xnew,
+		"xnew":   s.xnew,
+		"lvSlot": s.lvSlot,
 		// slotArg is the value a Slot[T] renders its content with.
 		"slotArg": func(root any) (any, error) {
 			f, err := frameOf(root)
@@ -303,6 +306,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		sv.Field(as.index).Set(reflect.Zero(sv.Field(as.index).Type()))
 	}
 	var passed []string
+	var lazy map[string]pendingSlot
 	on := map[string]string{}
 	for i := 0; i+1 < len(kv); i += 2 {
 		k := kv[i].(string)
@@ -314,17 +318,22 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				on[strings.TrimPrefix(k, "$on:")] = val.(string)
 			}
 		case strings.HasPrefix(k, "$slot:"):
-			var buf bytes.Buffer
-			r.dots = append(r.dots, dot)
 			inLive := ct.live || len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]
-			r.slotLive = append(r.slotLive, inLive)
-			err := executeTo(s.t, &buf, val.(string), root)
-			r.dots = r.dots[:len(r.dots)-1]
-			r.slotLive = r.slotLive[:len(r.slotLive)-1]
+			p := pendingSlot{name: val.(string), root: root, dot: dot, inLive: inLive, field: ct.slots[strings.TrimPrefix(k, "$slot:")]}
+			sv.Field(p.field).SetString("")
+			if s.lazy[tag] {
+				// Drawn when the template reads it (lvSlot).
+				if lazy == nil {
+					lazy = map[string]pendingSlot{}
+				}
+				lazy[ct.typ.Field(p.field).Name] = p
+				continue
+			}
+			html, err := s.drawSlot(r, p)
 			if err != nil {
 				return nil, err
 			}
-			sv.Field(ct.slots[strings.TrimPrefix(k, "$slot:")]).SetString(buf.String())
+			sv.Field(p.field).SetString(html)
 		case strings.HasPrefix(k, "$aslot:"):
 			inLive := ct.live || len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]
 			if err := s.setArgSlot(sv, ct.argSlots[strings.TrimPrefix(k, "$aslot:")], val.(slotEntry), r, root, dot, inLive); err != nil {
@@ -390,7 +399,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		r.count["s:"+at]++
 		dkey = fmt.Sprintf("%s@%d?%s", at, r.count["s:"+at], propsKey(sv, ct, passed))
 	}
-	fr := &frame{r: r, path: path, cid: cid, owner: v.Interface(), key: dkey}
+	fr := &frame{r: r, path: path, cid: cid, owner: v.Interface(), key: dkey, slots: lazy}
 	if entry != nil && r.s != nil {
 		if fields, ok := s.hold[tag]; ok {
 			fr.hash, fr.hashed = holdHash(sv, comp, fields)

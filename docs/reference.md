@@ -364,6 +364,10 @@ var _ = live.Register[Button]() // optional with the live command
   field is a named slot (`Footer` is `<slot:footer>`; `<x-slot:footer>`
   works too). A slot tag with nothing inside closes itself:
   `<slot:col label="ID" />`.
+- Slot contents are drawn when the component shows them, so a slot under
+  an `{{if}}` that is false may read what is only there when it is shown.
+  A live component, or one with a `Mount` or `Update` hook or whose
+  template calls a method of its own, gets its slots drawn up front.
 - Other attributes, such as `class` or `@click`, fall through to the
   component's root element.
 - Mistakes fail when templates load, with the file, the line and a
