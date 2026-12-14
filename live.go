@@ -118,6 +118,10 @@ type Config struct {
 	// skipped (see docs/reference.md).
 	NoTracking bool
 
+	// ReportUntracked logs Untracked() at load and whenever it changes,
+	// to find the parts change tracking can't skip. Off by default.
+	ReportUntracked bool
+
 	// Vite says the app's Vite build includes the laravel-go-liveview
 	// plugin, which builds component scripts: they may then use
 	// TypeScript, npm packages and imported islands, and the engine
@@ -327,7 +331,7 @@ func New(cfg Config) (*Engine, error) {
 // Untracked lists the template parts that change tracking can't skip,
 // so they draw again on every render, each as "file:line:col: why", such
 // as "calls icon, which isn't pure (Config.PureFuncs)" or "draws
-// <RowMenu>, which has an Init hook". In development (Config.Dev) the
+// <RowMenu>, which has an Init hook". With Config.ReportUntracked the
 // engine logs the list whenever it changes.
 func (e *Engine) Untracked() []string {
 	e.untrackedMu.Lock()
@@ -336,13 +340,17 @@ func (e *Engine) Untracked() []string {
 }
 
 func (e *Engine) reportUntracked(list []string) {
+	// Sorted, as the parse finds them in no set order (and once each): Dev
+	// parses on every render, and an unsorted list would look new each time.
+	slices.Sort(list)
+	list = slices.Compact(list)
 	e.untrackedMu.Lock()
 	defer e.untrackedMu.Unlock()
 	if slices.Equal(list, e.untracked) {
 		return
 	}
 	e.untracked = list
-	if e.cfg.Dev && len(list) > 0 {
+	if e.cfg.ReportUntracked && len(list) > 0 {
 		log.Printf("live: %d template parts draw again on every render (change tracking can't skip them):\n  %s", len(list), strings.Join(list, "\n  "))
 	}
 }

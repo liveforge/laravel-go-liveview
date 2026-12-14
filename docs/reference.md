@@ -1715,7 +1715,8 @@ These are measured on a 1,000-row table where one cell changes.
   which has an Init hook` or `calls icon, which isn't pure`, and the live
   components that draw again with their parent, such as `<Clock>: draws
   again with its parent: it calls its method Now`. With
-  `Config.Dev` the list is logged at load.
+  `Config.ReportUntracked` the list is logged at load and whenever it
+  changes; it is off by default.
 
 ## Browser and reconnects
 

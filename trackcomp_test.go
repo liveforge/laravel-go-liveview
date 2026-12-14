@@ -1,9 +1,13 @@
 package live
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"html/template"
+	"log"
+	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -155,5 +159,40 @@ func TestPureComponentSlotsFollowTheirReads(t *testing.T) {
 	report := strings.Join(e.Untracked(), "\n")
 	if !strings.Contains(report, "draws <Shout>, which calls its method Loud") || strings.Contains(report, "<Cell>") {
 		t.Errorf("report: %s", report)
+	}
+}
+
+// The report is quiet unless asked for, sorted and listed once, and a
+// component's script props don't keep its row from being skipped.
+func TestUntrackedReport(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	for _, report := range []bool{false, true} {
+		logged.Reset()
+		fsys := scriptFS(sparklineHTML)
+		fsys["tally.html"] = &fstest.MapFile{Data: []byte(`<b>{{.N}}{{if .N}}<i>{{who}}</i>{{end}}<u>{{who}}</u></b>`)}
+		e, err := New(Config{Templates: fsys, Dev: true, ReportUntracked: report,
+			ContextFuncs: func(context.Context) template.FuncMap {
+				return template.FuncMap{"who": func() string { return "x" }}
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if _, err := e.render(&sparkPage{Sales: []float64{1, 2}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		list := e.Untracked()
+		if len(list) == 0 || !slices.IsSorted(list) || len(slices.Compact(slices.Clone(list))) != len(list) {
+			t.Fatalf("list %q", list)
+		}
+		if u := strings.Join(list, "\n"); strings.Contains(u, "lvProps") || strings.Contains(u, "spark.html") {
+			t.Errorf("the sparkline rows are reported: %s", u)
+		}
+		if n := strings.Count(logged.String(), "template parts draw again"); report && n != 1 || !report && n != 0 {
+			t.Errorf("report %v logged %d times: %s", report, n, logged.String())
+		}
 	}
 }
