@@ -42,6 +42,11 @@ func (p *Broken) Mount(ctx context.Context, r *http.Request) error {
 	return errors.New("converting NULL to string is unsupported")
 }
 
+// BadTemplate's template fails on its third line.
+type BadTemplate struct{}
+
+func (p *BadTemplate) Total() (int, error) { return 0, errors.New("no totals table") }
+
 type Missing struct{}
 
 func (p *Missing) Mount(ctx context.Context, r *http.Request) error {
@@ -59,6 +64,7 @@ func recordsApp(t *testing.T, debug bool, logs *bytes.Buffer) *laravel.App {
 			livelaravel.Live("/records", &Records{})
 			livelaravel.Live("/missing", &Missing{})
 			livelaravel.Live("/broken", &Broken{})
+			livelaravel.Live("/bad-template", &BadTemplate{})
 		}},
 	})
 	if err != nil {
@@ -101,6 +107,10 @@ func TestErrorsInDebug(t *testing.T) {
 		// handler's, under the error's own type.
 		AssertSee("Caller location").AssertSeeHTML(`aria-current="true"><span class="line-number">41</span>`).
 		AssertSee("*errors.errorString").AssertDontSee("liveError")
+	// A template error shows the template's line.
+	client.Get("/bad-template").AssertInternalServerError().AssertSee("no totals table").
+		AssertSee("Template").AssertSee("bad_template.html:3").
+		AssertSeeHTML(`aria-current="true"><span class="line-number">3</span>`)
 }
 
 func TestErrorsInProduction(t *testing.T) {

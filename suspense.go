@@ -105,7 +105,12 @@ func (s *templateSet) suspend(f *frame, root, dot any, kv []any) (any, error) {
 			sp.Children = fallbackOpen + sp.Children + "</lv-fallback>"
 		}
 	} else if sp.Children, err = run(slots[""]); err != nil && slots["error"] != "" {
-		log.Print(fmt.Errorf("live: <Suspense>: %w", err))
+		caught := fmt.Errorf("live: <Suspense>: %w", err)
+		if r.s != nil {
+			r.s.caughtError(r.ctx, caught)
+		} else {
+			log.Print(caught)
+		}
 		sp.Children, err = run(slots["error"])
 	}
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -108,5 +109,27 @@ func TestExpandSuspense(t *testing.T) {
 	in := `<Suspense><A /><slot:fallback>…</slot:fallback></Suspense>`
 	if got, want := expandSuspense(in), `<x-suspense><A /><x-slot:fallback>…</x-slot:fallback></x-suspense>`; got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// A <Suspense> that shows its error slot still reports the error: in
+// development its page opens over the live page, as a failed event's.
+func TestSuspenseErrorPage(t *testing.T) {
+	e, err := New(Config{Dev: true, Templates: fstest.MapFS{
+		"susp_page.html": {Data: []byte(`<div><Suspense><s>{{.Broken}}</s><slot:fallback>wait</slot:fallback><slot:error><em>no total</em></slot:error></Suspense></div>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	s, _ := newSession(e, &suspPage{})
+	if _, err := s.renderRoot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.connected(context.Background())
+	if !strings.HasPrefix(p.Page, e.cfg.Prefix+"/s/"+s.id+"/error/") || p.Status != 500 || len(p.Trees) == 0 {
+		t.Fatalf("the error slot shows and the error's page opens: %+v", p)
 	}
 }

@@ -35,6 +35,23 @@ func (s *Session) fail(ctx context.Context, err error, js []Command) Patch {
 	return p
 }
 
+// caughtError reports err, which a render caught and showed in its
+// place (a <Suspense>'s error slot), as a failed callback's is
+// reported; when the error has a page (the debug page in development),
+// the next patch opens it over the live page.
+func (s *Session) caughtError(ctx context.Context, err error) {
+	f := s.e.failure(ctx, err)
+	if !f.Page {
+		return
+	}
+	page := s.e.cfg.Prefix + "/s/" + s.id + "/error/" + strconv.Itoa(s.keepFailure(err))
+	s.failMu.Lock()
+	if s.caught == "" {
+		s.caught, s.caughtStatus = page, f.Status
+	}
+	s.failMu.Unlock()
+}
+
 // failure is how err shows: Config.Failure's answer, or the engine's own.
 func (e *Engine) failure(ctx context.Context, err error) Failure {
 	if e.cfg.Failure != nil {
