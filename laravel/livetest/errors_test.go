@@ -110,7 +110,8 @@ func TestErrorsInDebug(t *testing.T) {
 	// A template error shows the template's line.
 	client.Get("/bad-template").AssertInternalServerError().AssertSee("no totals table").
 		AssertSee("Template").AssertSee("bad_template.html:3").
-		AssertSeeHTML(`aria-current="true"><span class="line-number">3</span>`)
+		AssertSeeHTML(`aria-current="true"><span class="line-number">3</span>`).
+		AssertDontSee("livelaravel.go").AssertDontSee("liveError")
 }
 
 func TestErrorsInProduction(t *testing.T) {
