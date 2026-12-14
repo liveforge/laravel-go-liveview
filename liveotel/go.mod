@@ -3,7 +3,7 @@ module github.com/paulmanoni/laravel-go-liveview/liveotel
 go 1.26.0
 
 require (
-	github.com/paulmanoni/laravel-go-liveview v0.16.2
+	github.com/paulmanoni/laravel-go-liveview v0.17.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
