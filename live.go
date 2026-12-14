@@ -598,10 +598,15 @@ func (e *Engine) layoutFor(page any) (*componentType, error) {
 		return e.layout, nil
 	}
 	t, err := e.templates()
-	if err != nil {
+	if err != nil && !e.cfg.Dev {
 		return nil, err
 	}
-	return layoutOf(typeLabel(reflect.TypeOf(page))+".Layout()", l.Layout(), func(tag string) bool { return t.Lookup("x-"+tag) != nil })
+	return layoutOf(typeLabel(reflect.TypeOf(page))+".Layout()", l.Layout(), func(tag string) bool {
+		if t == nil {
+			return registered()[tag] != nil // the templates failed: their render says so
+		}
+		return t.Lookup("x-"+tag) != nil
+	})
 }
 
 // document is the page's first render inside its layout; ctx is the
@@ -920,6 +925,9 @@ func (e *Engine) checkHandlers(page any) error {
 	err = e.broken[name]
 	e.brokenMu.Unlock()
 	if err != nil {
+		if e.cfg.Dev {
+			return nil // its render fails with the error, until it is fixed
+		}
 		return err
 	}
 	if err := checkUses(reflect.TypeOf(page), e.handlers[name+".html"]); err != nil {

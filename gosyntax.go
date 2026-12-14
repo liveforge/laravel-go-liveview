@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"text/template/parse"
 )
 
 // Go syntax in templates: an action, a :prop value or an event's
@@ -424,6 +425,9 @@ func (g *goSyntax) action(at int, a string) (string, error) {
 		return wrap("$" + m[1] + " " + m[2] + " " + s), nil
 	}
 	if !g.isGo(t) {
+		if err := g.neither(at, t); err != nil {
+			return "", err
+		}
 		return a, nil
 	}
 	// An output a ? b : c draws one side only, so the other may be nil.
@@ -586,6 +590,46 @@ func (g *goSyntax) lookup(name string) (reflect.Type, bool) {
 }
 
 func (g *goSyntax) inScope(name string) bool { _, ok := g.lookup(name); return ok }
+
+// neither reports an action that is no Go expression and doesn't parse
+// in the template language either, with Go's reason, when it reads as
+// Go (a bare name first): {{ X ? "a" : "<newline>b" }} would otherwise
+// fail later as function "X" not defined.
+func (g *goSyntax) neither(at int, t string) error {
+	trimmed := strings.TrimSpace(t)
+	if trimmed == "" || trimmed[0] < 'A' || trimmed[0] > 'Z' {
+		return nil
+	}
+	tr := parse.New("check")
+	tr.Mode = parse.SkipFuncCheck
+	if _, err := tr.Parse("{{"+t+"}}", "{{", "}}", map[string]*parse.Tree{}); err == nil {
+		return nil
+	}
+	_, err := parser.ParseExpr(trimmed)
+	if c, x, y, ok := splitTernary(trimmed); ok {
+		for _, part := range []string{c, x, y} {
+			if _, e := parser.ParseExpr(strings.TrimSpace(part)); e != nil {
+				err = e
+				break
+			}
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if i := strings.Index(msg, ": "); i >= 0 && strings.HasPrefix(msg, "1:") {
+		msg = msg[i+2:]
+	}
+	if strings.Contains(trimmed, "\n") && strings.Contains(msg, "string") {
+		msg += " (a string can't span lines: did a formatter wrap it?)"
+	}
+	short := trimmed
+	if len(short) > 40 {
+		short = short[:40] + "…"
+	}
+	return g.errorf(at, "{{ %s }}: %s", strings.ReplaceAll(short, "\n", " "), msg)
+}
 
 // isGo says s is Go syntax rather than the template language's.
 func (g *goSyntax) isGo(s string) bool {
