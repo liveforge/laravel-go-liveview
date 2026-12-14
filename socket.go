@@ -1,8 +1,12 @@
 package live
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"html/template"
 	"io"
@@ -41,7 +45,33 @@ type clientMsg struct {
 type serverMsg struct {
 	T   string `json:"t"` // "render" (every tree), "ok" (a patch) or "reload"
 	Ref int    `json:"ref"`
+	// Why names the check a "reload" failed: "unknown" (no such session:
+	// never made, swept, or another server's), "expired" (past
+	// SessionTTL), "owner" (Config.Owner names someone else now, such as
+	// after a login or a new session cookie) or "taken" (a websocket holds
+	// it).
+	Why string `json:"why,omitempty"`
 	Patch
+}
+
+// clientScript is live.js as the engine serves it: its prefix filled in,
+// its hash for the script tag's ?v=, and gzipped once.
+type clientScript struct {
+	src, hash string
+	gz        []byte
+}
+
+func (e *Engine) client() *clientScript {
+	e.clientOnce.Do(func() {
+		src := strings.Replace(string(clientJS), "__LIVE_PREFIX__", template.JSEscapeString(e.cfg.Prefix), 1)
+		sum := sha256.Sum256([]byte(src))
+		var b bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
+		_, _ = io.WriteString(zw, src)
+		_ = zw.Close()
+		e.clientJS = &clientScript{src: src, hash: hex.EncodeToString(sum[:6]), gz: b.Bytes()}
+	})
+	return e.clientJS
 }
 
 // Runtime serves the engine's own paths under Config.Prefix: the client
@@ -49,8 +79,20 @@ type serverMsg struct {
 func (e *Engine) Runtime() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/live.js", func(w http.ResponseWriter, r *http.Request) {
+		c := e.client()
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write([]byte(strings.Replace(string(clientJS), "__LIVE_PREFIX__", template.JSEscapeString(e.cfg.Prefix), 1)))
+		w.Header().Add("Vary", "Accept-Encoding")
+		if r.URL.Query().Get("v") == c.hash {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			_, _ = w.Write(c.gz)
+			return
+		}
+		_, _ = io.WriteString(w, c.src)
 	})
 	for name, src := range map[string][]byte{"vue.js": vueJS, "react.js": reactJS, "errors.js": errorsJS} {
 		mux.HandleFunc("GET "+e.cfg.Prefix+"/"+name, func(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +170,7 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	s := e.take(join.S, r)
 	if s == nil {
-		_ = wsjson.Write(ctx, c, serverMsg{T: "reload", Ref: join.Ref})
+		_ = wsjson.Write(ctx, c, e.reload(join.S, r, join.Ref))
 		c.Close(websocket.StatusNormalClosure, "session expired")
 		return
 	}

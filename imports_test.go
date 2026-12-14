@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -188,7 +189,7 @@ func TestLayoutComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.WriteString(w.Body.String())
-	got := b.String()
+	got := noHash(b.String())
 	for _, want := range []string{`<title>Pens</title><script defer src="/_live/live.js"></script><script type="module">x()</script>`, `<body><nav>0</nav><p>Pens</p></body>`, `<script type="module">x()</script>`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in\n%s", want, got)
@@ -293,7 +294,7 @@ func TestEmbeddedComponent(t *testing.T) {
 	if err := e.writeDocument(context.Background(), w, e.layout, &shop{}, `<p>page</p>`); err != nil {
 		t.Fatal(err)
 	}
-	if want := `<title>My app</title><script defer src="/_live/live.js"></script></head><body><section class="card"><h2>My app</h2><p>page</p></section></body>`; !strings.Contains(w.Body.String(), want) {
+	if want := `<title>My app</title><script defer src="/_live/live.js"></script></head><body><section class="card"><h2>My app</h2><p>page</p></section></body>`; !strings.Contains(noHash(w.Body.String()), want) {
 		t.Errorf("got\n%s\nwant\n%s", w.Body.String(), want)
 	}
 	w = httptest.NewRecorder()
@@ -360,4 +361,9 @@ func TestSnakeCasePageTemplate(t *testing.T) {
 	if err != nil || !strings.Contains(got, "<p>order 7</p>") {
 		t.Errorf("OrderEdit renders order_edit.html: %v %s", err, got)
 	}
+}
+
+// noHash drops live.js's ?v= hash from a document.
+func noHash(doc string) string {
+	return regexp.MustCompile(`/live\.js\?v=[0-9a-f]+`).ReplaceAllString(doc, "/live.js")
 }

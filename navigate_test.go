@@ -274,3 +274,41 @@ func TestNavigateConnectedContext(t *testing.T) {
 		t.Fatalf("a panicking Connected: %+v", msgs)
 	}
 }
+
+// A navigate to a page with a <Suspense> whose deferred values come
+// within navigateWait shows the content at once, not the fallback.
+func TestNavigateSuspenseReady(t *testing.T) {
+	e, err := New(Config{Templates: fstest.MapFS{
+		"na.html":         {Data: []byte(`{{define "na"}}<p>{{.N}}</p>{{end}}`)},
+		"defer_page.html": {Data: []byte(`<div><Suspense>{{with .Stats}}<b>{{.Users}}</b>{{end}}<slot:fallback><i>wait</i></slot:fallback></Suspense></div>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := e.Page(func() any { return &navA{N: 7} })
+	d := e.Page(func() any { return &deferPage{} })
+	get := func(h http.Handler, sid string) navReply {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Header.Set("X-Live-Navigate", "1")
+		req.Header.Set("X-Live-Session", sid)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var r navReply
+		if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
+			t.Fatalf("navigate reply: %v %s", err, rec.Body)
+		}
+		return r
+	}
+	first := get(a, "")
+	sid := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(first.Root)[1]
+	s := e.borrow(sid, httptest.NewRequest("GET", "/", nil))
+	s.Render()
+	r := get(d, sid)
+	if r.Patch == nil {
+		t.Fatalf("navigate: %+v", r)
+	}
+	got, _ := json.Marshal(r.Patch.Trees)
+	if !strings.Contains(string(got), "5") || strings.Contains(string(got), "wait") {
+		t.Fatalf("want the content at once: %s", got)
+	}
+}

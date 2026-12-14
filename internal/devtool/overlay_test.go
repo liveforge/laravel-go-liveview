@@ -70,6 +70,7 @@ func local() { type Hidden struct{ lv.Component } }
 `,
 		"inner/shell.go": "package inner\n\nimport lv \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Shell struct {\n\tlv.Layout\n\tChildren lv.Node\n}\n",
 		"site/site.go":   "package site\n\nimport (\n\tlive \"github.com/paulmanoni/laravel-go-liveview\"\n\t\"example.com/app/inner\"\n)\n\ntype Site struct {\n\tinner.Shell\n\tChildren live.Node\n}\n\ntype Plain struct{ inner.Other }\n",
+		"inner/other.go": "package inner\n\ntype Other struct{}\n",
 		"other/go.mod":   "module example.com/other\n",
 		"other/other.go": "package other\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Skip struct{ live.Component }\n",
 	})
@@ -173,6 +174,14 @@ func TestOverlayInTree(t *testing.T) {
 	if mine, _ := os.ReadFile(filepath.Join(root, "mine", "zz_live_register.go")); string(mine) != "package mine\n\n// hand-written\n" {
 		t.Fatalf("overwrote the project's file: %s", mine)
 	}
+	// main imports the component packages, which nothing else imports.
+	imp, err := os.ReadFile(filepath.Join(root, importsFile))
+	if err != nil || !strings.Contains(string(imp), `_ "example.com/app/cards"`) || !strings.Contains(string(imp), `_ "example.com/app/site"`) {
+		t.Fatalf("main's imports: %s %v", imp, err)
+	}
+	// This app's templates are in Config.Templates, which a linked
+	// co-located package (cards) refuses: leave the imports out.
+	os.Remove(filepath.Join(root, importsFile))
 	// A plain go run, with no overlay, registers the components.
 	cmd := exec.Command("go", "run", ".")
 	cmd.Dir = root
@@ -235,5 +244,33 @@ func TestOverlayRemovesInTree(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "mine", "zz_live_register.go")); err != nil {
 		t.Fatal("the project's own file was removed")
+	}
+}
+
+// live register writes the files into the packages; later runs see them
+// and keep them there, so plain go commands register the components.
+func TestRegisterInTree(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"go.mod":          "module example.com/app\n",
+		"main.go":         "package main\n\nimport _ \"example.com/app/ui\"\n\nfunc main() {}\n",
+		"ui/card.go":      "package ui\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Card struct{ live.Component }\n",
+		"pages/orders.go": "package pages\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Orders struct{ live.LiveComponent }\n",
+	})
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if newOverlay(root).inTree {
+		t.Fatal("in-tree before live register")
+	}
+	o := newOverlay(root)
+	o.inTree = true
+	if _, err := o.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if !newOverlay(root).inTree {
+		t.Fatal("the written files don't keep it in-tree")
+	}
+	imp, err := os.ReadFile(filepath.Join(root, importsFile))
+	if err != nil || !strings.Contains(string(imp), `_ "example.com/app/pages"`) || !strings.Contains(string(imp), `_ "example.com/app/ui"`) {
+		t.Fatalf("imports: %s %v", imp, err)
 	}
 }

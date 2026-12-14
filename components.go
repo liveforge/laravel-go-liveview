@@ -39,6 +39,11 @@ type templateSet struct {
 	ctxFuncs func(context.Context) template.FuncMap
 	bgOnce   sync.Once
 	bg       template.FuncMap
+	// hold is, per live component that can be held, the fields its
+	// render reads (trackCtx.holdFields).
+	hold map[string][][]int
+	// lazy are the components whose slots are drawn when read.
+	lazy map[string]bool
 }
 
 // componentFile is what the compiler knows of a component's template.
@@ -284,7 +289,8 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if err := checkPascalTags(f.name, maskRawText(maskActions(f.src)), islands, r); err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
-		c := &compiler{file: f.name, comps: files2, pages: pages, islands: islands}
+		c := &compiler{file: f.name, comps: files2, pages: pages, islands: islands,
+			route: ctxNames["route"] || fo.funcs["route"] != nil, csrf: ctxNames["csrfToken"] || fo.funcs["csrfToken"] != nil}
 		out, err := c.compile(f.src)
 		out2 := ""
 		if err != nil {
@@ -327,7 +333,10 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		var body string
 		switch {
 		case f.tag != "" && files2[f.tag].ct.live:
-			body = `{{define "x-` + f.tag + `"}}{{lvC $}}` + strings.TrimSpace(out) + `{{lvE}}{{end}}`
+			// Its body is a template of its own, which lvBody skips when
+			// the browser holds the component as it would render.
+			body = `{{define "x-` + f.tag + `"}}{{lvC $ "` + f.tag + `"}}{{lvBody $ "` + f.tag + `"}}{{lvE}}{{end}}` +
+				`{{define "x-` + f.tag + `:live"}}` + strings.TrimSpace(out) + `{{end}}`
 		case f.tag != "" && files2[f.tag].ct.base != nil:
 			// Rendered first, then as the Children of the component it
 			// embeds.
@@ -386,16 +395,43 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if f.tag == "" || files2[f.tag] == nil || files2[f.tag].ct.base != nil {
 			continue
 		}
-		if tt := t.Lookup("x-" + f.tag); tt != nil && tt.Tree != nil {
+		name := "x-" + f.tag
+		if files2[f.tag].ct.live {
+			name += ":live"
+		}
+		if tt := t.Lookup(name); tt != nil && tt.Tree != nil {
 			if err := fieldProblem(checkFields(tt.Tree, reflect.PointerTo(files2[f.tag].ct.typ)), fo.dev); err != nil {
 				return nil, nil, nil, nil, err
 			}
 		}
 	}
+	lazy, slotNames := lazySlots(t, comps)
+	set.lazy = lazy
+	if len(slotNames) > 0 {
+		rewriteReads(t, slotNames, "lvSlot", map[string]bool{})
+	}
 	passContext(t, ctxNames)
 	passRender(t)
-	if err := prepare(t, tracking, pure); err != nil {
+	cx, err := prepare(t, tracking, pure, comps)
+	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+	}
+	if cx != nil {
+		set.hold = map[string][][]int{}
+		for tag, ct := range comps {
+			if !ct.live {
+				continue
+			}
+			fields, why := cx.holdFields(tag)
+			if why == "" {
+				set.hold[tag] = fields
+			} else if fo.untracked != nil && why != "has no template" {
+				cx.report = append(cx.report, "<"+ct.typ.Name()+">: draws again with its parent: it "+why)
+			}
+		}
+	}
+	if cx != nil && fo.untracked != nil {
+		*fo.untracked = cx.report
 	}
 	set.t = t
 	return t, handlers, scripts, broken, nil
@@ -620,6 +656,9 @@ type compiler struct {
 	blocks   []string // open {{range}}/{{if}}/… at this point of the file
 	inSlot   int      // >0 while compiling slot contents
 	islands  map[string]*islandFile
+	// route and csrf: the set has the functions route and csrfToken,
+	// which an lv-action form uses.
+	route, csrf bool
 }
 
 // inRange reports whether the compiler is inside a {{range}}.
@@ -771,6 +810,9 @@ func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 			} else {
 				out.WriteString(">")
 			}
+			if c.csrf && strings.EqualFold(tag.name, "form") && hasAttr(tag, "lv-action") {
+				out.WriteString(`<input type="hidden" name="_token" value="{{csrfToken}}">`)
+			}
 			i = tag.end
 		default:
 			out.WriteByte(src[i])
@@ -784,7 +826,7 @@ func isLetter(b byte) bool { return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 
 func hasEventAttr(t *tagToken) bool {
 	for _, a := range t.attrs {
-		if isEventAttr(a.name) || strings.HasPrefix(a.name, "bind:") || a.name == "lv-loading" {
+		if isEventAttr(a.name) || strings.HasPrefix(a.name, "bind:") || a.name == "lv-loading" || a.name == "lv-action" {
 			return true
 		}
 	}
@@ -815,6 +857,37 @@ func loadingModified(t *tagToken) bool {
 	return false
 }
 
+func hasAttr(t *tagToken, name string) bool {
+	for _, a := range t.attrs {
+		if a.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// actionAttrs are an lv-action form's: it posts to the named route, also
+// without JavaScript.
+func (c *compiler) actionAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) {
+	name := strings.TrimSpace(a.value)
+	switch {
+	case !strings.EqualFold(t.name, "form"):
+		return nil, fmt.Errorf("%s:%d: lv-action goes on a <form>, not a <%s>", c.file, ln, t.name)
+	case name == "" || strings.ContainsAny(name, "{}\"\x27 "):
+		return nil, fmt.Errorf("%s:%d: lv-action=%q: its value is a route's name, such as \"orders.store\"", c.file, ln, a.value)
+	case !c.route:
+		return nil, fmt.Errorf("%s:%d: lv-action needs a route function (Config.Funcs or ContextFuncs; livelaravel has one)", c.file, ln)
+	}
+	out := []tagAttr{{name: "lv-action", value: name, hasValue: true}}
+	if !hasAttr(t, "action") {
+		out = append(out, tagAttr{name: "action", value: `{{route "` + name + `"}}`, hasValue: true})
+	}
+	if !hasAttr(t, "method") {
+		out = append(out, tagAttr{name: "method", value: "post", hasValue: true})
+	}
+	return out, nil
+}
+
 // compileAttrs replaces a tag's @event attributes with lv-* ones.
 func (c *compiler) compileAttrs(t *tagToken, ln int) ([]tagAttr, error) {
 	var out []tagAttr
@@ -827,6 +900,17 @@ func (c *compiler) compileAttrs(t *tagToken, ln int) ([]tagAttr, error) {
 				out = append(out, tagAttr{name: "hidden"})
 			}
 			continue
+		}
+		if a.name == "lv-action" {
+			act, err := c.actionAttrs(t, a, ln)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, act...)
+			continue
+		}
+		if a.name == "lv-success" && hasAttr(t, "lv-action") {
+			c.handlers = append(c.handlers, handlerUse{name: a.value, file: c.file, line: ln})
 		}
 		if strings.HasPrefix(a.name, "bind:") {
 			b, err := c.bindAttrs(t, a, ln)
@@ -885,7 +969,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		}
 		slot := strings.TrimPrefix(st.name, "x-slot:")
 		if as := ct.argSlots[slot]; as != nil {
-			close, after, err := findClose(children, st.end, st.name)
+			close, after, err := slotClose(children, st)
 			if err != nil {
 				return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, line(file, childOffset+i), st.name, err)
 			}
@@ -912,6 +996,10 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 				names = append(names, n)
 			}
 			return "", fmt.Errorf("%s:%d: <%s>: %s has no slot %q (add a live.Node field %s)%s", c.file, line(file, childOffset+i), st.name, ct.typ.Name(), slot, pascal(slot), didYouMean(slot, names))
+		}
+		if st.selfClosing {
+			i = st.end // nothing to put in the slot
+			continue
 		}
 		close, after, err := findClose(children, st.end, st.name)
 		if err != nil {
@@ -1095,6 +1183,15 @@ func (c *compiler) define(body string) string {
 	name := fmt.Sprintf("slot:%s:%d", c.file, c.n)
 	fmt.Fprintf(&c.slots, "{{define %q}}{{range slotDot $}}%s{{end}}{{end}}", name, body)
 	return name
+}
+
+// slotClose is where a slot tag's content ends and what follows its
+// close: none for <slot:name … />.
+func slotClose(src string, st *tagToken) (close, after int, err error) {
+	if st.selfClosing {
+		return st.end, st.end, nil
+	}
+	return findClose(src, st.end, st.name)
 }
 
 // interpolate turns an attribute value with {{actions}} into one

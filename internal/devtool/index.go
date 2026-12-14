@@ -159,8 +159,8 @@ func fileComponents(path string) []*compInfo {
 						continue
 					}
 					lt := tag.Get("live")
-					if lt == "-" {
-						continue
+					if lt == "-" || lt == "url" || strings.HasPrefix(lt, "url=") {
+						continue // not a prop: state, or kept in the address
 					}
 					prop, opts, _ := strings.Cut(lt, ",")
 					if prop == "" || prop == "required" || prop == "default" || prop == "client" {

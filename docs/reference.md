@@ -119,6 +119,9 @@ func (p *Page) Save(ctx context.Context, f struct{ Title string }) error { … }
   They bind to a struct argument by field name, or by a `live:"key"` tag.
 - A missing handler or a wrong argument count fails when the page is
   registered, with the file, the line and a did-you-mean.
+- The data can name the handler: `@click="{{.Action}}"` or
+  `@click="{{.Action}}(.ID)"`, for a menu built from a list. Such a name
+  is checked when the event comes, not at load.
 
 To bind an input to a field in both directions, use `bind:`. The field
 needs the `live:"client"` tag, because it marks the field as writable
@@ -202,6 +205,25 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
   (`validate="input"`: as they type), without calling the handler.
 - From an island, `live.call("Save", data)` resolves with
   `{ok, errors, error}`.
+
+### Forms that post to a route
+
+A form can post to one of the app's named routes instead, keeping the
+route's `r.Validate` and working without JavaScript:
+
+```html
+<form lv-action="orders.store" lv-success="Saved">
+  <input name="email"> {{error "email"}}
+</form>
+```
+
+- The form gets `action="{{route "orders.store"}}"`, `method="post"` and,
+  when the app has `csrfToken`, a hidden `_token`.
+- With JavaScript, the browser posts it asking for JSON. A 422's errors
+  show through `{{error}}`; a success clears them and runs the
+  `lv-success` handler, or, without one, follows the route's redirect.
+- It needs a `route` function (livelaravel has one). `lv-action` on
+  another tag, or a value that isn't a route's name, fails at load.
 
 ### Rows
 
@@ -344,7 +366,7 @@ var _ = live.Register[Button]() // optional with the live command
 
 <Card :title=".Title">
   <Button variant="primary" class="sm" @click="Add(1)">+1</Button>
-  <x-slot:footer>Updated {{.When}}</x-slot:footer>
+  <slot:footer>Updated {{.When}}</slot:footer>
 </Card>
 ```
 
@@ -358,7 +380,13 @@ var _ = live.Register[Button]() // optional with the live command
   string converted to the field's type (`id="row-{{.ID}}"`). A `:`
   attribute is a template expression in the caller (`:title=".Title"`).
 - `Children live.Node` receives the tag's children. Any other `live.Node`
-  field is a named slot (`Footer` is `<x-slot:footer>`).
+  field is a named slot (`Footer` is `<slot:footer>`; `<x-slot:footer>`
+  works too). A slot tag with nothing inside closes itself:
+  `<slot:col label="ID" />`.
+- Slot contents are drawn when the component shows them, so a slot under
+  an `{{if}}` that is false may read what is only there when it is shown.
+  A live component, or one with a `Mount` or `Update` hook or whose
+  template calls a method of its own, gets its slots drawn up front.
 - Other attributes, such as `class` or `@click`, fall through to the
   component's root element.
 - Mistakes fail when templates load, with the file, the line and a
@@ -454,6 +482,37 @@ while they show:
 - `<Teleport>` without `to` is a load-time error. Before the browser
   script runs, the children show in place.
 
+### Dialogs and confirms
+
+A `<dialog>` opens and closes in the browser, with no flag on the
+server and no round trip: `js.open` shows it modal, Escape or
+`js.close` closes it, and patches keep it as it is. A handler closes it
+with `live.Push(ctx, js.Close("#edit"))`.
+
+```html
+<button @click="js.open('#edit')">Edit</button>
+<dialog id="edit"><form @submit="Save">…</form></dialog>
+```
+
+`live.Confirm` asks before a handler runs, again holding no state:
+
+```go
+func (p *Users) Remove(ctx context.Context, id int) error {
+	return live.Confirm(ctx, live.Ask{Title: "Remove user", Text: "They lose access at once.", Label: "Remove"}, "RemoveNow", id)
+}
+```
+
+- The question shows in a `<dialog class="lv-confirm">` to restyle;
+  `RemoveNow(ctx, id)` runs once the visitor confirms.
+- `lv-confirm="Remove {{.Name}}?"` on an element with an event asks
+  first in the template (`lv-confirm-label` names the button).
+- A dialog rendered with `open` opens: a flag still works where the
+  server decides.
+- `live.Flash(ctx, "success", "Saved")` shows a toast after any event,
+  `<div class="lv-toast lv-flash-success">`; no notice field or markup
+  of your own. Handle the `lv:flash` DOM event and call
+  `preventDefault()` to show it your way.
+
 ### Beside the struct
 
 Put each template beside the Go file that declares its struct, in any
@@ -529,7 +588,8 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
 ```
 
 - `Mount(ctx)` runs once, before the first render. `Update(ctx)` runs when
-  the parent passes props that differ from last time.
+  the parent passes props that differ from last time; a component without
+  `Update` runs `Mount` again then.
 - Inside `{{range}}` each instance needs a `key`. An instance whose key or
   place disappears is dropped.
 - `live.Emit(ctx, "removed", c.Item.ID)` tells the parent:
@@ -1000,7 +1060,10 @@ livelaravel.New().Services(func(ctx context.Context) any { return services.From(
 
 - The route's middleware guard every message, not only the first load:
   a user who signed out, or lost a gate, is sent where the middleware
-  say (the sign-in page, a 403).
+  say (the sign-in page, a 403). Wrap the ones a message doesn't need
+  again, such as a layout's shared data, in `livelaravel.PageOnly(mw...)`:
+  they run on page loads only. `livelaravel.IsMessage(r)` tells a
+  middleware which one it is running for.
 - `livelaravel.Request(ctx)` has the route's parameters, and what the
   route's middleware put on the context is there.
 - `Services` names where your services come from. A page's or
@@ -1037,7 +1100,8 @@ func TestLevels(t *testing.T) {
   `@submit`), `Set(field, value)` (as `bind:value`),
   `Upload(field, webtest.FakeImage(...))` (as `bind:file`), and
   `Receive()` for what the server sends on its own, such as a
-  `Publish`. `Component(cid)` aims them at a live component.
+  `Publish`. `Component(cid)`, or `Find(sel).Component()`, aims them
+  at a live component. `Confirm()` answers yes to a `live.Confirm`.
 - Assertions read the page the browser would show: `AssertSee`,
   `AssertDontSee`, `AssertInvalid`, `AssertValid`, `AssertOK`,
   `AssertError`, `AssertStatus`, `AssertRedirect`, `AssertPushed` and
@@ -1050,6 +1114,8 @@ func TestLevels(t *testing.T) {
   `Find("input[name=title]").Fill("Pens")`, `Check()`, `Uncheck()`,
   `Find("form").Submit()`, plus `Text()` and `Attr(name)`. A click that
   would do nothing fails the test. `Count(selector)` counts matches.
+  `Submit()` on an `lv-action` form posts it to its route through the app
+  and shows the route's 422 or runs `lv-success`, as the browser does.
 - `livetest.State[*Levels](page)` is the page's struct (or a live
   component's, after `Component`), to assert on Go values.
 - `livetest.Render(t, lv, &Card{Title: "x"})` renders one component
@@ -1091,6 +1157,13 @@ into your project.
   `<textarea>` keep their text.
 - `live overlay` prints the overlay file, for
   `GOFLAGS=-overlay=$(live overlay)` in scripts and CI.
+- `live register` (`laravel live:register`) writes the registrations into the packages as
+  `zz_live_register*.go` instead. Commit them: plain `go build` and
+  `go test` then register the components, without the overlay, and later
+  `live` runs keep the files there and current.
+- Each main package of the app gets a registration file that imports every
+  component package, so a package used only from templates needs no
+  blank import.
 - `live clean` removes this project's overlay.
 - `live upgrade [version]` (`laravel live:upgrade` in an app) moves every
   liveview dependency to one version, the latest when none is given: the
@@ -1253,12 +1326,36 @@ func (p *Users) HandleParams(u *url.URL) { p.Page, _ = strconv.Atoi(u.Query().Ge
   The old page's live components go and the new page's mount, as on a
   load; a page needing another transport gets a session of its own.
   Anything else is a full load.
+- **Fields kept in the address.** Tag a page's or live component's
+  field `live:"url"` and it is read from the query string before `Mount`
+  and on each patch, and an event that changes it replaces the address
+  (no new history entry). No `HandleParams` needed:
+
+  ```go
+  type Users struct {
+  	live.LiveComponent
+  	Query Query `live:"url"` // ?search=…&sort=…&page=…
+  }
+  type Query struct {
+  	Search string
+  	Sort   string
+  	Page   int
+  }
+  ```
+
+  A struct keeps each plain field (string, bool, number) under its
+  kebab-case name, or its `url:"…"` tag; `live:"url=u"` keys them
+  `u.search`, `u.sort`… for two tables on one page. A zero value leaves
+  the address; a key missing from it leaves its field as it is.
 - Back and forward work, and restore the scroll position.
   `lv-navigate="replace"` replaces the history entry; `lv-navigate="off"`
   opts a link out. Modified clicks, `target` and `download` keep the
   browser's behaviour.
 - While a navigate takes over 150 ms, `<html>` has the `lv-navigating`
   class and a 2px `.lv-progress` bar shows.
+- `lv-prefetch` on a link, or around links, fetches another page while
+  the pointer rests on it (or a finger touches it), so the click shows it
+  at once. A prefetched page is used within 10 seconds.
 
 ### Page transitions
 
@@ -1330,8 +1427,14 @@ Without an error slot, the page fails as it would without Suspense.
 
 - The fallback stays invisible for its first 200ms, keeping its space:
   content that loads sooner replaces it without a flash of skeleton.
-- Slots are spelled `<slot:name>` or `<x-slot:name>`. Without a fallback,
-  nothing shows until the join.
+- Without a fallback, nothing shows until the join.
+- `<Suspense eager>` starts the page's deferred values the content reads
+  (see Deferred values) with the first paint, so they are ready, or
+  nearer, when the browser joins. A visitor that never joins, such as a
+  crawler, still costs those queries.
+- On a navigate the browser is already there: the page's deferred values
+  load first, and when they come within 150ms the content shows at once,
+  without the fallback.
 - Suspense blocks nest, and a component's template can use them.
 - Outside a live page, such as in a plain view, the content renders at
   once.
@@ -1593,21 +1696,43 @@ These are measured on a 1,000-row table where one cell changes.
   kept as hashes, and the static markup is kept once per process.
 - **Skipped parts.** Each `if`, `with` and `range`, and each item of a
   range, is skipped on an event when the fields it reads haven't changed.
-  A part that calls a method, a template or one of your functions always
-  runs. Tests, and runs with `LIVE_VERIFY=1`, render in full after each
-  event and fail if a skip was wrong. `Config.NoTracking` turns skipping
-  off.
+  A part that calls a method, a template or one of your functions (unless
+  it is in `Config.PureFuncs`) always runs. A part that draws a component
+  is skipped too, while the props and slot contents it passes stay the
+  same, when the component is pure: stateless, no `Init`, no deferred
+  method, no field besides its props, slots and `Attrs`, and a template
+  that reads only its fields and calls only pure functions and pure
+  components. Tests, and runs with `LIVE_VERIFY=1`, render in full after
+  each event and fail if a skip was wrong. `Config.NoTracking` turns
+  skipping off.
+- **Held live components.** When a parent draws again, a live child whose
+  template reads only its fields (no method, no impure function, no other
+  live component) isn't drawn again while those fields and its
+  attributes hold what the browser last got. Its own events still draw
+  it as usual.
+- **What always runs.** `Engine.Untracked()` lists the parts that can't
+  be skipped, each as `file:line:col: why`, such as `draws <RowMenu>,
+  which has an Init hook` or `calls icon, which isn't pure`, and the live
+  components that draw again with their parent, such as `<Clock>: draws
+  again with its parent: it calls its method Now`. With
+  `Config.Dev` the list is logged at load.
 
 ## Browser and reconnects
 
-- The browser morphs only the components whose trees changed. Don't
+- The browser morphs only the components whose trees changed. When a
+  patch changes only some items of a loop, and each item is one element
+  with an `id`, the browser morphs those elements alone. Don't
   change the DOM inside a live page from other JavaScript, except under an
   element marked `lv-ignore`.
 - When the socket drops, the client joins again with backoff. The server
   keeps the session for `Config.SessionTTL` and sends every tree as it now
-  is. Events made while offline are sent after the client rejoins. If the
-  session is gone, after a server restart for example, the page reloads.
-- What the user typed survives that reload: bound fields come back
+  is. The first join takes the page's first render when nothing changed
+  since, and leaves the page as it is. Events made while offline are sent after the client rejoins. If the
+  session is gone, after a deploy or a long sleep for example, the page
+  mounts again in place: it is fetched and its root swapped, without a
+  reload, so the scroll position and `live:"url"` fields stay. When the
+  page's owner changed, or its scripts and styles did, it reloads.
+- What the user typed survives that: bound fields come back
   through `bind:`, and each `@submit` form's inputs are filled again
   (and checked again where the form has `validate`). Passwords, files
   and hidden inputs are not kept.

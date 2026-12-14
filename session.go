@@ -48,6 +48,14 @@ type Session struct {
 	// deferred are the deferred methods' values (defer.go).
 	deferMu  sync.Mutex
 	deferred map[string]any
+	// prefetching is the prefetch going on, or done, for the page
+	// (defer.go); eager says a <Suspense eager> showed its fallback, so
+	// the prefetch starts with the first paint.
+	prefetching *prefetchRun
+	eager       atomic.Bool
+	// ready says a navigate's prefetch finished in time: its <Suspense>
+	// shows the content at once.
+	ready atomic.Bool
 
 	v   int           // the version of the trees the browser holds after the last reply
 	req *http.Request // the page's request, for patches
@@ -87,6 +95,10 @@ type Session struct {
 	asyncs       map[*asyncRun]bool
 	pendingStart atomic.Bool
 	painted      bool // the first render is done; s.mu guards it
+	// first is the first render, the HTML the browser shows, until the
+	// browser joins: the join's trees come from it, and the browser
+	// keeps its page as it is (RenderContext).
+	first string
 
 	// Connections (presence.go): how many are open, and what runs when
 	// the last closes or one opens again.
@@ -137,6 +149,9 @@ type Patch struct {
 	// Pending, on a join's reply, says the page's Connected runs: its
 	// patch follows outside the reply.
 	Pending bool `json:"pending,omitempty"`
+	// Held, on a join's reply, says the page the browser shows is these
+	// trees already: it takes them without touching the page.
+	Held bool `json:"held,omitempty"`
 }
 
 type sessionKey struct{}
@@ -181,6 +196,7 @@ func (s *Session) renderRoot(ctx context.Context) (string, error) {
 	}
 	s.pendingStart.Store(s.pendingWork())
 	s.painted = true
+	s.first = out
 	s.tr = s.e.transportFor(s)
 	return s.wrap(stripMarkers(out)), nil
 }
@@ -295,6 +311,9 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			valid = err == nil && len(shown) == 0
 		case RecoverEvent:
 			err = s.recoverForm(ctx, target, args)
+		case ActionEvent:
+			shown, err = s.actionDone(ctx, target, args)
+			valid = err == nil && len(shown) == 0
 		default:
 			err = s.call(ctx, target, name, args)
 			if fe := s.e.fieldErrors(err); fe != nil {
@@ -379,6 +398,7 @@ func (s *Session) upgrade() bool {
 
 // stamp versions a patch of changes; s.mu is held.
 func (s *Session) stamp(p Patch) Patch {
+	s.first = ""
 	s.failMu.Lock()
 	if s.caught != "" && p.Page == "" {
 		p.Page, p.Status = s.caught, s.caughtStatus
@@ -433,7 +453,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 		}
 	}
 	if s.suspended.Load() {
-		s.prefetch(ctx)
+		s.prefetch(ctx, s.page)
 	}
 	if s.pendingStart.Swap(false) {
 		s.startPendingWork(ctx)
@@ -468,7 +488,9 @@ func connectedHook(pv reflect.Value, ctx context.Context) (err error) {
 // holds are skipped; if the diff finds a skipped part out of place, the
 // render runs again in full.
 func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
+	s.syncURL()
 	render := func(track bool) (map[string]*tframe, []string, error) {
+		clear(s.sh.pending)
 		s.track = track
 		defer func() { s.track = false }()
 		if entry != nil {
@@ -591,6 +613,18 @@ func (s *Session) RenderContext(ctx context.Context) Patch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sh = newShadow(&s.e.statics)
+	first := s.first
+	s.first = ""
+	if first != "" && s.v == 0 {
+		// The join of a page nothing changed since its first render: the
+		// trees are that render's, and the browser, which shows it, keeps
+		// its page.
+		insts, order := pageTrees(first)
+		trees := s.sh.entries(insts, order)
+		s.streamsSent()
+		s.v++
+		return Patch{Trees: trees, V: s.v, Held: true}
+	}
 	clear(s.streams)
 	out, err := s.e.renderPage(context.WithValue(ctx, sessionKey{}, s), s, s.page)
 	if err != nil {

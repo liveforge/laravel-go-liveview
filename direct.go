@@ -69,7 +69,7 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 	}
 	s := e.heldSession(r.PathValue("id"), r)
 	if s == nil {
-		writeMsgs(w, []serverMsg{{T: "reload"}})
+		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
 		return
 	}
 	q := r.URL.Query()

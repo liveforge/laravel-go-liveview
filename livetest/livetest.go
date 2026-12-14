@@ -106,6 +106,7 @@ type state struct {
 type msg struct {
 	T       string              `json:"t"`
 	Ref     int                 `json:"ref"`
+	Why     string              `json:"why,omitempty"`
 	Trees   json.RawMessage     `json:"trees,omitempty"`
 	JS      []live.Command      `json:"js,omitempty"`
 	Error   string              `json:"error,omitempty"`
@@ -180,6 +181,26 @@ func State[T any](page *Page) T {
 		page.t.Fatalf("livetest: State[%T]: the struct is a %T", want, v)
 	}
 	return t
+}
+
+// Confirm answers yes to the question the last action asked with
+// live.Confirm, sending its handler as the browser does once confirmed.
+// It fails the test when the last action asked nothing.
+func (p *Page) Confirm() *Page {
+	p.t.Helper()
+	for _, c := range p.last.JS {
+		if c.Op != "confirm" {
+			continue
+		}
+		a, _ := c.Arg.(map[string]any)
+		cid, _ := a["c"].(string)
+		name, _ := a["name"].(string)
+		args, _ := a["args"].([]any)
+		q := &Page{state: p.state, c: cid}
+		return q.event(name, map[string]any{"$args": args})
+	}
+	p.t.Fatalf("livetest: the last action asked nothing to confirm")
+	return p
 }
 
 // Call runs handler with args by position, as @click="Delete(.ID)" does.
@@ -299,7 +320,7 @@ func (p *Page) apply(msgs []msg) {
 	p.t.Helper()
 	for _, m := range msgs {
 		if m.T == "reload" {
-			p.t.Fatalf("livetest: the session is gone (the server asked for a reload)")
+			p.t.Fatalf("livetest: the session is gone (the server asked for a reload): %s", whyGone(m.Why))
 		}
 		if len(m.Trees) > 0 {
 			if err := p.b.Apply(m.Trees); err != nil {
@@ -312,6 +333,21 @@ func (p *Page) apply(msgs []msg) {
 		}
 		p.last = m
 	}
+}
+
+// whyGone explains serverMsg.Why.
+func whyGone(why string) string {
+	switch why {
+	case "owner":
+		return "the owner check failed: Config.Owner names someone else than the page's request (a login, logout or new session cookie in between?)"
+	case "expired":
+		return "the session expired (SessionTTL)"
+	case "taken":
+		return "a websocket holds the session"
+	case "unknown":
+		return "no session has that id (never rendered, swept, or on another server)"
+	}
+	return "no reason given"
 }
 
 func mustJSON(t testing.TB, v any) []byte {

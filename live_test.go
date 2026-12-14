@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -264,5 +265,94 @@ func TestConnected(t *testing.T) {
 	reply = serverMsg{}
 	if err := wsjson.Read(ctx, c2, &reply); err != nil || reply.Ref != 1 {
 		t.Fatalf("after a rejoin: %+v %v", reply, err)
+	}
+}
+
+func TestReloadNamesTheFailedCheck(t *testing.T) {
+	e, _ := New(Config{Templates: os.DirFS("testdata"), Owner: func(r *http.Request) string { return r.Header.Get("X-Owner") }})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Owner", "alice")
+	e.Page(Proto(&counter{})).ServeHTTP(rec, req)
+	id := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
+	post := func(id, owner string) string {
+		r := httptest.NewRequest("POST", "/_live/s/"+id, strings.NewReader(`{"t":"event","name":"Inc","ref":1}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Owner", owner)
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		e.servePost(w, r)
+		return w.Body.String()
+	}
+	for _, c := range []struct{ id, owner, why string }{
+		{"nope", "alice", `"why":"unknown"`},
+		{id, "mallory", `"why":"owner"`},
+	} {
+		if got := post(c.id, c.owner); !strings.Contains(got, `"t":"reload"`) || !strings.Contains(got, c.why) {
+			t.Errorf("%s/%s: %s, want %s", c.id, c.owner, got, c.why)
+		}
+	}
+	v, _ := e.pending.Load(id)
+	v.(*pendingSession).expires = time.Now().Add(-time.Second)
+	if got := post(id, "alice"); !strings.Contains(got, `"why":"expired"`) {
+		t.Errorf("expired: %s", got)
+	}
+}
+
+func TestJoinTakesTheFirstRender(t *testing.T) {
+	e := engine(t)
+	rec := httptest.NewRecorder()
+	e.Page(Proto(&counter{Count: 3})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	id := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
+	s := e.borrow(id, httptest.NewRequest("GET", "/", nil))
+	s.mu.Lock()
+	first := s.first
+	s.mu.Unlock()
+	if first == "" {
+		t.Fatal("the first render isn't kept")
+	}
+	join := s.Render()
+	if !join.Held || len(join.Trees) == 0 {
+		t.Fatalf("join: %+v", join)
+	}
+	again := s.Render() // a resync renders anew, with the same trees
+	a, _ := json.Marshal(join.Trees)
+	b, _ := json.Marshal(again.Trees)
+	if again.Held || string(a) != string(b) {
+		t.Fatalf("resync: held %v\n%s\n%s", again.Held, a, b)
+	}
+
+	// An event before the join: the join renders again.
+	rec = httptest.NewRecorder()
+	e.Page(Proto(&counter{Count: 3})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	id = regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
+	s = e.borrow(id, httptest.NewRequest("GET", "/", nil))
+	s.Event(context.Background(), "Noop", nil)
+	if join := s.Render(); join.Held {
+		t.Fatalf("join after an event took the first render: %+v", join)
+	}
+}
+
+// live.js is linked with its hash, so the browser caches it for good,
+// and is sent gzipped to a browser that takes it.
+func TestClientScriptCaching(t *testing.T) {
+	e := engine(t)
+	rec := httptest.NewRecorder()
+	e.Page(Proto(&counter{})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	src := regexp.MustCompile(`src="(/_live/live\.js\?v=[0-9a-f]+)"`).FindStringSubmatch(rec.Body.String())
+	if src == nil {
+		t.Fatalf("no hashed live.js: %s", rec.Body)
+	}
+	req := httptest.NewRequest("GET", src[1], nil)
+	req.Header.Set("Accept-Encoding", "gzip, br")
+	rec = httptest.NewRecorder()
+	e.Runtime().ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Body.Len() > len(clientJS)/2 {
+		t.Fatalf("%v, %d bytes of %d", rec.Header(), rec.Body.Len(), len(clientJS))
+	}
+	rec = httptest.NewRecorder()
+	e.Runtime().ServeHTTP(rec, httptest.NewRequest("GET", "/_live/live.js", nil))
+	if rec.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(rec.Body.String(), "lvSend") {
+		t.Fatalf("plain: %v", rec.Header())
 	}
 }

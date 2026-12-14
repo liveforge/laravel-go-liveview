@@ -26,12 +26,14 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -246,8 +248,13 @@ func Errorf(format string, a ...any) error { return &PublicError{Msg: fmt.Sprint
 type Engine struct {
 	cfg Config
 
-	mu   sync.RWMutex
-	tmpl *template.Template
+	mu         sync.RWMutex
+	tmpl       *template.Template
+	clientOnce sync.Once
+	clientJS   *clientScript
+	// untracked are the parts change tracking can't skip (Untracked).
+	untrackedMu sync.Mutex
+	untracked   []string
 	// deferNames are the pages' deferred methods (defer.go), which
 	// the templates read with the context.
 	deferMu    sync.Mutex
@@ -317,13 +324,38 @@ func New(cfg Config) (*Engine, error) {
 	return e, nil
 }
 
+// Untracked lists the template parts that change tracking can't skip,
+// so they draw again on every render, each as "file:line:col: why", such
+// as "calls icon, which isn't pure (Config.PureFuncs)" or "draws
+// <RowMenu>, which has an Init hook". In development (Config.Dev) the
+// engine logs the list whenever it changes.
+func (e *Engine) Untracked() []string {
+	e.untrackedMu.Lock()
+	defer e.untrackedMu.Unlock()
+	return append([]string(nil), e.untracked...)
+}
+
+func (e *Engine) reportUntracked(list []string) {
+	e.untrackedMu.Lock()
+	defer e.untrackedMu.Unlock()
+	if slices.Equal(list, e.untracked) {
+		return
+	}
+	e.untracked = list
+	if e.cfg.Dev && len(list) > 0 {
+		log.Printf("live: %d template parts draw again on every render (change tracking can't skip them):\n  %s", len(list), strings.Join(list, "\n  "))
+	}
+}
+
 func (e *Engine) parse() (*template.Template, error) {
 	fsys, pkgs := templateFS(e.cfg.Templates, e.cfg.Dev)
 	styles := map[string]string{}
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets, styles: styles})
+	var untracked []string
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked})
 	if err != nil {
 		return nil, err
 	}
+	e.reportUntracked(untracked)
 	e.brokenMu.Lock()
 	e.broken = broken
 	e.brokenMu.Unlock()
@@ -478,6 +510,7 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		page := newPage()
 		r = r.WithContext(e.injecting(r.Context()))
 		e.inject(r.Context(), page)
+		fillURL(reflect.ValueOf(page), r.URL.Query())
 		if err := callHook(reflect.ValueOf(page), "Mount", r.Context(), r); err != nil {
 			e.pageError(w, r, err)
 			return
@@ -512,6 +545,12 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		}
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.owner(r), expires: time.Now().Add(e.cfg.SessionTTL)})
 		e.serveDocument(w, r, page, doc, html)
+		if s.eager.Load() {
+			// <Suspense eager>: the deferred values load while the
+			// browser loads the page.
+			ctx := context.WithoutCancel(r.Context())
+			e.background(ctx, func(ctx context.Context) { s.prefetch(withSession(ctx, s), page) })
+		}
 	})
 }
 
@@ -538,7 +577,7 @@ func (e *Engine) document(ctx context.Context, ct *componentType, page any, cont
 	data := LayoutData{
 		Title:   titleOf(page),
 		Content: template.HTML(content),
-		Script:  e.bundle().scriptTag(e.cfg.Prefix) + template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js"></script>`),
+		Script:  e.bundle().scriptTag(e.cfg.Prefix) + template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"></script>`),
 	}
 	if ct == nil {
 		var b strings.Builder

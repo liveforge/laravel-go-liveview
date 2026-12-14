@@ -25,6 +25,7 @@ const (
 	mItemEnd  = "\x00j"
 	mInst     = "\x00c" // a live component: followed by its id and \x00
 	mInstEnd  = "\x00k"
+	mInstHeld = "\x00g" // a live component the browser holds as is: its id, \x00, then mInstEnd
 )
 
 // dispatch is the one template executed directly: html/template escapes
@@ -38,7 +39,7 @@ type lvCall struct {
 
 // prepare escapes the set through the dispatch template and marks the
 // escaped trees.
-func prepare(t *template.Template, tracking bool, pure map[string]bool) error {
+func prepare(t *template.Template, tracking bool, pure map[string]bool, comps map[string]*componentType) (*trackCtx, error) {
 	var names []string
 	for _, tt := range t.Templates() {
 		n := tt.Name()
@@ -62,22 +63,29 @@ func prepare(t *template.Template, tracking bool, pure map[string]bool) error {
 	}
 	b.WriteString(`{{end}}`)
 	if _, err := t.New(dispatch).Parse(b.String()); err != nil {
-		return err
+		return nil, err
 	}
 	// Executing it with no name runs nothing, but escapes everything.
 	if err := t.ExecuteTemplate(io.Discard, dispatch, lvCall{}); err != nil {
-		return err
+		return nil, err
 	}
 	for _, tt := range t.Templates() {
 		if tt.Name() == dispatch || tt.Tree == nil || tt.Tree.Root == nil {
 			continue
 		}
 		markList(tt.Tree.Root, "")
-		if tracking {
-			tracker{pure}.track(tt.Tree.Root)
-		}
 	}
-	return nil
+	if !tracking {
+		return nil, nil
+	}
+	cx := newTrackCtx(t, comps, pure)
+	for _, tt := range t.Templates() {
+		if tt.Name() == dispatch || tt.Tree == nil || tt.Tree.Root == nil {
+			continue
+		}
+		tracker{pure: pure, cx: cx, tree: tt.Tree}.track(tt.Tree.Root)
+	}
+	return cx, nil
 }
 
 func quote(s string) string { return fmt.Sprintf("%q", s) }
@@ -160,7 +168,7 @@ func isMarkerCall(n *parse.ActionNode) bool {
 		return false
 	}
 	id, ok := n.Pipe.Cmds[0].Args[0].(*parse.IdentifierNode)
-	return ok && (id.Ident == "lvC" || id.Ident == "lvE")
+	return ok && (id.Ident == "lvC" || id.Ident == "lvE" || id.Ident == "lvBody")
 }
 
 // executeTo runs template name through the dispatch template.
@@ -305,6 +313,16 @@ func (p *treeParser) frame() *tframe {
 				p.order = append(p.order, id)
 			}
 			p.insts[id] = inner
+			push(tref(id))
+		case 'g':
+			end := strings.IndexByte(p.src[p.i+2:], 0)
+			if end < 0 {
+				p.i = len(p.src)
+				continue
+			}
+			id := p.src[p.i+2 : p.i+2+end]
+			p.i += 2 + end + 1
+			p.expect('k')
 			push(tref(id))
 		case 'h', 's':
 			k, h := p.hash()

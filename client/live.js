@@ -164,6 +164,18 @@
       if (stopped) return;
       if (msg.t === "reload") {
         keepInput();
+        // A session the server lost (a restart, a deploy, a long sleep)
+        // mounts again in place: the page is fetched and its root
+        // swapped, keeping the scroll and what was typed. Anything else
+        // (another user, a dropped connection) loads the page again.
+        if ((msg.why === "unknown" || msg.why === "expired") && !root.lvRemounting && Date.now() - remounted > 10000) {
+          root.lvRemounting = true;
+          remounted = Date.now();
+          stopped = true;
+          if (msg.why) console.warn("live: the session is gone (" + msg.why + "); mounting the page again");
+          return visit(new URL(location.href), { remount: true });
+        }
+        if (msg.why) console.warn("live: the session is gone (" + msg.why + "); reloading");
         return location.reload();
       }
       // The join's reply is every tree, as the server now has it.
@@ -192,7 +204,7 @@
       }
       root.lvObs.takeRecords(); // the scripts' own changes: not a patch
       // A failed render is not retried: that would loop.
-      const ok = apply(root, msg);
+      const ok = apply(root, msg, msg.held);
       if (msg.v) root.lvV = msg.v;
       if (!ok && msg.t !== "render") send({ t: "resync" });
       if (msg.url && how) addressed(msg.url, how);
@@ -458,6 +470,49 @@
     listen("focusout", (ev) => validate(ev, "blur"));
     listen("input", (ev) => validate(ev, "input"));
 
+    // <form lv-action="orders.store"> posts to its route as the browser
+    // would, asking for JSON: a 422's errors, or the success, go to the
+    // server as "$action"; a success without lv-success follows the
+    // route's redirect.
+    listen("submit", async (ev) => {
+      const form = ev.target;
+      if (ev.defaultPrevented || !(form instanceof HTMLFormElement) || !form.hasAttribute("lv-action") || !owns(root, form)) return;
+      const method = (form.getAttribute("method") || "post").toUpperCase();
+      if (method === "GET") return;
+      ev.preventDefault();
+      if (form.lvPosting) return;
+      form.lvPosting = true;
+      form.setAttribute("aria-busy", "true");
+      const name = form.getAttribute("lv-action");
+      const then = form.getAttribute("lv-success") || "";
+      const done = (args) => send({ t: "event", c: scope(root, form), name: "$action", args: Object.assign({ name, then }, args) });
+      try {
+        const res = await fetch(form.action, {
+          method,
+          // As the browser would: urlencoded unless the form says multipart.
+          body: form.enctype === "multipart/form-data" ? new FormData(form, ev.submitter) : new URLSearchParams(new FormData(form, ev.submitter)),
+          headers: csrfHeaders({ Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }),
+          credentials: "same-origin",
+        });
+        if (res.status === 422) {
+          const body = await res.json().catch(() => ({}));
+          done({ errors: body.errors || {} });
+        } else if (!res.ok) {
+          toast("live: " + name + " answered " + res.status, "error");
+        } else if (!then && res.redirected) {
+          done({});
+          go(res.url, {});
+        } else {
+          done({});
+        }
+      } catch (e) {
+        toast("live: " + name + " failed: " + e.message, "error");
+      } finally {
+        form.lvPosting = false;
+        form.removeAttribute("aria-busy");
+      }
+    });
+
     const busy = new Map(); // ref -> element
     root.lvBusy = busy;
     // lvFire runs el's lv-<type> event for ev: its modifiers, client
@@ -476,7 +531,7 @@
         if (el.lvOnce && el.lvOnce[type]) return;
         (el.lvOnce = el.lvOnce || {})[type] = true;
       }
-      const fire = () => {
+      let fire = () => {
         const js = el.getAttribute("lv-" + type + "-js");
         if (js) JSON.parse(js).forEach((cmd) => run(root, cmd));
         const name = el.getAttribute("lv-" + type);
@@ -500,6 +555,11 @@
         el.classList.add("lv-busy");
         loading(root);
       };
+      const ask = el.getAttribute("lv-confirm");
+      if (ask !== null) {
+        const sure = fire;
+        fire = () => confirmDialog({ text: ask, label: el.getAttribute("lv-confirm-label") || "" }).then((ok) => ok && sure());
+      }
       const timed = mods.find((m) => m.startsWith("debounce:") || m.startsWith("throttle:"));
       if (!timed) return fire();
       const [kind, ms] = timed.split(":");
@@ -741,11 +801,13 @@
 
   // apply applies a reply's trees; false means the browser's copy drifted
   // from the server's and the page needs a resync.
-  function apply(root, msg) {
+  // apply takes msg's trees and morphs the page to them; held, the page
+  // shows them already (a join's msg.held), and only the trees are kept.
+  function apply(root, msg, held) {
     let ok = true;
     if (msg.trees) {
       try {
-        ok = applyTrees(root, msg.t === "render", msg.trees);
+        ok = applyTrees(root, msg.t === "render", msg.trees, held);
       } catch (e) {
         console.error("live:", e);
         ok = false;
@@ -786,11 +848,13 @@
       ":where(.lv-error-page){position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.5);display:flex;padding:2rem}" +
       ":where(.lv-error-page iframe){flex:1;border:0;border-radius:.5rem;background:#fff}" +
       ":where(.lv-error-page button){all:unset;position:absolute;top:.5rem;right:.75rem;color:#fff;font:24px/1 system-ui,sans-serif;cursor:pointer}" +
+      ":where(.lv-confirm){border:0;border-radius:.5rem;padding:1.25rem;max-width:min(28rem,calc(100vw - 2rem));font:14px/1.4 system-ui,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,.2)}" +
+      ":where(.lv-confirm h2){margin:0 0 .5rem;font-size:16px}:where(.lv-confirm div){display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}" +
       ":where(.lv-offline-banner){position:fixed;z-index:2147483646;top:0;left:50%;transform:translateX(-50%);padding:.375rem .875rem;border-radius:0 0 .5rem .5rem;background:#b45309;color:#fff;font:13px/1.4 system-ui,sans-serif}";
     (document.head || document.documentElement).appendChild(style);
   }
 
-  function toast(text) {
+  function toast(text, kind) {
     errorStyles();
     let box = document.querySelector(".lv-toasts");
     if (!box) {
@@ -799,7 +863,7 @@
       document.body.appendChild(box);
     }
     const el = document.createElement("div");
-    el.className = "lv-toast";
+    el.className = "lv-toast" + (kind ? " lv-flash-" + String(kind).replace(/[^\w-]/g, "") : "");
     el.setAttribute("role", "alert");
     const span = document.createElement("span");
     span.textContent = text;
@@ -811,6 +875,42 @@
     el.append(span, close);
     box.appendChild(el);
     setTimeout(() => el.remove(), 6000);
+  }
+
+  // confirmDialog asks a yes-or-no question in a modal <dialog
+  // class="lv-confirm"> (title, text, a cancel and a confirm button,
+  // restyled as plain elements); it resolves true when confirmed.
+  function confirmDialog({ title, text, label }) {
+    errorStyles();
+    return new Promise((resolve) => {
+      const d = document.createElement("dialog");
+      d.className = "lv-confirm";
+      if (title) {
+        const h = document.createElement("h2");
+        h.textContent = title;
+        d.appendChild(h);
+      }
+      const p = document.createElement("p");
+      p.textContent = text || "Are you sure?";
+      const no = document.createElement("button");
+      no.type = "button";
+      no.textContent = "Cancel";
+      no.value = "";
+      const yes = document.createElement("button");
+      yes.type = "button";
+      yes.className = "lv-confirm-ok";
+      yes.textContent = label || "OK";
+      const row = document.createElement("div");
+      row.append(no, yes);
+      d.append(p, row);
+      let ok = false;
+      no.onclick = () => d.close();
+      yes.onclick = () => { ok = true; d.close(); };
+      d.addEventListener("close", () => { d.remove(); resolve(ok); });
+      document.body.appendChild(d);
+      d.showModal();
+      yes.focus();
+    });
   }
 
   // errorPage opens src, or html when src is null, over the page.
@@ -897,7 +997,7 @@
   //           a list the browser keeps (across rejoins too): reset,
   //           deletes, then items added at 0 or the end (-1), or in
   //           place of the item with their key
-  function applyTrees(root, full, entries) {
+  function applyTrees(root, full, entries, held) {
     const st = root.lvTrees;
     if (full) {
       st.statics = {};
@@ -905,6 +1005,7 @@
       st.trees = {};
     }
     const changed = [];
+    const prev = new Map(); // id -> its tree before a diff
     for (const e of entries) {
       if (e.html != null) st.trees[e.id] = { html: e.html };
       else if (e.full || full || !e.tree.u) st.trees[e.id] = decode(st, e.tree); // a whole frame: another template
@@ -912,24 +1013,97 @@
         const old = st.trees[e.id];
         if (!old || !old.d) return false;
         st.trees[e.id] = change(st, old, e.tree);
+        prev.set(e.id, old);
       }
       changed.push(e.id);
     }
-    if (full || changed.includes("c0")) {
+    if (held) return true;
+    // A diff that changed only some loop items morphs those items alone,
+    // found by their id: the rest of the instance isn't parsed again.
+    const inPlace = (id) => {
+      const old = prev.get(id);
+      const pairs = old && changedItems(old, st.trees[id]);
+      if (!pairs || !pairs.length || pairs.length > 64) return false;
+      const steps = [];
+      for (const [o, n] of pairs) {
+        const step = itemStep(root, st, o, n);
+        if (!step) return false;
+        steps.push(step);
+      }
+      for (const [el, next] of steps) morph(el, next, root);
+      return true;
+    };
+    if (full) {
       morphChildren(root, frag(treeHTML(st, "c0")), root);
       return true;
+    }
+    if (changed.includes("c0")) {
+      if (!inPlace("c0")) {
+        morphChildren(root, frag(treeHTML(st, "c0")), root);
+        return true;
+      }
     }
     // Parents come first; a parent's morph already brought its children.
     const done = new Set();
     for (const id of changed) {
+      if (id === "c0") continue;
       const el = one(root, '[data-lv-c="' + id + '"]');
       if (!el || done.has(el)) continue;
+      if (inPlace(id)) continue;
       const next = frag(treeHTML(st, id)).firstElementChild;
       if (!next) return false;
       morph(el, next, root);
       for (const c of el.querySelectorAll("[data-lv-c]")) done.add(c);
     }
     return true;
+  }
+
+  // changedItems pairs the loop items a diff changed, old with new, when
+  // nothing else changed; null when something did. change() keeps the
+  // frames it didn't touch, so identity tells.
+  function changedItems(o, n) {
+    if (o === n) return [];
+    if (!o || !n || !o.d || !n.d || o.t !== n.t || o.d.length !== n.d.length) return null;
+    const out = [];
+    for (let i = 0; i < n.d.length; i++) {
+      const a = o.d[i], b = n.d[i];
+      if (a === b) continue;
+      if (a && b && a.c && b.c) {
+        if (a.c.length !== b.c.length) return null;
+        for (let j = 0; j < b.c.length; j++) {
+          if (a.c[j] === b.c[j]) continue;
+          const sub = changedItems(a.c[j], b.c[j]);
+          if (sub) out.push(...sub);
+          else out.push([a.c[j], b.c[j]]);
+        }
+      } else if (a && b && a.d && b.d) {
+        const sub = changedItems(a, b);
+        if (!sub) return null;
+        out.push(...sub);
+      } else return null;
+    }
+    return out;
+  }
+
+  // itemStep is the element an item drew and the one it draws now, when
+  // the item is one element with an id, alone in the document, and the
+  // text around it is the same; else null.
+  function itemStep(root, st, o, n) {
+    const oh = nodeHTML(st, o), nh = nodeHTML(st, n);
+    const a = oh.indexOf("<"), b = nh.indexOf("<");
+    if (a < 0 || b < 0 || oh.slice(0, a) !== nh.slice(0, b) || oh.slice(oh.lastIndexOf(">") + 1) !== nh.slice(nh.lastIndexOf(">") + 1)) return null;
+    const m = /^<[\w-]+[^>]*?\sid="([^"]+)"/.exec(oh.slice(a));
+    const f = frag(nh);
+    const next = f.firstElementChild;
+    if (!m || !next || f.childElementCount !== 1 || next.id !== m[1].replace(/&#34;/g, '"').replace(/&amp;/g, "&")) return null;
+    if (document.querySelectorAll("#" + CSS.escape(next.id)).length !== 1) return null;
+    const el = one(root, "#" + CSS.escape(next.id));
+    if (!el || el.tagName !== next.tagName) return null;
+    return [el, next];
+  }
+
+  function nodeHTML(st, n) {
+    return treeHTML(st, null, n);
   }
 
   function decode(st, v) {
@@ -1058,7 +1232,7 @@
     return out;
   }
 
-  function treeHTML(st, id) {
+  function treeHTML(st, id, node) {
     const parts = [];
     const write = (n) => {
       if (typeof n === "string") parts.push(n);
@@ -1077,7 +1251,7 @@
         parts.push(n.s[n.d.length]);
       }
     };
-    const t = st.trees[id];
+    const t = node || st.trees[id];
     if (!t) throw new Error("live: unknown instance " + id);
     write(t);
     return parts.join("");
@@ -1559,6 +1733,19 @@
 
   function run(root, cmd) {
     if (cmd.op === "event") return heard(root, cmd);
+    if (cmd.op === "confirm") {
+      const a = cmd.arg || {};
+      return void confirmDialog(a).then((ok) => ok && root.lvSend({ t: "event", c: a.c || "", name: a.name, args: { $args: a.args || [] } }));
+    }
+    if (cmd.op === "flash") {
+      const { kind, text } = cmd.arg || {};
+      const ev = new CustomEvent("lv:flash", { detail: { kind, text }, bubbles: true, cancelable: true });
+      root.dispatchEvent(ev);
+      if (!ev.defaultPrevented) toast(text, kind);
+      return;
+    }
+    // A live:"url" field changed: the address follows, in place.
+    if (cmd.op === "url") return history.replaceState(Object.assign({}, history.state, { lv: true }), "", cmd.arg);
     const targets = cmd.target ? all(root, cmd.target) : [root];
     for (const el of targets) {
       switch (cmd.op) {
@@ -1566,6 +1753,8 @@
         case "hide": show(el, false, cmd.arg); break;
         case "toggle": show(el, el.hidden, cmd.arg); break;
         case "focus": el.focus(); break;
+        case "open": if (el.showModal && !el.open) el.showModal(); break;
+        case "close": if (el.close && el.open) el.close(); break;
         case "focus_first": { const f = focusables(el)[0]; if (f) f.focus(); break; }
         case "add_class": el.classList.add(cmd.arg); break;
         case "remove_class": el.classList.remove(cmd.arg); break;
@@ -1706,6 +1895,32 @@
   // names its session: the server may render the new page into it, and
   // the reply is then the change to the trees this root holds (patch),
   // the document having a bare copy of the root in its place.
+  // lv-prefetch on a link, or around links, fetches another page while
+  // the pointer rests on it (or a finger touches it), so the visit that
+  // follows starts with the page in hand. The current page's session
+  // isn't involved: only a visit runs the page.
+  const prefetched = new Map(); // href -> {at, p}
+  let remounted = 0; // when a lost session last mounted its page again
+  const prefetchFor = 10000;
+  function prefetchLink(a) {
+    if (!a.closest("[lv-prefetch]") || !navigable(a)) return;
+    const u = new URL(a.href, location.href);
+    if (u.origin !== location.origin || u.pathname === new URL(here).pathname) return;
+    const hit = prefetched.get(u.href);
+    if (hit && Date.now() - hit.at < prefetchFor) return;
+    prefetched.set(u.href, { at: Date.now(), p: fetchPage(u, null).catch(() => null) });
+  }
+  document.addEventListener("mouseover", (ev) => {
+    const a = ev.target.closest && ev.target.closest("a[href]");
+    if (!a || a.lvPrefetch) return;
+    a.lvPrefetch = setTimeout(() => prefetchLink(a), 65);
+    a.addEventListener("mouseleave", () => { clearTimeout(a.lvPrefetch); a.lvPrefetch = 0; }, { once: true });
+  });
+  document.addEventListener("touchstart", (ev) => {
+    const a = ev.target.closest && ev.target.closest("a[href]");
+    if (a) prefetchLink(a);
+  }, { passive: true });
+
   async function fetchPage(u, held) {
     const headers = { Accept: "application/vnd.live+json, text/html", "X-Live-Navigate": "1" };
     if (layout.text != null) headers["X-Live-Layout"] = layout.key;
@@ -1805,11 +2020,14 @@
   async function visit(u, how) {
     progress(true);
     const live = roots.filter((r) => r.isConnected);
-    const held = live.length === 1 && live[0].lvJoined() ? live[0] : null;
-    const leaving = Promise.all(live.map((r) => transition(r, "leave")));
+    const held = !how.remount && live.length === 1 && live[0].lvJoined() ? live[0] : null;
+    const leaving = how.remount ? Promise.resolve() : Promise.all(live.map((r) => transition(r, "leave")));
     let got;
+    const pre = prefetched.get(u.href);
+    prefetched.delete(u.href);
     try {
-      got = await fetchPage(u, held);
+      got = pre && Date.now() - pre.at < prefetchFor ? await pre.p : null;
+      if (!got) got = await fetchPage(u, held);
     } catch (e) {
       got = null;
     }
@@ -1870,6 +2088,13 @@
     bodyServer = new WeakSet([...document.body.childNodes].filter((n) => !added.has(n)));
     layout = next || { key: "", text: null };
     here = final.href;
+    if (how.remount) {
+      if (final.href !== location.href) history.replaceState({ lv: true }, "", final.href);
+      progress(false);
+      boot();
+      releaseParked();
+      return;
+    }
     if (!how.pop) {
       if (how.replace) history.replaceState({ lv: true }, "", final.href);
       else history.pushState({ lv: true }, "", final.href);
@@ -1957,6 +2182,12 @@
       for (const [name] of server) if (!to.hasAttribute(name)) from.removeAttribute(name);
       for (const a of to.attributes) if (server.get(a.name) !== a.value) from.setAttribute(a.name, a.value);
       from.lvServerAttrs = new Map([...to.attributes].map((a) => [a.name, a.value]));
+    } else if (from.tagName === "DIALOG") {
+      // Open or closed is the browser's (js.open, Escape), unless the
+      // server renders the dialog open.
+      for (const a of Array.from(from.attributes)) if (a.name !== "open" && !to.hasAttribute(a.name)) from.removeAttribute(a.name);
+      for (const a of to.attributes) if (a.name !== "open" && from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+      if (to.hasAttribute("open") && !from.open) from.isConnected ? from.showModal() : from.setAttribute("open", "");
     } else {
       for (const a of Array.from(from.attributes)) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
       for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);

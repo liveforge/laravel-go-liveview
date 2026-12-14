@@ -43,6 +43,9 @@ func (e *Engine) inject(ctx context.Context, v any) {
 // request when it gives one, else on ctx. A request that answered
 // before the page sends the browser where it says.
 func (s *Session) within(ctx context.Context, u string, fn func(ctx context.Context) Patch) Patch {
+	s.mu.Lock()
+	s.first = "" // the page may change: a join renders it again
+	s.mu.Unlock()
 	b, ok := ctx.Value(baseKey{}).(base)
 	if s.e.cfg.Within == nil || !ok || u == "" {
 		return fn(s.e.injecting(ctx))

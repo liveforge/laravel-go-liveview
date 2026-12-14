@@ -64,6 +64,14 @@ func RemoveAttr(sel, name string) Cmd { return cmd("remove_attr", sel, name) }
 // it elsewhere: ToggleAttr("#menu", "open").
 func ToggleAttr(sel, name string) Cmd { return cmd("toggle_attr", sel, name) }
 
+// Open opens the <dialog> sel matches, modal: Escape and Close close it.
+// Whether a dialog is open is the browser's: a patch keeps it, unless
+// the server renders the dialog with the open attribute.
+func Open(sel string) Cmd { return cmd("open", sel, nil) }
+
+// Close closes the <dialog> sel matches.
+func Close(sel string) Cmd { return cmd("close", sel, nil) }
+
 // Focus focuses the element sel matches.
 func Focus(sel string) Cmd { return cmd("focus", sel, nil) }
 

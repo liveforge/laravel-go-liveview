@@ -235,7 +235,7 @@ func (e *Engine) serveUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	s := e.heldSession(r.PathValue("id"), r)
 	if s == nil {
-		writeMsgs(w, []serverMsg{{T: "reload"}})
+		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
 		return
 	}
 	cid, field := r.URL.Query().Get("c"), r.URL.Query().Get("field")

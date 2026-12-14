@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"hash/maphash"
 	"html/template"
 	"reflect"
 	"strings"
@@ -39,6 +40,14 @@ type frame struct {
 	// the session keeps its deferred values.
 	owner any
 	key   string
+	// held is set for a live component the browser holds as it would
+	// render: its body isn't rendered (lvBody).
+	held bool
+	// slots are a stateless component's slot contents, drawn when read.
+	slots map[string]pendingSlot
+	// hash is holdHash's, when hashed.
+	hash   uint64
+	hashed bool
 }
 
 func (r *renderPass) enter(owner any, path, cid string) {
@@ -134,7 +143,8 @@ func (s *templateSet) funcs() template.FuncMap {
 			}
 			return template.HTMLAttr(`lv-scope="` + f.cid + `"`), nil
 		},
-		"xnew": s.xnew,
+		"xnew":   s.xnew,
+		"lvSlot": s.lvSlot,
 		// slotArg is the value a Slot[T] renders its content with.
 		"slotArg": func(root any) (any, error) {
 			f, err := frameOf(root)
@@ -177,12 +187,40 @@ func (s *templateSet) funcs() template.FuncMap {
 			return b, nil
 		},
 		// lvC and lvE mark a live component's render, for its own tree.
-		"lvC": func(root any) (template.HTML, error) {
+		"lvC": func(root any, tag string) (template.HTML, error) {
 			f, err := frameOf(root)
 			if err != nil {
 				return "", err
 			}
+			// The hash of what this render reads, kept with its tree.
+			if fields, ok := s.hold[tag]; ok && f.r.s != nil {
+				if !f.hashed {
+					rv := reflect.ValueOf(root)
+					f.hash, f.hashed = holdHash(rv.Elem(), root.(componentHolder).liveComponent(), fields)
+				}
+				if f.hashed {
+					f.r.s.sh.pending[f.cid] = f.hash
+				}
+			}
+			if f.held {
+				return template.HTML(mInstHeld + f.cid + "\x00"), nil
+			}
 			return template.HTML(mInst + f.cid + "\x00"), nil
+		},
+		// lvBody renders a live component's body, unless it is held.
+		"lvBody": func(root any, tag string) (template.HTML, error) {
+			f, err := frameOf(root)
+			if err != nil {
+				return "", err
+			}
+			if f.held {
+				return "", nil
+			}
+			var buf bytes.Buffer
+			if err := executeTo(s.t, &buf, "x-"+tag+":live", root); err != nil {
+				return "", err
+			}
+			return template.HTML(buf.String()), nil
 		},
 		"lvE": func() template.HTML { return template.HTML(mInstEnd) },
 	}
@@ -268,6 +306,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		sv.Field(as.index).Set(reflect.Zero(sv.Field(as.index).Type()))
 	}
 	var passed []string
+	var lazy map[string]pendingSlot
 	on := map[string]string{}
 	for i := 0; i+1 < len(kv); i += 2 {
 		k := kv[i].(string)
@@ -279,17 +318,22 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				on[strings.TrimPrefix(k, "$on:")] = val.(string)
 			}
 		case strings.HasPrefix(k, "$slot:"):
-			var buf bytes.Buffer
-			r.dots = append(r.dots, dot)
 			inLive := ct.live || len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]
-			r.slotLive = append(r.slotLive, inLive)
-			err := executeTo(s.t, &buf, val.(string), root)
-			r.dots = r.dots[:len(r.dots)-1]
-			r.slotLive = r.slotLive[:len(r.slotLive)-1]
+			p := pendingSlot{name: val.(string), root: root, dot: dot, inLive: inLive, field: ct.slots[strings.TrimPrefix(k, "$slot:")]}
+			sv.Field(p.field).SetString("")
+			if s.lazy[tag] {
+				// Drawn when the template reads it (lvSlot).
+				if lazy == nil {
+					lazy = map[string]pendingSlot{}
+				}
+				lazy[ct.typ.Field(p.field).Name] = p
+				continue
+			}
+			html, err := s.drawSlot(r, p)
 			if err != nil {
 				return nil, err
 			}
-			sv.Field(ct.slots[strings.TrimPrefix(k, "$slot:")]).SetString(buf.String())
+			sv.Field(p.field).SetString(html)
 		case strings.HasPrefix(k, "$aslot:"):
 			inLive := ct.live || len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]
 			if err := s.setArgSlot(sv, ct.argSlots[strings.TrimPrefix(k, "$aslot:")], val.(slotEntry), r, root, dot, inLive); err != nil {
@@ -325,16 +369,26 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			f.Set(cv)
 		}
 	}
+	mounted := false
 	if entry != nil {
 		props := ct.propValues(sv, passed)
 		switch {
 		case entry.fresh:
 			entry.fresh = false
+			mounted = true
+			if r.s != nil && r.s.req != nil {
+				fillURL(v, r.s.req.URL.Query())
+			}
 			if err := callHook(v, "Mount", withSession(r.ctx, r.s), nil); err != nil {
 				return nil, err
 			}
 		case !reflect.DeepEqual(props, entry.props):
-			if err := callHook(v, "Update", withSession(r.ctx, r.s), nil); err != nil {
+			// New props: Update, or Mount again when there is no Update.
+			hook := "Update"
+			if !v.MethodByName("Update").IsValid() {
+				hook = "Mount"
+			}
+			if err := callHook(v, hook, withSession(r.ctx, r.s), nil); err != nil {
 				return nil, err
 			}
 		}
@@ -350,8 +404,38 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		r.count["s:"+at]++
 		dkey = fmt.Sprintf("%s@%d?%s", at, r.count["s:"+at], propsKey(sv, ct, passed))
 	}
-	r.enterAs(v.Interface(), &frame{r: r, path: path, cid: cid, owner: v.Interface(), key: dkey})
+	fr := &frame{r: r, path: path, cid: cid, owner: v.Interface(), key: dkey, slots: lazy}
+	if entry != nil && r.s != nil {
+		if fields, ok := s.hold[tag]; ok {
+			fr.hash, fr.hashed = holdHash(sv, comp, fields)
+			sh := r.s.sh
+			old, kept := sh.held[cid]
+			fr.held = fr.hashed && !mounted && r.s.track && sh.trees[cid] != nil && kept && old == fr.hash
+		}
+	}
+	r.enterAs(v.Interface(), fr)
 	return v.Interface(), nil
+}
+
+// holdHash hashes what a held component's render reads of it: fields,
+// and the attributes it was passed. ok is false when they can't be hashed.
+func holdHash(sv reflect.Value, comp *Component, fields [][]int) (uint64, bool) {
+	var h maphash.Hash
+	h.SetSeed(seed)
+	for _, ix := range fields {
+		f, err := sv.FieldByIndexErr(ix)
+		if err != nil || !hashValue(&h, f, 0, nil) {
+			return 0, false
+		}
+	}
+	for _, a := range comp.extra {
+		h.WriteString(a.name)
+		h.WriteByte(0)
+		if !hashValue(&h, reflect.ValueOf(a.value), 0, nil) {
+			return 0, false
+		}
+	}
+	return h.Sum64(), true
 }
 
 // liveEntry is a session's live component instance.

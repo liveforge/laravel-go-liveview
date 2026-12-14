@@ -80,6 +80,13 @@ func (p *Page) Component(cid string) *Page {
 	return p.wrap(p.p.Component(cid))
 }
 
+// Confirm answers yes to the last action's live.Confirm, running its
+// handler as the browser does once confirmed.
+func (p *Page) Confirm() *Page {
+	p.t.Helper()
+	return p.wrap(p.p.Confirm())
+}
+
 // Call runs handler with args by position, as @click="Delete(.ID)" does.
 func (p *Page) Call(handler string, args ...any) *Page {
 	p.t.Helper()
@@ -225,6 +232,13 @@ func (p *Page) AssertSent(want any) *Page {
 type Element struct {
 	e *livetest.Element
 	p *Page
+}
+
+// Component is the page acting on the live component the element is in:
+// page.Find("#users").Component().
+func (e *Element) Component() *Page {
+	e.p.t.Helper()
+	return e.p.wrap(e.e.Component())
 }
 
 // Click clicks the element: its (or its nearest ancestor's) @click, or
