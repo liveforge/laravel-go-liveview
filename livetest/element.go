@@ -1,6 +1,9 @@
 package livetest
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -102,10 +105,46 @@ func (e *Element) Submit() *Page {
 	if form == nil {
 		p.t.Fatalf("livetest: %q is not in a form", e.sel)
 	}
+	if _, ok := form.attr("lv-action"); ok {
+		return p.action(form)
+	}
 	if _, ok := form.attr("lv-submit"); !ok {
-		p.t.Fatalf("livetest: the form of %q has no @submit", e.sel)
+		p.t.Fatalf("livetest: the form of %q has no @submit or lv-action", e.sel)
 	}
 	return p.fire(form, "submit", nil)
+}
+
+// action posts an lv-action form to its route, as the browser does, and
+// hands the page the answer: a 422's errors, or the success.
+func (p *Page) action(form *node) *Page {
+	p.t.Helper()
+	target := form.get("action")
+	if target == "" {
+		p.t.Fatalf("livetest: the lv-action form has no action")
+	}
+	method := strings.ToUpper(form.get("method"))
+	if method == "" {
+		method = http.MethodPost
+	}
+	r := httptest.NewRequest(method, target, strings.NewReader(url.Values(p.formValues(form)).Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Accept", "application/json")
+	r.Header.Set("X-Requested-With", "XMLHttpRequest")
+	status, body := p.do(r)
+	args := map[string]any{"name": form.get("lv-action"), "then": form.get("lv-success")}
+	switch {
+	case status == http.StatusUnprocessableEntity:
+		var res struct {
+			Errors map[string]any `json:"errors"`
+		}
+		if err := jsonUnmarshal(body, &res); err != nil {
+			p.t.Fatalf("livetest: %s %s answered 422 without JSON errors: %s", method, target, clip(body))
+		}
+		args["errors"] = res.Errors
+	case status >= 400:
+		p.t.Fatalf("livetest: %s %s answered %d: %s", method, target, status, clip(body))
+	}
+	return p.inScope(form).event("$action", args)
 }
 
 // Fill types value into an input, textarea or select: a bound field

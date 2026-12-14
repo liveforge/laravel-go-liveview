@@ -1113,6 +1113,8 @@ func TestLevels(t *testing.T) {
   `Find("input[name=title]").Fill("Pens")`, `Check()`, `Uncheck()`,
   `Find("form").Submit()`, plus `Text()` and `Attr(name)`. A click that
   would do nothing fails the test. `Count(selector)` counts matches.
+  `Submit()` on an `lv-action` form posts it to its route through the app
+  and shows the route's 422 or runs `lv-success`, as the browser does.
 - `livetest.State[*Levels](page)` is the page's struct (or a live
   component's, after `Component`), to assert on Go values.
 - `livetest.Render(t, lv, &Card{Title: "x"})` renders one component
