@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -277,5 +278,54 @@ func TestGoSyntaxOnAScriptedComponentsRoot(t *testing.T) {
 	}
 	if !strings.Contains(html, `class="modal w-lg big"`) || !strings.Contains(html, `data-title="Hi"`) {
 		t.Fatalf("root attributes: %s", html)
+	}
+}
+
+// An action that is neither Go nor the template language says why, as
+// Go reads it: a formatter that wraps a string inside one breaks it.
+func TestGoSyntaxThatIsNeitherSaysWhy(t *testing.T) {
+	_, err := translateGo("t.html", "<b class=\"x {{ N > 1 ? \"\" : \"\n  big\" }}\">", nil, map[string]bool{}, true)
+	if err == nil || !strings.Contains(err.Error(), "t.html:1:") || !strings.Contains(err.Error(), "string") || !strings.Contains(err.Error(), "formatter") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, ok := range []string{`{{ N > 1 ? "a" : "b" }}`, `{{if eq .A 1}}{{end}}`, `{{ Title }}`} {
+		if _, err := translateGo("t.html", ok, nil, map[string]bool{}, true); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+}
+
+type gsLaidOutPage struct{}
+
+func (gsLaidOutPage) Template() string { return "gs" }
+func (gsLaidOutPage) Layout() string   { return "GsShell" }
+
+type GsShell struct {
+	Layout
+	Children Node
+}
+
+var _ = Register[GsShell]()
+
+// A page with its own layout registers in development even when the
+// templates are broken; its render reports the error.
+func TestADevPageWithALayoutRegistersWithABrokenTemplate(t *testing.T) {
+	e, err := New(Config{Dev: true, Templates: fstest.MapFS{
+		"gs.html":               {Data: []byte(`<main>{{ if }}</main>`)},
+		"layouts/gs_shell.html": {Data: []byte(`<body>{{ Children }}</body>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("Page panicked: %v", r)
+		}
+	}()
+	h := e.Page(func() any { return &gsLaidOutPage{} })
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, httptest.NewRequest("GET", "/", nil))
+	if res.Code < 500 {
+		t.Fatalf("render answered %d", res.Code)
 	}
 }
