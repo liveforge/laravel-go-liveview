@@ -330,6 +330,9 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		switch {
 		case entry.fresh:
 			entry.fresh = false
+			if r.s != nil && r.s.req != nil {
+				fillURL(v, r.s.req.URL.Query())
+			}
 			if err := callHook(v, "Mount", withSession(r.ctx, r.s), nil); err != nil {
 				return nil, err
 			}

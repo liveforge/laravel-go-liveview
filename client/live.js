@@ -1563,6 +1563,8 @@
 
   function run(root, cmd) {
     if (cmd.op === "event") return heard(root, cmd);
+    // A live:"url" field changed: the address follows, in place.
+    if (cmd.op === "url") return history.replaceState(Object.assign({}, history.state, { lv: true }), "", cmd.arg);
     const targets = cmd.target ? all(root, cmd.target) : [root];
     for (const el of targets) {
       switch (cmd.op) {

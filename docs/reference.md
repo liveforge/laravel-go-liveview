@@ -1256,6 +1256,27 @@ func (p *Users) HandleParams(u *url.URL) { p.Page, _ = strconv.Atoi(u.Query().Ge
   The old page's live components go and the new page's mount, as on a
   load; a page needing another transport gets a session of its own.
   Anything else is a full load.
+- **Fields kept in the address.** Tag a page's or live component's
+  field `live:"url"` and it is read from the query string before `Mount`
+  and on each patch, and an event that changes it replaces the address
+  (no new history entry). No `HandleParams` needed:
+
+  ```go
+  type Users struct {
+  	live.LiveComponent
+  	Query Query `live:"url"` // ?search=…&sort=…&page=…
+  }
+  type Query struct {
+  	Search string
+  	Sort   string
+  	Page   int
+  }
+  ```
+
+  A struct keeps each plain field (string, bool, number) under its
+  kebab-case name, or its `url:"…"` tag; `live:"url=u"` keys them
+  `u.search`, `u.sort`… for two tables on one page. A zero value leaves
+  the address; a key missing from it leaves its field as it is.
 - Back and forward work, and restore the scroll position.
   `lv-navigate="replace"` replaces the history entry; `lv-navigate="off"`
   opts a link out. Modified clicks, `target` and `download` keep the

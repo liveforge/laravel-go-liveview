@@ -485,6 +485,7 @@ func connectedHook(pv reflect.Value, ctx context.Context) (err error) {
 // holds are skipped; if the diff finds a skipped part out of place, the
 // render runs again in full.
 func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
+	s.syncURL()
 	render := func(track bool) (map[string]*tframe, []string, error) {
 		s.track = track
 		defer func() { s.track = false }()

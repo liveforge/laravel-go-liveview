@@ -291,7 +291,7 @@ func (s *Session) patchTo(ctx context.Context, raw string) Patch {
 	}
 	u, err := s.req.URL.Parse(raw)
 	ok := err == nil && (u.Host == "" || u.Host == s.req.Host) && s.e.sameRoute(s.req.URL, u) &&
-		reflect.ValueOf(s.page).MethodByName("HandleParams").IsValid()
+		(reflect.ValueOf(s.page).MethodByName("HandleParams").IsValid() || s.hasURLFields())
 	s.mu.Unlock()
 	if !ok {
 		// Another route, or a page that takes no new address (Mount may
@@ -313,6 +313,7 @@ func (s *Session) patchIn(ctx context.Context, u *url.URL) Patch {
 	req.URL = u
 	req.RequestURI = u.RequestURI()
 	pv := reflect.ValueOf(s.page)
+	s.fillAllURL(u.Query())
 	if err := callHook(pv, "HandleParams", ctx, req); err != nil {
 		return s.fail(ctx, err, s.js)
 	}

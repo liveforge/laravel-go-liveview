@@ -199,8 +199,8 @@ func describe(t reflect.Type) (*componentType, error) {
 			continue
 		}
 		tag := f.Tag.Get("live")
-		if tag == "-" {
-			continue // not a prop
+		if _, url := urlTag(tag); tag == "-" || url {
+			continue // not a prop: state, or kept in the address
 		}
 		name, opts, _ := strings.Cut(tag, ",")
 		if name == "" || name == "required" || name == "default" || name == "client" {
