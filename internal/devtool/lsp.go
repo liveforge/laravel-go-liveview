@@ -30,6 +30,7 @@ type lsp struct {
 
 	comps map[string]*compInfo
 	types map[string]*typeInfo
+	funcs []appFunc
 	sent  sendInfo
 	stamp string
 }
@@ -230,6 +231,7 @@ func (s *lsp) components() map[string]*compInfo {
 	}
 	if st := stamp(s.root, ".go"); st != s.stamp || s.comps == nil {
 		s.stamp, s.comps, s.types, s.sent = st, index(s.root), typesIndex(s.root), sends(s.root)
+		s.funcs = appFuncs(s.root)
 	}
 	return s.comps
 }
@@ -545,6 +547,11 @@ func (s *lsp) definition(p docPos) any {
 		if f := s.importTarget(p.TextDocument.URI, text, posOffset(text, p.Position)); f != "" {
 			return map[string]any{"uri": pathURI(f), "range": rng{}}
 		}
+	}
+	s.components()
+	if f, _, _ := s.appFuncAt(s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); f != nil {
+		pos := position{f.line - 1, f.col - 1}
+		return map[string]any{"uri": pathURI(f.file), "range": rng{pos, pos}}
 	}
 	if f, m, _, _ := s.fieldAt(p.TextDocument.URI, posOffset(s.docs[p.TextDocument.URI], p.Position)); f != nil || m != nil {
 		file, line, col := "", 0, 0

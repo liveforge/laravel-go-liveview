@@ -35,6 +35,15 @@ func (b *Board) CanEdit(r Row) bool { return true }
 
 func (b *Board) Edit(ctx context.Context, key string) error { return nil }
 `), 0o644)
+	os.WriteFile(filepath.Join(dir, "funcs.go"), []byte(`package views
+
+import "html/template"
+
+var funcs = template.FuncMap{"badge": Badge}
+
+// Badge is a tone's badge.
+func Badge(tone, text string) template.HTML { return "" }
+`), 0o644)
 	c := start(t, root)
 	uri := pathURI(filepath.Join(dir, "board.html"))
 	lines := []string{
@@ -45,6 +54,7 @@ func (b *Board) Edit(ctx context.Context, key string) error { return nil }
 		`{{ end }}`,                       // 4
 		`<p :title="Titel">{{ Tit }}</p>`, // 5
 		`{{ for range }}`,                 // 6
+		`{{ badge("info", Title) }}`,      // 7
 	}
 	text := strings.Join(lines, "\n")
 	var notes []map[string]any
@@ -107,6 +117,20 @@ func (b *Board) Edit(ctx context.Context, key string) error { return nil }
 	res = string(c.call("textDocument/signatureHelp", at(2, col(2, "row)")), nil))
 	if !strings.Contains(res, `"label":"CanEdit(r Row)"`) || !strings.Contains(res, `"activeParameter":0`) {
 		t.Errorf("signature help: %s", res)
+	}
+
+	// The app's own template functions: hover, signature, definition.
+	res = string(c.call("textDocument/hover", at(7, 4), nil))
+	if !strings.Contains(res, "badge(tone string, text string) template.HTML") || !strings.Contains(res, "a tone's badge") {
+		t.Errorf("app function hover: %s", res)
+	}
+	res = string(c.call("textDocument/signatureHelp", at(7, col(7, "Title")), nil))
+	if !strings.Contains(res, `"activeParameter":1`) || !strings.Contains(res, `"label":"text string"`) {
+		t.Errorf("app function signature: %s", res)
+	}
+	res = string(c.call("textDocument/definition", at(7, 4), nil))
+	if !strings.Contains(res, "funcs.go") || !strings.Contains(res, `"line":7`) {
+		t.Errorf("app function definition: %s", res)
 	}
 
 	// Typos are reported, Go syntax's included; nothing else is.
