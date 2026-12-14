@@ -66,7 +66,9 @@ type Session struct {
 	lastReply []serverMsg // and its reply, sent again for a retry
 
 	// Forms (forms.go): failing fields by handler, and the last one sent.
-	errs     map[string]FormErrors
+	errs map[string]FormErrors
+	// inParams is set while HandleParams runs for a new address.
+	inParams bool
 	lastForm string
 
 	// Server push (pubsub.go): messages waiting for their listeners.
@@ -367,7 +369,13 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			parent = pe.inst.Interface()
 			pctx = context.WithValue(ctx, componentKey{}, from.parent)
 		}
-		if err := s.call(pctx, parent, h, map[string]any{"$args": em.args}); err != nil {
+		// A handler may take fewer of the event's values than it carries,
+		// as a JavaScript listener may: @saved="Fetch" drops them all.
+		args := em.args
+		if m := reflect.ValueOf(parent).MethodByName(h); m.IsValid() && isHandler(m.Type()) && m.Type().NumIn()-1 < len(args) {
+			args = args[:m.Type().NumIn()-1]
+		}
+		if err := s.call(pctx, parent, h, map[string]any{"$args": args}); err != nil {
 			return s.fail(ctx, err, s.js)
 		}
 		if len(from.parent) < len(path) {
@@ -488,7 +496,17 @@ func connectedHook(pv reflect.Value, ctx context.Context) (err error) {
 // holds are skipped; if the diff finds a skipped part out of place, the
 // render runs again in full.
 func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
-	s.syncURL()
+	if s.syncURL() && !s.inParams {
+		// An event moved the address: the page follows it, as it does a
+		// new address.
+		s.inParams = true
+		err := callHook(reflect.ValueOf(s.page), "HandleParams", withSession(ctx, s), s.req)
+		s.inParams = false
+		if err != nil {
+			return nil, err
+		}
+		s.syncURL()
+	}
 	render := func(track bool) (map[string]*tframe, []string, error) {
 		clear(s.sh.pending)
 		s.track = track

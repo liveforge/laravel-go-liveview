@@ -318,7 +318,9 @@ func (s *Session) patchIn(ctx context.Context, u *url.URL) Patch {
 		return s.fail(ctx, err, s.js)
 	}
 	s.req = req.Clone(context.Background())
+	s.inParams = true // HandleParams ran for this address
 	trees, err := s.update(ctx, "", nil)
+	s.inParams = false
 	if err != nil {
 		return s.fail(ctx, err, s.js)
 	}

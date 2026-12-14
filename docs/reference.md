@@ -224,6 +224,15 @@ route's `r.Validate` and working without JavaScript:
   `lv-success` handler, or, without one, follows the route's redirect.
 - It needs a `route` function (livelaravel has one). `lv-action` on
   another tag, or a value that isn't a route's name, fails at load.
+- A select whose options follow another field binds that field; the
+  form still posts both:
+
+  ```html
+  <select name="country" bind:value="Country">…</select>
+  <select name="city">{{range .Cities}}<option>{{.}}</option>{{end}}</select>
+  ```
+
+  with ``Country string `live:"client"` `` and a `Cities()` method on the page.
 
 ### Rows
 
@@ -594,6 +603,8 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
   place disappears is dropped.
 - `live.Emit(ctx, "removed", c.Item.ID)` tells the parent:
   `<CartItem @removed="Remove">` calls the parent's `Remove(ctx, id int)`.
+  A handler may take fewer of the values, as a JavaScript listener may:
+  `<OrderForm @saved="Fetch">` calls `Fetch(ctx)`.
 
 ## Component scripts
 
@@ -1169,8 +1180,9 @@ into your project.
   liveview dependency to one version, the latest when none is given: the
   Go modules (`go get`, with the library in `GOPRIVATE`), the
   `laravel-go-liveview` npm package when `package.json` lists it, and the
-  `live` command itself, which the editor runs. Restart `live:dev` and
-  reload the editor after it.
+  `live` command itself, which the editor runs. A running `live dev`
+  (`laravel live:dev`) sees the new version in `go.mod` and starts again
+  from it; reload the editor after it.
 - `live types` writes TypeScript types for component scripts into
   `.live/types` (gitignored), and `live dev` keeps them current from then
   on. See [Types](#types).
@@ -1211,6 +1223,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `PureFuncs` | none | functions whose result depends on their arguments only: a part calling them is still skipped while its values don't change |
 | `ContextFuncs` | none | `func(ctx) template.FuncMap`: functions that need the render's context (the page's request, or each message's on events); livelaravel registers them for the app's plain views too |
 | `Layout` | the one component embedding `live.Layout`, else a minimal document | the component that wraps a page on its first render (see below) |
+| `LayoutKey` | none | names what the layout shows besides title and address, so a navigate reuses it (see Layouts) |
 | `Prefix` | `/_live` | where `Runtime()` is mounted |
 | `SessionTTL` | 1 minute | how long a session waits for its browser to join, or to rejoin |
 | `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event; any other failure is logged with `slog` (the app's log, the terminal with `LOG_CHANNEL=stderr`), with a panic's stack under `Dev` |
@@ -1346,7 +1359,10 @@ func (p *Users) HandleParams(u *url.URL) { p.Page, _ = strconv.Atoi(u.Query().Ge
   A struct keeps each plain field (string, bool, number) under its
   kebab-case name, or its `url:"…"` tag; `live:"url=u"` keys them
   `u.search`, `u.sort`… for two tables on one page. A zero value leaves
-  the address; a key missing from it leaves its field as it is.
+  the address, and a new address without a key empties its field, so
+  `<a href="?" lv-navigate>Clear</a>` clears the search. When an event
+  changes these fields, the page's `HandleParams` runs as it does for a
+  new address, so the page fetches in one place.
 - Back and forward work, and restore the scroll position.
   `lv-navigate="replace"` replaces the history entry; `lv-navigate="off"`
   opts a link out. Modified clicks, `target` and `download` keep the
@@ -1608,12 +1624,20 @@ type Layout struct {
   `Layout() string` method picks its own:
   `func (*Dashboard) Layout() string { return "AdminLayout" }`. A name
   that is no layout fails when the page is routed, with a did-you-mean.
+- A layout in a page's own package, or the nearest package above it,
+  wraps the page: an `AdminLayout` in `handlers/admin` wraps every page
+  under `handlers/admin/` with no `Layout()` method, and the others keep
+  `Config.Layout`.
 - A layout's `Init(ctx)` gets the request's context, so it can read the
   signed-in user (in a go.laravel.com app, `livelaravel.Request(ctx)`).
 - live's scripts go in `<head>` before the layout's own, after an import
   map. A layout's `<script>` tags stay where they are; its `<script
   setup>` holds imports only.
 - The layout renders once, on the first load; events re-render the page.
+  A navigate renders it again to send what changed, unless
+  `Config.LayoutKey` names everything it shows besides the title and the
+  address (the user and their permissions, say): a navigate then reuses
+  the layout rendered for the same key, title and path.
 
 A component can embed another instead of `live.Component`: it renders its
 own template, then the embedded component's around it, as its

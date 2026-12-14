@@ -11,6 +11,7 @@ import (
 	live "github.com/paulmanoni/laravel-go-liveview"
 	_ "github.com/paulmanoni/laravel-go-liveview/internal/colotest/components"
 	"github.com/paulmanoni/laravel-go-liveview/internal/colotest/pages"
+	"github.com/paulmanoni/laravel-go-liveview/internal/colotest/pages/admin"
 )
 
 func get(t *testing.T, e *live.Engine, page func() any) string {
@@ -56,4 +57,18 @@ func TestColocatedPageMustBeAComponent(t *testing.T) {
 		}
 	}()
 	e.Page(func() any { return &loose{} })
+}
+
+// A layout wraps the pages of its folder and below; others keep theirs.
+func TestLayoutByFolder(t *testing.T) {
+	e, err := live.New(live.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, e, func() any { return &admin.Users{} }); !strings.Contains(body, `<nav class="admin">admin</nav>`) || !strings.Contains(body, "<p>users</p>") {
+		t.Errorf("admin page:\n%s", body)
+	}
+	if body := get(t, e, func() any { return &pages.About{Title: "Hi"} }); strings.Contains(body, `class="admin"`) || !strings.Contains(body, `<nav class="site">`) {
+		t.Errorf("about got the admin layout:\n%s", body)
+	}
 }

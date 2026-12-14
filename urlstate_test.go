@@ -76,9 +76,49 @@ func TestURLFields(t *testing.T) {
 		t.Fatalf("no change, yet the address moved: %+v", p.JS)
 	}
 	// Back: a patch to the old address sets the fields again; a key it
-	// doesn't have (order) leaves its field as it is.
+	// doesn't have (order) empties its field.
 	p = s.patchTo(context.Background(), "/users?search=bo&page=2&tab=admins")
-	if p.Error != "" || !strings.Contains(s.html(), "<p>admins</p>") || !strings.Contains(s.html(), "|bo|name|2</div>") {
+	if p.Error != "" || !strings.Contains(s.html(), "<p>admins</p>") || !strings.Contains(s.html(), "|bo||2</div>") {
 		t.Fatalf("patch back: %+v %s", p, s.html())
+	}
+	// A link to "?" clears them all.
+	p = s.patchTo(context.Background(), "/users?")
+	if p.Error != "" || !strings.Contains(s.html(), "<p></p>") || !strings.Contains(s.html(), "|||0</div>") {
+		t.Fatalf("clear: %+v %s", p, s.html())
+	}
+}
+
+type pagedPage struct {
+	Page    int `live:"url"`
+	Fetched []int
+}
+
+func (p *pagedPage) Template() string               { return "paged" }
+func (p *pagedPage) Next(ctx context.Context) error { p.Page++; return nil }
+func (p *pagedPage) HandleParams(ctx context.Context) error {
+	p.Fetched = append(p.Fetched, p.Page)
+	return nil
+}
+
+// An event that moves a url field runs HandleParams, as a new address
+// does: the page fetches what the address now says.
+func TestURLFieldsFollowEvents(t *testing.T) {
+	e, err := engineWith(t, map[string]string{"paged.html": `<p>{{.Fetched}}</p>`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	e.Page(Proto(&pagedPage{})).ServeHTTP(rec, httptest.NewRequest("GET", "/paged", nil))
+	id := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
+	s := e.borrow(id, httptest.NewRequest("GET", "/", nil))
+	s.Render()
+	if p := s.Event(context.Background(), "Next", nil); p.Error != "" {
+		t.Fatal(p.Error)
+	}
+	if !strings.Contains(s.html(), "<p>[0 1]</p>") {
+		t.Fatalf("after Next: %s", s.html())
+	}
+	if p := s.patchTo(context.Background(), "/paged?page=5"); p.Error != "" || !strings.Contains(s.html(), "<p>[0 1 5]</p>") {
+		t.Fatalf("patch: %+v %s", p, s.html())
 	}
 }

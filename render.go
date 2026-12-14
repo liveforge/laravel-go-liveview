@@ -377,7 +377,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			entry.fresh = false
 			mounted = true
 			if r.s != nil && r.s.req != nil {
-				fillURL(v, r.s.req.URL.Query())
+				fillURL(v, r.s.req.URL.Query(), false)
 			}
 			if err := callHook(v, "Mount", withSession(r.ctx, r.s), nil); err != nil {
 				return nil, err

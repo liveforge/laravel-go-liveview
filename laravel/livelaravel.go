@@ -416,6 +416,8 @@ func (devCommand) Description() string {
 }
 
 func (devCommand) Run(ctx context.Context, c *console.Console) error {
+	// After live:upgrade, live:dev starts again from the new version.
+	devtool.Relaunch = []string{"laravel", "live:dev"}
 	return devtool.Run("dev", nil)
 }
 
