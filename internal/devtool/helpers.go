@@ -48,6 +48,10 @@ func (s *lsp) helperFuncs() []struct{ name, detail, doc string } {
 	if s.usesLaravel() {
 		funcs = append(funcs[:len(funcs):len(funcs)], laravelFuncs...)
 	}
+	s.components() // the app's own, indexed with its types
+	for _, f := range s.funcs {
+		funcs = append(funcs[:len(funcs):len(funcs)], struct{ name, detail, doc string }{f.name, f.signature, f.doc})
+	}
 	return funcs
 }
 

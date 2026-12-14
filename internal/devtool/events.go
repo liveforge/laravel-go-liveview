@@ -435,6 +435,9 @@ func (s *lsp) callSignature(text string, off int, root *typeInfo) any {
 			j--
 		}
 		name := text[j:open]
+		if f := s.appFunc(name); f != nil {
+			return funcSignature(f, args[len(args)-1])
+		}
 		k := strings.LastIndexByte(name, '.')
 		var t *typeInfo
 		switch {
