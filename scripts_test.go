@@ -102,7 +102,7 @@ func TestComponentScripts(t *testing.T) {
 	for _, want := range []string{
 		"import { draw } from \"/_live/f/lib/draw.js\";\nimport \"/_live/f/lib/side.js\";\n",
 		"const shared = 1;",
-		"export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, on, push, call }) => {",
+		"export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, on, push, call, set }) => {",
 		"onDestroy(() => chart.dispose());",
 	} {
 		if !strings.Contains(mod, want) {

@@ -89,6 +89,7 @@ func hashable(v any) (ok bool) {
 
 // execute runs template name with root as its data, as a render.
 func (e *Engine) execute(t *template.Template, r *renderPass, name string, root any, path, cid string) (string, error) {
+	adoptStates(r.s, reflect.ValueOf(root), path, cid)
 	r.enter(root, path, cid)
 	defer r.done()
 	var buf bytes.Buffer
@@ -111,6 +112,10 @@ func (s *templateSet) funcs() template.FuncMap {
 		},
 		// lvDefer reads a deferred method (see passDefer).
 		"lvDefer": s.lvDefer,
+		// lvState reads a State's value (see passState); lvShown is
+		// whether a component with a show State is drawn.
+		"lvState": lvState,
+		"lvShown": lvShown,
 		"slotDot": func(root any) ([]any, error) {
 			f, err := frameOf(root)
 			if err != nil {
@@ -362,6 +367,25 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				f.Set(rv)
 				continue
 			}
+			if isState(f.Type()) {
+				// A plain value for a State prop: the component's own.
+				if err := f.Addr().Interface().(stateRef).setAny(unState(val)); err != nil {
+					return nil, fmt.Errorf("<%s %s>: %v", ct.typ.Name(), k, err)
+				}
+				continue
+			}
+			if sv, ok := val.(stateValuer); ok {
+				// A State for a plain prop: its value.
+				val = sv.stateValue()
+				if val == nil {
+					f.Set(reflect.Zero(f.Type()))
+					continue
+				}
+				if rv = reflect.ValueOf(val); rv.Type().AssignableTo(f.Type()) {
+					f.Set(rv)
+					continue
+				}
+			}
 			cv, err := convert(f.Type(), val)
 			if err != nil {
 				return nil, fmt.Errorf("<%s %s>: a %s doesn't fit %s.%s, a %s", ct.typ.Name(), k, rv.Type(), ct.typ.Name(), ct.typ.Field(p.index).Name, f.Type())
@@ -395,6 +419,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		entry.props = props
 		entry.on = on
 		entry.parent = f.path
+		adoptStates(r.s, v, path, cid)
 	}
 	dkey := path
 	if !ct.live && hasDeferred(ct.typ) {

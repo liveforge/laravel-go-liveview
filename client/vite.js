@@ -181,7 +181,7 @@ export function componentModule(src, file, root) {
   let code = imports + (c.plain != null ? c.plain + "\n" : "");
   if (c.setupSrc) return { code: code + `export { default } from ${JSON.stringify(c.setupSrc)};\n`, lang: c.lang };
   code += c.setup != null
-    ? "export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, on, push, call }) => {" + setup + "};\n"
+    ? "export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, on, push, call, set }) => {" + setup + "};\n"
     : "export default null;\n";
   return { code, lang: c.lang };
 }

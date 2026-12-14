@@ -263,6 +263,9 @@ type Engine struct {
 	// the templates read with the context.
 	deferMu    sync.Mutex
 	deferNames map[string]bool
+	// stateNames are the pages' State fields (state.go), which the
+	// templates read as their values; under deferMu.
+	stateNames map[string]bool
 
 	pending sync.Map // session id -> *pendingSession
 
@@ -359,7 +362,7 @@ func (e *Engine) parse() (*template.Template, error) {
 	fsys, pkgs := templateFS(e.cfg.Templates, e.cfg.Dev)
 	styles := map[string]string{}
 	var untracked []string
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked})
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), stateNames: e.pageStateNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked})
 	if err != nil {
 		return nil, err
 	}
@@ -875,6 +878,9 @@ func (e *Engine) checkHandlers(page any) error {
 	if err := e.addDeferred(page); err != nil {
 		return err
 	}
+	if err := e.addStates(page); err != nil {
+		return err
+	}
 	t, err := e.templates()
 	if err != nil {
 		return err
@@ -944,8 +950,8 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 				}
 				continue
 			}
-			if !hasTagOption(f.Tag.Get("live"), "client") {
-				return fmt.Errorf("live: %s:%d: bind: %s.%s is not writable from the browser; tag it `live:\"client\"`", u.file, u.line, page, u.name)
+			if !hasTagOption(f.Tag.Get("live"), "client") && !isState(f.Type) {
+				return fmt.Errorf("live: %s:%d: bind: %s.%s is not writable from the browser; tag it `live:\"client\"`, or make it a live.State", u.file, u.line, page, u.name)
 			}
 			continue
 		}

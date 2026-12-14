@@ -1421,6 +1421,7 @@
       modules.get(tag).then((setup) => {
         if (inst.gone || !setup) return;
         Object.assign(inst.props, parse(el, "data-lv-props"));
+        delete inst.props.$states;
         const on = (kind) => (fn) => {
           if (typeof fn !== "function") throw new Error("live: " + tag + ": on" + kind[0].toUpperCase() + kind.slice(1) + " takes a function");
           inst[kind].push(fn);
@@ -1444,6 +1445,14 @@
           call: (name, args) => new Promise((resolve) => {
             root.lvWaiters.set(root.lvSend({ t: "event", c: scope(root, el), name, args: args || {} }), resolve);
           }),
+          // set(prop, value) writes a live.State prop where its owner
+          // holds it, which draws again: a dialog's set("open", false).
+          set: (prop, value) => {
+            const to = (parse(el, "data-lv-props").$states || {})[prop];
+            if (!to) throw new Error("live: " + tag + ": set(" + JSON.stringify(prop) + "): no live.State prop " + prop + " was passed to it");
+            inst.props[prop] = value;
+            root.lvSend({ t: "event", c: to.c, name: "$set", args: { field: to.f, value } });
+          },
         });
         inst.ready = true;
         // onMount runs once setup is done; a function it returns runs
@@ -1477,6 +1486,7 @@
       const props = parse(el, "data-lv-props");
       for (const k of Object.keys(inst.props)) if (!(k in props)) delete inst.props[k];
       Object.assign(inst.props, props);
+      delete inst.props.$states;
       call(inst, "update");
     }
   }

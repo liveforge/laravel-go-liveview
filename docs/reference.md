@@ -595,6 +595,60 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
 - `live.Emit(ctx, "removed", c.Item.ID)` tells the parent:
   `<CartItem @removed="Remove">` calls the parent's `Remove(ctx, id int)`.
 
+### Shared state
+
+A `live.State[T]` is a value a page or component owns and others share,
+like a Vue ref. Passed as a prop, the component gets the same value, not
+a copy: what either sets, both see, and its owner draws again.
+
+```go
+type Users struct {
+	live.LiveComponent
+	Editing live.State[bool]
+}
+
+func (u *Users) Edit(ctx context.Context) error {
+	u.Editing.Set(true)
+	return nil
+}
+
+type EditUser struct {
+	live.LiveComponent
+	Open live.State[bool] `live:",show"`
+}
+
+func (e *EditUser) Saved(ctx context.Context) error {
+	e.Open.Set(false) // closes it: Users draws again, without it
+	return nil
+}
+```
+
+```html
+<!-- users.html -->
+<EditUser :open=".Editing" />
+
+<!-- edit_user.html: a template reads the value -->
+<dialog open>{{if .Open}}…{{end}}</dialog>
+
+<script setup>
+  el.addEventListener("cancel", () => set("open", false));
+</script>
+```
+
+- `Get()` is the value and `Set(v)` changes it. In a template, `{{.Open}}`
+  and `{{if .Open}}` read the value; a component's prop gets the State.
+- A plain value passed to a State prop (`open="true"`) is the component's
+  own; a State passed to a plain prop gives its value.
+- `live:",show"` on a `State[bool]` prop draws and mounts the component
+  only while it is true, so the caller writes no `{{if}}`: a closed
+  dialog costs nothing, and opens fresh.
+- The browser may write a State, as a `live:"client"` field: a script's
+  `set(prop, value)` writes it where its owner holds it, and an island's
+  `bind:` takes one. Keep anything the browser mustn't change in a plain
+  field.
+- Its owner is the page or live component that has it as a field and
+  wasn't passed it; when an event changes it, the render starts there.
+
 ## Component scripts
 
 A component's browser code goes below its markup. `<script setup>` runs
@@ -1188,7 +1242,10 @@ In VS Code, run **Developer: Install Extension from Location…** and pick
 - completion for component tags (adding the import) and their props,
   events, handler names, `{{.Fields}}` (inside `{{range}}`, the item's
   fields, also for `range stream`), template functions and keywords;
-- hover and go-to-definition, from the template to the Go code;
+- the same for a component's `:prop="…"` expressions, read with the dot
+  that holds where the tag stands;
+- hover and go-to-definition, from the template (a `:prop` and an
+  `@event` handler included) to the Go code;
 - in `<script setup>`: the keys of `props` with their types, handler names
   in `push("…")`, and the names in scope;
 - the load-time errors as you type, plus `range stream` over a field that
@@ -1643,7 +1700,8 @@ type Layout struct {
 - In scope in `<script setup>`: `el` (the root element), `props`,
   `onMount(fn)` (a function it returns runs on destroy), `onUpdate(fn)`,
   `onDestroy(fn)`, `onDisconnect(fn)`, `onReconnect(fn)`,
-  `on(name, fn)`, `push(event, args)` and `call(event, args)`. Variables
+  `on(name, fn)`, `push(event, args)`, `call(event, args)` and
+  `set(prop, value)` (a `live.State` prop, see [Shared state](#shared-state)). Variables
   belong to the instance.
 - Setup needs one root element, the one attributes fall through to.
 - Imports at the top of setup are hoisted into the module. Without Vite,

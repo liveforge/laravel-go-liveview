@@ -21,6 +21,9 @@ type funcOptions struct {
 	// deferNames are the pages' deferred methods, beside the
 	// registered components'.
 	deferNames map[string]bool
+	// stateNames are the pages' State fields, beside the registered
+	// components'.
+	stateNames map[string]bool
 	// styles collects the components' scoped styles, by tag.
 	styles map[string]string
 	// untracked collects the parts change tracking can't skip, and why.

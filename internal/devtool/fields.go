@@ -24,12 +24,23 @@ func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
 	var out []action
 	defines := 0 // open {{define}}s, where $ is the call's data too
 	var opens []string
+	props := propExprs(text)
+	// flush adds the :prop="…" expressions before at, read with the dot
+	// that holds there.
+	flush := func(at int) {
+		top := stack[len(stack)-1]
+		for len(props) > 0 && props[0][0] < at {
+			out = append(out, action{props[0][0], props[0][1], top.dot, top.known, false, defines > 0})
+			props = props[1:]
+		}
+	}
 	for i := 0; i < len(text); {
 		k := strings.Index(text[i:], "{{")
 		if k < 0 {
 			break
 		}
 		at := i + k + 2
+		flush(at)
 		end := strings.Index(text[at:], "}}")
 		unclosed := end < 0
 		if end < 0 {
@@ -78,7 +89,33 @@ func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
 			}
 		}
 	}
+	flush(len(text) + 1)
 	return out
+}
+
+// propExprs are the spans of a tag's :prop="…" expressions (a component's
+// props, read as template expressions), outside {{…}}.
+func propExprs(text string) [][2]int {
+	var out [][2]int
+	for _, m := range propRe.FindAllStringSubmatchIndex(text, -1) {
+		from, to := m[2], m[3]
+		if from < 0 {
+			from, to = m[4], m[5]
+		}
+		if inAction(text, m[0]) {
+			continue
+		}
+		out = append(out, [2]int{from, to})
+	}
+	return out
+}
+
+var propRe = regexp.MustCompile(`\s:[A-Za-z][\w-]*=(?:"([^"]*)"|'([^']*)')`)
+
+// inAction reports whether off is inside a {{…}}.
+func inAction(text string, off int) bool {
+	open := strings.LastIndex(text[:off], "{{")
+	return open >= 0 && strings.LastIndex(text[:off], "}}") < open
 }
 
 // dotCtx is what the dot is at a point of a template.

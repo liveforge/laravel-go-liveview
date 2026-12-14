@@ -32,6 +32,10 @@ type Session struct {
 	id    string
 	page  any
 
+	// states are the States the page and its live components own, by
+	// their shared value (state.go).
+	states map[any]stateRef
+
 	mu sync.Mutex
 	sh *shadow // what the browser holds
 	js []Command
@@ -298,6 +302,7 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 	}
 	var shown map[string][]string // a form's errors, for the browser
 	valid := false
+	before := s.stateVersions()
 	run := func(ctx context.Context, ev Event) (err error) {
 		target, name, args := ev.Target, ev.Name, ev.Args
 		switch name {
@@ -374,6 +379,8 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			path = from.parent
 		}
 	}
+	// A State the event changed draws its owner again.
+	path = s.statePath(path, before)
 	if path == "" {
 		entry = nil
 	} else {

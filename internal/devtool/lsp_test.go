@@ -403,3 +403,71 @@ func TestLSPCodeActions(t *testing.T) {
 		t.Fatalf("rename: %s", res)
 	}
 }
+
+func TestLSPComponentProps(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "resources", "views", "live")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "table.go"), []byte(`package live
+
+import (
+	"context"
+
+	live "github.com/paulmanoni/laravel-go-liveview"
+)
+
+type Table struct {
+	DialogOpen live.State[bool] // the form's dialog
+	Dialog     Dialog
+	Rows       []Row
+}
+
+type Dialog struct {
+	Fields []string
+	Action string
+}
+
+type Row struct{ Key string }
+
+func (t *Table) Saved(ctx context.Context) error { return nil }
+`), 0o644)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(dir, "table.html"))
+	text := `<Form :open=".DialogOpen" :schema=".Dialog.Fields" @success="Saved" />` + "\n" +
+		`{{range .Rows}}<Cell :key='.Key' :act='$.Dialog.Acton' />{{end}}` + "\n" +
+		`<Form :open=".Dia" />`
+	var notes []map[string]any
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": text}})
+	at := func(line, col int) map[string]any {
+		return map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{line, col}}
+	}
+	// A prop's expression completes the page's fields, and a chain's.
+	res := c.call("textDocument/completion", at(2, len(`<Form :open=".Dia`)), &notes)
+	if !strings.Contains(string(res), `"label":"DialogOpen"`) || !strings.Contains(string(res), `"label":"Dialog"`) {
+		t.Fatalf("prop completion: %s", res)
+	}
+	res = c.call("textDocument/completion", at(0, len(`<Form :open=".DialogOpen" :schema=".Dialog.`)), nil)
+	if !strings.Contains(string(res), `"label":"Fields"`) || !strings.Contains(string(res), `"label":"Action"`) {
+		t.Fatalf("chain completion: %s", res)
+	}
+	// Hover and definition go to the field.
+	res = c.call("textDocument/hover", at(0, len(`<Form :open=".Dialog`)), nil)
+	if !strings.Contains(string(res), "DialogOpen live.State[bool]") || !strings.Contains(string(res), "the form's dialog") {
+		t.Fatalf("hover: %s", res)
+	}
+	res = c.call("textDocument/definition", at(0, len(`<Form :open=".DialogOpen" :schema=".Dialog.Fi`)), nil)
+	if !strings.Contains(string(res), "table.go") || !strings.Contains(string(res), `"line":15`) {
+		t.Fatalf("definition: %s", res)
+	}
+	// So does the handler an event names.
+	res = c.call("textDocument/definition", at(0, len(`<Form :open=".DialogOpen" :schema=".Dialog.Fields" @success="Sav`)), nil)
+	if !strings.Contains(string(res), "table.go") || !strings.Contains(string(res), `"line":21`) {
+		t.Fatalf("handler definition: %s", res)
+	}
+	// Inside range the dot is a Row; a typo in a prop is checked.
+	diags := fmt.Sprint(notes)
+	if !strings.Contains(diags, "Dialog has no field or method Acton (did you mean Action?)") || strings.Count(diags, "has no field") != 2 {
+		t.Fatalf("diagnostics: %s", diags)
+	}
+}

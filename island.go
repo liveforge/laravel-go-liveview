@@ -132,13 +132,20 @@ func islandOpen(name string, kv ...any) (template.HTML, error) {
 	return template.HTML(sb.String()), nil
 }
 
-// setField writes a client-writable field: one tagged `live:"client"`.
+// setField writes a client-writable field: one tagged `live:"client"`,
+// or a State.
 func setField(page any, field string, raw any) error {
 	if strings.ContainsAny(field, ".[") {
 		return setPath(page, field, raw)
 	}
 	v := reflect.ValueOf(page).Elem()
 	f, ok := v.Type().FieldByName(field)
+	if ok && f.IsExported() && len(f.Index) == 1 && isState(f.Type) {
+		if err := v.FieldByIndex(f.Index).Addr().Interface().(stateRef).setAny(raw); err != nil {
+			return &PublicError{Msg: fmt.Sprintf("live: %s: %v", field, err)}
+		}
+		return nil
+	}
 	if !ok || !f.IsExported() || len(f.Index) != 1 || !hasTagOption(f.Tag.Get("live"), "client") {
 		return &PublicError{Msg: fmt.Sprintf("live: %s is not writable from the browser (tag it `live:\"client\"`)", field)}
 	}
