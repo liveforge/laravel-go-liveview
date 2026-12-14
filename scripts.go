@@ -20,7 +20,7 @@ import (
 //
 //	<script setup> … </script>   runs for each instance when it appears,
 //	                              with el, props, onMount, onUpdate, onDestroy,
-//	                              onDisconnect, onReconnect, push and call in scope
+//	                              onDisconnect, onReconnect, on, push and call in scope
 //	<script> … </script>         runs once per page, the first time the
 //	                              page shows the component
 //
@@ -519,7 +519,7 @@ func bundleScripts(prefix string, fsys fs.FS, scripts []*componentScript) (*scri
 		case cs.setupSrc != "":
 			m.WriteString("export { default } from " + strconv.Quote(relPath(path.Dir(cs.file), cs.setupSrc)) + ";\n")
 		case cs.hasSetup:
-			m.WriteString("export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, push, call }) => {" + setup + "};\n")
+			m.WriteString("export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, on, push, call }) => {" + setup + "};\n")
 		default:
 			m.WriteString("export default null;\n")
 		}

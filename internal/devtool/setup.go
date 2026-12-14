@@ -106,6 +106,8 @@ var setupScope = []struct{ name, detail, doc, example string }{
 		"onDisconnect(() => el.classList.add(\"offline\"));"},
 	{"onReconnect", "onReconnect(fn)", "fn runs when the page's socket joins again.",
 		"onReconnect(() => el.classList.remove(\"offline\"));"},
+	{"on", "on(name, fn)", "fn gets the data of each message the server sends with live.Send whose type is named name, from the page or this component.",
+		"on(\"ChartPoints\", (m) => chart.update(m.points));"},
 	{"push", "push(event, args)", "Sends an event to the server, like @click: the handler gets args as its struct argument.",
 		"el.addEventListener(\"change\", (e) => push(\"Select\", { id: e.target.value }));"},
 	{"call", "call(event, args)", "Sends an event like push, and resolves with {ok, errors, error} once its reply is applied: a form's failing fields, or the event's error.",
@@ -374,6 +376,8 @@ export interface SetupContext<P, E extends Element = HTMLElement, Ev extends str
   onDisconnect(fn: () => void): void;
   /** fn runs when the page's socket joins again. */
   onReconnect(fn: () => void): void;
+  /** fn gets the data of each live.Send whose Go type is named name: on("ChartPoints", (m) => …). */
+  on(name: string, fn: (data: any) => void): void;
   /** Sends an event, like @click: push("Select", { id }). */
   push(event: Ev, args?: Record<string, unknown>): void;
   call(event: Ev, args?: Record<string, unknown>): Promise<{ ok: boolean; errors: Record<string, string[]>; error: string | null }>;

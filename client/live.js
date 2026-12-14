@@ -40,6 +40,16 @@
   // data-lv-setup when it appears; importing it runs its plain script.
   const loaders = new Map();
   const modules = new Map(); // tag -> promise of the setup function
+  // Messages the server sends with live.Send: Live.on(name, fn) hears
+  // every one named name, whichever live root it reaches, and returns
+  // a function that stops listening.
+  const listeners = new Map(); // name -> Set of fns
+  Live.on = (name, fn) => {
+    if (typeof fn !== "function") throw new Error("live: Live.on(" + JSON.stringify(name) + ") takes a function");
+    if (!listeners.has(name)) listeners.set(name, new Set());
+    listeners.get(name).add(fn);
+    return () => listeners.get(name).delete(fn);
+  };
   Live.components = (map) => {
     for (const [tag, load] of Object.entries(map)) loaders.set(tag, load);
     roots.forEach((r) => mountSetups(r));
@@ -1030,7 +1040,7 @@
       const tag = el.getAttribute("data-lv-setup");
       const load = loaders.get(tag);
       if (!load) continue;
-      const inst = { el, props: {}, mount: [], update: [], destroy: [], disconnect: [], reconnect: [], ready: false };
+      const inst = { el, props: {}, mount: [], update: [], destroy: [], disconnect: [], reconnect: [], heard: new Map(), ready: false };
       root.lvSetups.set(el, inst);
       // What the server rendered, so a patch leaves what the script set.
       el.lvServerAttrs = new Map([...el.attributes].map((a) => [a.name, a.value]));
@@ -1050,6 +1060,13 @@
           onDestroy: on("destroy"),
           onDisconnect: on("disconnect"),
           onReconnect: on("reconnect"),
+          // on(name, fn): fn gets the data of each live.Send of a type
+          // named name, sent from the page or this instance's component.
+          on: (name, fn) => {
+            if (typeof fn !== "function") throw new Error("live: " + tag + ": on(" + JSON.stringify(name) + ") takes a function");
+            if (!inst.heard.has(name)) inst.heard.set(name, []);
+            inst.heard.get(name).push(fn);
+          },
           push: (name, args) => root.lvSend({ t: "event", c: scope(root, el), name, args: args || {} }),
           call: (name, args) => new Promise((resolve) => {
             root.lvWaiters.set(root.lvSend({ t: "event", c: scope(root, el), name, args: args || {} }), resolve);
@@ -1171,7 +1188,26 @@
     return s.hasAttribute("lv-scope") ? s.getAttribute("lv-scope") : s.getAttribute("data-lv-c");
   }
 
+  // heard delivers a live.Send to the setups inside its target (the
+  // sending component, or the whole root) and to Live.on's listeners.
+  function heard(root, cmd) {
+    const { name, data } = cmd.arg || {};
+    const within = cmd.target ? root.querySelector(cmd.target) : root;
+    if (within && root.lvSetups) {
+      for (const inst of root.lvSetups.values()) {
+        if (!inst.ready || inst.gone || !within.contains(inst.el)) continue;
+        for (const fn of inst.heard.get(name) || []) {
+          try { fn(data); } catch (e) { scriptError(root, inst.el.getAttribute("data-lv-setup") + " on(" + JSON.stringify(name) + ")", e); }
+        }
+      }
+    }
+    for (const fn of [...(listeners.get(name) || [])]) {
+      try { fn(data); } catch (e) { scriptError(root, "Live.on(" + JSON.stringify(name) + ")", e); }
+    }
+  }
+
   function run(root, cmd) {
+    if (cmd.op === "event") return heard(root, cmd);
     const targets = cmd.target ? root.querySelectorAll(cmd.target) : [root];
     for (const el of targets) {
       switch (cmd.op) {
