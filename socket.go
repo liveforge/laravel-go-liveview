@@ -58,6 +58,16 @@ func (e *Engine) Runtime() http.Handler {
 			_, _ = w.Write(src)
 		})
 	}
+	mux.HandleFunc("GET "+e.cfg.Prefix+"/components.css", func(w http.ResponseWriter, r *http.Request) {
+		b := e.bundle()
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		if r.URL.Query().Get("v") == b.cssHash && b.cssHash != "" {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		_, _ = w.Write([]byte(b.css))
+	})
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/components.js", func(w http.ResponseWriter, r *http.Request) {
 		b := e.bundle()
 		serveJS(w, r, b.index, b.hash)

@@ -182,6 +182,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
 		text = expandSuspense(text)
+		text, css, err := takeScopedStyle(p, tag, text)
+		if err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+		}
+		if css != "" && fo.styles != nil {
+			fo.styles[tag] = css
+		}
 		if script != nil && script.setupSrc != "" {
 			// Read for the load-time checks; the module imports it.
 			b, err := fs.ReadFile(fsys, script.setupSrc)

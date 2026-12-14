@@ -495,6 +495,8 @@ type scriptBundle struct {
 	files   map[string]string // templates path -> a .js file a module imports
 	index   string            // components.js
 	hash    string
+	css     string // components.css: the scoped styles
+	cssHash string
 }
 
 // bundleScripts builds the modules. Relative imports resolve against
@@ -580,8 +582,15 @@ func (b *scriptBundle) addFile(fsys fs.FS, from, spec, p string) error {
 
 // scriptTag is the tag {{.Script}} adds for the component scripts.
 func (b *scriptBundle) scriptTag(prefix string) template.HTML {
-	if b == nil || b.index == "" {
+	if b == nil {
 		return ""
 	}
-	return template.HTML(`<script type="module" src="` + template.HTMLEscapeString(prefix) + `/components.js?v=` + b.hash + `"></script>`)
+	var tags template.HTML
+	if b.css != "" {
+		tags = template.HTML(`<link rel="stylesheet" href="` + template.HTMLEscapeString(prefix) + `/components.css?v=` + b.cssHash + `">`)
+	}
+	if b.index == "" {
+		return tags
+	}
+	return tags + template.HTML(`<script type="module" src="`+template.HTMLEscapeString(prefix)+`/components.js?v=`+b.hash+`"></script>`)
 }

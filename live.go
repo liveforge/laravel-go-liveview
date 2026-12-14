@@ -19,7 +19,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -316,7 +318,8 @@ func New(cfg Config) (*Engine, error) {
 
 func (e *Engine) parse() (*template.Template, error) {
 	fsys, pkgs := templateFS(e.cfg.Templates, e.cfg.Dev)
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets})
+	styles := map[string]string{}
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets, styles: styles})
 	if err != nil {
 		return nil, err
 	}
@@ -332,6 +335,11 @@ func (e *Engine) parse() (*template.Template, error) {
 	b, err := bundleScripts(e.cfg.Prefix, fsys, scripts)
 	if err != nil {
 		return nil, fmt.Errorf("live: %w", err)
+	}
+	if len(styles) > 0 {
+		b.css = joinStyles(styles)
+		sum := sha256.Sum256([]byte(b.css))
+		b.cssHash = hex.EncodeToString(sum[:6])
 	}
 	e.scriptsMu.Lock()
 	e.scripts = b

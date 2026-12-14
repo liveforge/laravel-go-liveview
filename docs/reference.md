@@ -403,6 +403,27 @@ type Col struct {
 - A lone `Slot[T]` field is a slot of its own name, written once.
   `Given` reports whether the caller wrote it.
 
+### Scoped styles
+
+A component's `<style scoped>` styles its own elements only:
+
+```html
+<!-- components/tag_chip.html -->
+<span class="chip">{{.Label}}</span>
+
+<style scoped>
+  .chip { border-radius: 999px; padding: 0 .5em }
+</style>
+```
+
+- Each element the component's template writes gets a `data-s-…`
+  attribute, and each selector matches only elements that have it.
+  Children and slot contents keep the styles of the template that wrote
+  them.
+- The styles of all components are served once, as
+  `/_live/components.css`, linked by `{{.Script}}`.
+- The style can't hold template actions: it is shared by every instance.
+
 ### Teleport and FocusTrap
 
 Both are built in, like `<Suspense>`. `<Teleport to="body">` moves its
