@@ -1222,6 +1222,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `PureFuncs` | none | functions whose result depends on their arguments only: a part calling them is still skipped while its values don't change |
 | `ContextFuncs` | none | `func(ctx) template.FuncMap`: functions that need the render's context (the page's request, or each message's on events); livelaravel registers them for the app's plain views too |
 | `Layout` | the one component embedding `live.Layout`, else a minimal document | the component that wraps a page on its first render (see below) |
+| `LayoutKey` | none | names what the layout shows besides title and address, so a navigate reuses it (see Layouts) |
 | `Prefix` | `/_live` | where `Runtime()` is mounted |
 | `SessionTTL` | 1 minute | how long a session waits for its browser to join, or to rejoin |
 | `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event; any other failure is logged with `slog` (the app's log, the terminal with `LOG_CHANNEL=stderr`), with a panic's stack under `Dev` |
@@ -1632,6 +1633,10 @@ type Layout struct {
   map. A layout's `<script>` tags stay where they are; its `<script
   setup>` holds imports only.
 - The layout renders once, on the first load; events re-render the page.
+  A navigate renders it again to send what changed, unless
+  `Config.LayoutKey` names everything it shows besides the title and the
+  address (the user and their permissions, say): a navigate then reuses
+  the layout rendered for the same key, title and path.
 
 A component can embed another instead of `live.Component`: it renders its
 own template, then the embedded component's around it, as its

@@ -87,6 +87,12 @@ type Config struct {
 	// is one, else a minimal built-in document.
 	Layout string
 
+	// LayoutKey, when set, lets a navigate reuse the layout it rendered
+	// before instead of rendering it again: it names everything the
+	// layout shows besides the page's title and address, such as the
+	// signed-in user and their permissions. "" renders it.
+	LayoutKey func(ctx context.Context) string
+
 	// Prefix is where Runtime is mounted; "/_live" when empty.
 	Prefix string
 
@@ -263,6 +269,7 @@ type Engine struct {
 	pending sync.Map // session id -> *pendingSession
 
 	layouts layoutCache // recent layouts, for navigates (navigate.go)
+	byKey   layoutCache // layout texts by Config.LayoutKey, title and path
 	sockets sync.Map    // session id -> *pendingSession, while a websocket holds it
 
 	handlers map[string][]handlerUse // file -> the @event handlers it names

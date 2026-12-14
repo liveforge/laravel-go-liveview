@@ -324,11 +324,31 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request) (Patc
 // the page's changes, and the layout's.
 func (e *Engine) serveNavigate(w http.ResponseWriter, r *http.Request, layout *componentType, page any, s *Session, p Patch) {
 	const cut = "<lv-root-cut></lv-root-cut>"
-	text, err := e.document(r.Context(), layout, page, cut)
-	text = strings.Replace(text, cut, "\x00", 1)
-	if err != nil || strings.Count(text, "\x00") != 1 {
-		http.Error(w, "live: the layout can't be cut around the page", http.StatusInternalServerError)
-		return
+	key := ""
+	if e.cfg.LayoutKey != nil {
+		if k := e.cfg.LayoutKey(r.Context()); k != "" {
+			name := ""
+			if layout != nil {
+				name = layout.typ.String()
+			}
+			key = name + "\x00" + k + "\x00" + titleOf(page) + "\x00" + r.URL.Path
+		}
+	}
+	text, ok := "", false
+	if key != "" {
+		text, ok = e.byKey.get(key)
+	}
+	if !ok {
+		var err error
+		text, err = e.document(r.Context(), layout, page, cut)
+		text = strings.Replace(text, cut, "\x00", 1)
+		if err != nil || strings.Count(text, "\x00") != 1 {
+			http.Error(w, "live: the layout can't be cut around the page", http.StatusInternalServerError)
+			return
+		}
+		if key != "" {
+			e.byKey.put(key, text)
+		}
 	}
 	reply := e.layoutReply(r, page, text)
 	reply.Patch = &serverMsg{T: "ok", Patch: p}
