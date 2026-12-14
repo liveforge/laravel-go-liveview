@@ -98,12 +98,18 @@
     mountIslands(root);
     mountSetups(root);
 
+    // What the event stream brings before the join's reply is read (a
+    // Connected's patch can outrun it): applied right after it.
+    let early = [];
     const receive = (root.lvReceive = (msg) => {
       if (stopped) return;
       if (msg.t === "reload") return location.reload();
       // The join's reply is every tree, as the server now has it.
       if (!joined) {
-        if (msg.t !== "render") return;
+        if (msg.t !== "render") {
+          if (msg.t === "ok" && !msg.ref) early.push(msg);
+          return;
+        }
         joined = true;
         retry = 0;
         failures = 0;
@@ -147,6 +153,7 @@
       releaseParked();
       updateSetups(root, changed);
       mountSetups(root);
+      if (msg.t === "render") early.splice(0).forEach(receive);
     });
 
     const lost = () => {
@@ -159,6 +166,7 @@
       // Replies in flight are lost: clear their busy state.
       for (const r of [...root.lvBusy.keys()]) settle(root, r);
       joined = false;
+      early = [];
     };
 
     // post sends one message over HTTP; the reply is the messages a
