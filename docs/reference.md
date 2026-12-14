@@ -1000,7 +1000,10 @@ livelaravel.New().Services(func(ctx context.Context) any { return services.From(
 
 - The route's middleware guard every message, not only the first load:
   a user who signed out, or lost a gate, is sent where the middleware
-  say (the sign-in page, a 403).
+  say (the sign-in page, a 403). Wrap the ones a message doesn't need
+  again, such as a layout's shared data, in `livelaravel.PageOnly(mw...)`:
+  they run on page loads only. `livelaravel.IsMessage(r)` tells a
+  middleware which one it is running for.
 - `livelaravel.Request(ctx)` has the route's parameters, and what the
   route's middleware put on the context is there.
 - `Services` names where your services come from. A page's or

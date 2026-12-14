@@ -264,3 +264,32 @@ func (p *Package) plan(t reflect.Type, vals []reflect.Value) []injection {
 	p.plans.Store(t, plan)
 	return plan
 }
+
+// PageOnly runs mw on page loads and skips it for live messages (an
+// event, a patch, Connected), which otherwise run the route's whole
+// middleware stack each time. Wrap what a message doesn't need again:
+// a layout's shared data, request logging, rate limits counted per page.
+// Keep the session and auth middleware unwrapped: the page's owner
+// check and the handlers need them on every message.
+//
+//	route.Middleware(livelaravel.PageOnly(shareNav, logRequests)).Get("/orders", livelaravel.Page(&Orders{}))
+func PageOnly(mw ...web.Middleware) web.Middleware {
+	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		if IsMessage(r.Request) {
+			return next(r)
+		}
+		h := next
+		for i := len(mw) - 1; i >= 0; i-- {
+			m, inner := mw[i], h
+			h = func(r *web.Request) *web.Response { return m.Handle(r, inner) }
+		}
+		return h(r)
+	})
+}
+
+// IsMessage reports whether r runs a live message rather than loading a
+// page, for middleware that decides for itself.
+func IsMessage(r *http.Request) bool {
+	_, ok := r.Context().Value(withinKey{}).(func(context.Context))
+	return ok
+}

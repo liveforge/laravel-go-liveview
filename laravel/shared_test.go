@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -102,5 +103,51 @@ func TestSharedAndAppHelpers(t *testing.T) {
 	}
 	if body := get(t, client, srv.URL+"/plain"); !strings.Contains(body, "<p>seen 3|visit 3|/plain|named|/plain|cannot</p>") {
 		t.Fatalf("plain view: %s", body)
+	}
+}
+
+// A middleware wrapped in PageOnly runs on the page load, not on the
+// page's live messages.
+func TestPageOnly(t *testing.T) {
+	var pages, all atomic.Int64
+	count := func(n *atomic.Int64) web.Middleware {
+		return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+			n.Add(1)
+			return next(r)
+		})
+	}
+	lv := livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata"), Transport: "http",
+		ContextFuncs: func(ctx context.Context) template.FuncMap { return template.FuncMap{"visit": func() string { return "" }} }})
+	a, err := laravel.New(laravel.Options{
+		Config:   laraveltest.Config(),
+		Env:      config.NewEnv(nil),
+		Packages: []laravel.Package{lv},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Middleware(web.MiddlewareFunc(share), count(&all), livelaravel.PageOnly(count(&pages))).Get("/shared", livelaravel.Page(&Shared{})).Name("shared.page")
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	srv := httptest.NewServer(a)
+	t.Cleanup(srv.Close)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	body := get(t, client, srv.URL+"/shared")
+	sid := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(body)[1]
+	b, _ := jsonOf(map[string]any{"t": "event", "ref": 1, "name": "Add"})
+	req, _ := http.NewRequest("POST", srv.URL+"/_live/s/"+sid, strings.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", srv.URL)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if pages.Load() != 1 || all.Load() != 2 {
+		t.Fatalf("page-only ran %d times, the other %d; want 1 and 2: %s", pages.Load(), all.Load(), out)
 	}
 }
