@@ -594,6 +594,8 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
   place disappears is dropped.
 - `live.Emit(ctx, "removed", c.Item.ID)` tells the parent:
   `<CartItem @removed="Remove">` calls the parent's `Remove(ctx, id int)`.
+  A handler may take fewer of the values, as a JavaScript listener may:
+  `<OrderForm @saved="Fetch">` calls `Fetch(ctx)`.
 
 ## Component scripts
 
@@ -1346,7 +1348,10 @@ func (p *Users) HandleParams(u *url.URL) { p.Page, _ = strconv.Atoi(u.Query().Ge
   A struct keeps each plain field (string, bool, number) under its
   kebab-case name, or its `url:"…"` tag; `live:"url=u"` keys them
   `u.search`, `u.sort`… for two tables on one page. A zero value leaves
-  the address; a key missing from it leaves its field as it is.
+  the address, and a new address without a key empties its field, so
+  `<a href="?" lv-navigate>Clear</a>` clears the search. When an event
+  changes these fields, the page's `HandleParams` runs as it does for a
+  new address, so the page fetches in one place.
 - Back and forward work, and restore the scroll position.
   `lv-navigate="replace"` replaces the history entry; `lv-navigate="off"`
   opts a link out. Modified clicks, `target` and `download` keep the

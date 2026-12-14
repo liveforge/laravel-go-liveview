@@ -510,7 +510,7 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		page := newPage()
 		r = r.WithContext(e.injecting(r.Context()))
 		e.inject(r.Context(), page)
-		fillURL(reflect.ValueOf(page), r.URL.Query())
+		fillURL(reflect.ValueOf(page), r.URL.Query(), false)
 		if err := callHook(reflect.ValueOf(page), "Mount", r.Context(), r); err != nil {
 			e.pageError(w, r, err)
 			return

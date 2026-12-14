@@ -29,8 +29,10 @@ import (
 // (string, bool, a number) under its kebab-case name, or the name its
 // `url:"…"` tag gives; a plain field under its own name. `live:"url=u"`
 // puts them under u.search, u.sort… (a plain field: under u), for two
-// tables on one page. A zero value leaves the address; a key the
-// address doesn't have leaves the field as it is.
+// tables on one page. A zero value leaves the address; a key a new
+// address doesn't have empties its field, so a link to "?" clears them.
+// An event that changes them runs the page's HandleParams, as a new
+// address does.
 
 // urlKey is one value a url field keeps in the address.
 type urlKey struct {
@@ -121,18 +123,22 @@ func structOf(v reflect.Value) (reflect.Value, bool) {
 }
 
 // fillURL sets v's url fields from q: the keys q has, as their types
-// read them; a value that doesn't fit is left out.
-func fillURL(v reflect.Value, q url.Values) {
+// read them; a value that doesn't fit is left out. With clear, a key q
+// doesn't have empties its field, as a new address does on a patch.
+func fillURL(v reflect.Value, q url.Values, clear bool) {
 	sv, ok := structOf(v)
 	if !ok {
 		return
 	}
 	for _, k := range urlKeys(sv.Type()) {
 		raw, ok := q[k.key]
+		f := sv.FieldByIndex(k.index)
 		if !ok || len(raw) == 0 {
+			if clear {
+				f.Set(reflect.Zero(f.Type()))
+			}
 			continue
 		}
-		f := sv.FieldByIndex(k.index)
 		if cv, err := convert(f.Type(), raw[0]); err == nil {
 			f.Set(cv)
 		}
@@ -179,17 +185,17 @@ func (s *Session) hasURLFields() bool {
 // fillAllURL sets the url fields of the page and its live components
 // from q; s.mu is held.
 func (s *Session) fillAllURL(q url.Values) {
-	fillURL(reflect.ValueOf(s.page), q)
+	fillURL(reflect.ValueOf(s.page), q, true)
 	for _, en := range s.comps {
-		fillURL(en.inst, q)
+		fillURL(en.inst, q, true)
 	}
 }
 
 // syncURL replaces the browser's address when the url fields changed
 // it; s.mu is held.
-func (s *Session) syncURL() {
+func (s *Session) syncURL() bool {
 	if s.req == nil || s.req.URL == nil {
-		return
+		return false
 	}
 	q := s.req.URL.Query()
 	any := writeURL(reflect.ValueOf(s.page), q)
@@ -197,15 +203,16 @@ func (s *Session) syncURL() {
 		any = writeURL(en.inst, q) || any
 	}
 	if !any {
-		return
+		return false
 	}
 	raw := q.Encode()
 	if raw == s.req.URL.Query().Encode() {
-		return
+		return false
 	}
 	u := *s.req.URL
 	u.RawQuery = raw
 	s.req.URL = &u
 	s.req.RequestURI = u.RequestURI()
 	s.js = append(s.js, Command{Op: "url", Arg: u.RequestURI()})
+	return true
 }
