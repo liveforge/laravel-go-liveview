@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"go.laravel.com"
+	"go.laravel.com/routing"
 	"go.laravel.com/web"
 )
 
@@ -27,16 +28,26 @@ import (
 type withinKey struct{}
 
 // dispatcher is the app's routes behind its global middleware, built
-// once the routes are all registered.
+// once the routes are all registered, and again when another app boots
+// with the same Package (a test suite that boots an app per test): built
+// only once, a later app's messages would run through the first app and
+// its session store, where the page's session cookie means nothing.
 type dispatcher struct {
-	once   sync.Once
+	mu     sync.Mutex
+	from   *routing.Router
 	kernel *web.Kernel
 	err    error
 }
 
 func (p *Package) dispatch() (*web.Kernel, error) {
 	d := &p.disp
-	d.once.Do(func() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.from != nil && d.from == p.web {
+		return d.kernel, d.err
+	}
+	d.from, d.kernel, d.err = p.web, nil, nil
+	func() {
 		if p.web == nil {
 			d.err = fmt.Errorf("livelaravel: no web routes to run live messages through")
 			return
@@ -63,7 +74,7 @@ func (p *Package) dispatch() (*web.Kernel, error) {
 				})
 			},
 		}
-	})
+	}()
 	return d.kernel, d.err
 }
 
