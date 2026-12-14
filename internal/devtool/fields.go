@@ -142,7 +142,7 @@ func (d dotCtx) typeOfExpr(expr string, root *typeInfo, ts map[string]*typeInfo)
 		if f == nil {
 			return nil
 		}
-		if t = named(f.Type, ts); t == nil {
+		if t = named(f.typeKey(), ts); t == nil {
 			return nil
 		}
 	}
@@ -175,12 +175,16 @@ func (d dotCtx) elem(expr string, root *typeInfo, ts map[string]*typeInfo) *type
 			return nil
 		}
 		if i == len(segs)-1 {
-			typ := f.Type
-			if el, ok := streamElem(typ); ok || isStream {
+			typ := f.typeKey()
+			if _, ok := streamElem(f.Type); ok || isStream {
 				if !ok {
 					return nil
 				}
-				return named(el, ts)
+				k := strings.IndexByte(typ, '[')
+				if k < 0 || !strings.HasSuffix(typ, "]") {
+					return nil
+				}
+				return named(typ[k+1:len(typ)-1], ts)
 			}
 			switch {
 			case strings.HasPrefix(typ, "[]"):
@@ -195,7 +199,7 @@ func (d dotCtx) elem(expr string, root *typeInfo, ts map[string]*typeInfo) *type
 			el := named(typ, ts)
 			return el
 		}
-		if t = named(f.Type, ts); t == nil {
+		if t = named(f.typeKey(), ts); t == nil {
 			return nil
 		}
 	}
@@ -235,7 +239,7 @@ func (d dotCtx) fieldOf(expr string, root *typeInfo, ts map[string]*typeInfo) *f
 		if i == len(segs)-1 {
 			return f
 		}
-		t = named(f.Type, ts)
+		t = named(f.typeKey(), ts)
 	}
 	return nil
 }
@@ -404,14 +408,113 @@ func (s *lsp) funcCompletion(text string, a action, off int, partial string) []m
 	return items
 }
 
-// named is the module struct a type expression names: *Item and Item
-// are Item; a slice, map or outside type is none.
+// named is the module struct a type key names: *Item and Item are Item,
+// app/crud.Page[app/pages.Row] is crud's Page with Row for its T; a
+// slice, map or outside type is none.
 func named(typ string, ts map[string]*typeInfo) *typeInfo {
 	typ = strings.TrimPrefix(typ, "*")
-	if strings.ContainsAny(typ, "[]") || strings.Contains(typ, ".") {
+	if strings.HasPrefix(typ, "[") || strings.HasPrefix(typ, "map[") {
 		return nil
 	}
-	return ts[typ]
+	base, args := typ, []string(nil)
+	if i := strings.IndexByte(typ, '['); i >= 0 {
+		if !strings.HasSuffix(typ, "]") {
+			return nil
+		}
+		base, args = typ[:i], typeArgs(typ[i+1:len(typ)-1])
+	}
+	t := ts[base]
+	if t == nil || len(args) == 0 {
+		return t
+	}
+	if len(args) != len(t.TypeParams) {
+		return nil
+	}
+	return instance(t, args)
+}
+
+// instance is generic t with args for its type parameters.
+func instance(t *typeInfo, args []string) *typeInfo {
+	sub := func(key string) string {
+		for i, p := range t.TypeParams {
+			key = replaceParam(key, p, args[i])
+		}
+		return key
+	}
+	out := *t
+	out.TypeParams = nil
+	out.Fields = make(map[string]*fieldInfo, len(t.Fields))
+	for n, f := range t.Fields {
+		c := *f
+		c.Key = sub(f.Key)
+		out.Fields[n] = &c
+	}
+	out.EmbedKeys = nil
+	for _, e := range t.EmbedKeys {
+		out.EmbedKeys = append(out.EmbedKeys, sub(e))
+	}
+	return &out
+}
+
+// replaceParam replaces the bare name param in key, not the same name
+// at the end of a qualified one (app/x.T).
+func replaceParam(key, param, arg string) string {
+	var b strings.Builder
+	for i := 0; i < len(key); {
+		if !isIdentByte(key[i]) {
+			b.WriteByte(key[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(key) && isIdentByte(key[j]) {
+			j++
+		}
+		word := key[i:j]
+		if word == param && (i == 0 || key[i-1] != '.' && key[i-1] != '/') && (j == len(key) || key[j] != '.' && key[j] != '/') {
+			word = arg
+		}
+		b.WriteString(word)
+		i = j
+	}
+	return b.String()
+}
+
+// typeArgs splits a type argument list at its top-level commas.
+func typeArgs(s string) []string {
+	var out []string
+	depth, from := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '[', '(':
+			depth++
+		case ']', ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(s[from:i]))
+				from = i + 1
+			}
+		}
+	}
+	return append(out, strings.TrimSpace(s[from:]))
+}
+
+// typeKey is the field's type as named and member follow it.
+func (f *fieldInfo) typeKey() string {
+	if f.Key != "" {
+		return f.Key
+	}
+	return f.Type
+}
+
+// embeds are t's embedded types as keys, with whether each is outside
+// the module.
+func embeds(t *typeInfo) []string {
+	if len(t.EmbedKeys) == len(t.Embeds) {
+		return t.EmbedKeys
+	}
+	return t.Embeds
 }
 
 // member finds a field or method of t, through embedded module types;
@@ -431,13 +534,13 @@ func member(t *typeInfo, name string, ts map[string]*typeInfo) (*fieldInfo, *met
 			return nil, m, false
 		}
 		open := false
-		for _, e := range t.Embeds {
-			e = strings.TrimPrefix(e, "*")
-			if strings.Contains(e, ".") {
-				open = true
+		for _, e := range embeds(t) {
+			et := named(e, ts)
+			if et == nil {
+				open = open || strings.Contains(e, ".")
 				continue
 			}
-			if f, m, o := find(ts[e]); f != nil || m != nil {
+			if f, m, o := find(et); f != nil || m != nil {
 				return f, m, false
 			} else if o {
 				open = true
@@ -469,8 +572,8 @@ func members(t *typeInfo, ts map[string]*typeInfo) ([]*fieldInfo, []*methodInfo)
 				methods[n] = m
 			}
 		}
-		for _, e := range t.Embeds {
-			walk(ts[strings.TrimPrefix(e, "*")])
+		for _, e := range embeds(t) {
+			walk(named(e, ts))
 		}
 	}
 	walk(t)
@@ -572,7 +675,7 @@ func (s *lsp) diagnoseFields(uri, text string) []diag {
 				if m != nil {
 					break // a method's result: not followed further
 				}
-				t = named(f.Type, s.types)
+				t = named(f.typeKey(), s.types)
 			}
 		}
 	}
@@ -606,7 +709,7 @@ func (s *lsp) fieldAt(uri string, off int) (*fieldInfo, *methodInfo, int, int) {
 				if f == nil {
 					break
 				}
-				t = named(f.Type, s.types)
+				t = named(f.typeKey(), s.types)
 			}
 		}
 	}
@@ -651,7 +754,7 @@ func (s *lsp) fieldCompletion(uri, text string, off int) ([]map[string]any, bool
 			if f == nil {
 				return nil, true
 			}
-			t = named(f.Type, s.types)
+			t = named(f.typeKey(), s.types)
 		}
 		if t == nil || !known {
 			return nil, true
