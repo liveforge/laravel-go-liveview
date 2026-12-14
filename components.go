@@ -39,6 +39,9 @@ type templateSet struct {
 	ctxFuncs func(context.Context) template.FuncMap
 	bgOnce   sync.Once
 	bg       template.FuncMap
+	// hold is, per live component that can be held, the fields its
+	// render reads (trackCtx.holdFields).
+	hold map[string][][]int
 }
 
 // componentFile is what the compiler knows of a component's template.
@@ -327,7 +330,10 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		var body string
 		switch {
 		case f.tag != "" && files2[f.tag].ct.live:
-			body = `{{define "x-` + f.tag + `"}}{{lvC $}}` + strings.TrimSpace(out) + `{{lvE}}{{end}}`
+			// Its body is a template of its own, which lvBody skips when
+			// the browser holds the component as it would render.
+			body = `{{define "x-` + f.tag + `"}}{{lvC $ "` + f.tag + `"}}{{lvBody $ "` + f.tag + `"}}{{lvE}}{{end}}` +
+				`{{define "x-` + f.tag + `:live"}}` + strings.TrimSpace(out) + `{{end}}`
 		case f.tag != "" && files2[f.tag].ct.base != nil:
 			// Rendered first, then as the Children of the component it
 			// embeds.
@@ -397,6 +403,20 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	cx, err := prepare(t, tracking, pure, comps)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+	}
+	if cx != nil {
+		set.hold = map[string][][]int{}
+		for tag, ct := range comps {
+			if !ct.live {
+				continue
+			}
+			fields, why := cx.holdFields(tag)
+			if why == "" {
+				set.hold[tag] = fields
+			} else if fo.untracked != nil && why != "has no template" {
+				cx.report = append(cx.report, "<"+ct.typ.Name()+">: draws again with its parent: it "+why)
+			}
+		}
 	}
 	if cx != nil && fo.untracked != nil {
 		*fo.untracked = cx.report

@@ -1669,9 +1669,16 @@ These are measured on a 1,000-row table where one cell changes.
   components. Tests, and runs with `LIVE_VERIFY=1`, render in full after
   each event and fail if a skip was wrong. `Config.NoTracking` turns
   skipping off.
+- **Held live components.** When a parent draws again, a live child whose
+  template reads only its fields (no method, no impure function, no other
+  live component) isn't drawn again while those fields and its
+  attributes hold what the browser last got. Its own events still draw
+  it as usual.
 - **What always runs.** `Engine.Untracked()` lists the parts that can't
   be skipped, each as `file:line:col: why`, such as `draws <RowMenu>,
-  which has an Init hook` or `calls icon, which isn't pure`. With
+  which has an Init hook` or `calls icon, which isn't pure`, and the live
+  components that draw again with their parent, such as `<Clock>: draws
+  again with its parent: it calls its method Now`. With
   `Config.Dev` the list is logged at load.
 
 ## Browser and reconnects

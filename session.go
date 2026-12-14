@@ -487,6 +487,7 @@ func connectedHook(pv reflect.Value, ctx context.Context) (err error) {
 func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
 	s.syncURL()
 	render := func(track bool) (map[string]*tframe, []string, error) {
+		clear(s.sh.pending)
 		s.track = track
 		defer func() { s.track = false }()
 		if entry != nil {

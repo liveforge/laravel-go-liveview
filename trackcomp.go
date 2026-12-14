@@ -264,3 +264,60 @@ func isSlotDot(p *parse.PipeNode) bool {
 	id, ok := p.Cmds[0].Args[0].(*parse.IdentifierNode)
 	return ok && id.Ident == "slotDot"
 }
+
+// holdFields says what a live component's render reads of it, when its
+// render depends on that alone: the fields its template reads (by index)
+// and no method, impure function or other live component. A parent's
+// render then keeps the component as the browser holds it while those
+// fields' values stay the same. why is "" when it can be held.
+func (cx *trackCtx) holdFields(tag string) (fields [][]int, why string) {
+	ct := cx.comps[tag]
+	switch {
+	case ct == nil || !ct.live:
+		return nil, "isn't a live component"
+	case ct.layout || ct.base != nil:
+		return nil, "embeds another component"
+	case len(ct.argSlots) > 0:
+		return nil, "takes a Slot[T]"
+	case hasDeferred(ct.typ):
+		return nil, "has a deferred method"
+	}
+	root := cx.orig["x-"+tag+":live"]
+	if root == nil {
+		return nil, "has no template"
+	}
+	rd := &reader{declared: map[string]bool{}, ok: true, pure: cx.pure, cx: cx}
+	rd.node(root, true)
+	if !rd.ok {
+		return nil, rd.why
+	}
+	seen := map[string]bool{}
+	for _, r := range rd.reads {
+		if r.base == 'v' && (r.vr < 0 || rd.vars[r.vr] != partialVar) {
+			continue
+		}
+		if len(r.path) == 0 {
+			return nil, "reads itself whole"
+		}
+		name := r.path[0]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		f, ok := ct.typ.FieldByName(name)
+		if !ok {
+			if componentMethods[name] {
+				continue
+			}
+			return nil, "calls its method " + name
+		}
+		if f.Tag.Get("live") == "-" {
+			return nil, "reads " + name + ", which isn't its state"
+		}
+		if f.Type.Implements(reflect.TypeFor[streamer]()) || reflect.PointerTo(f.Type).Implements(reflect.TypeFor[streamer]()) {
+			return nil, "streams " + name
+		}
+		fields = append(fields, f.Index)
+	}
+	return fields, ""
+}

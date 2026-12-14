@@ -25,6 +25,7 @@ const (
 	mItemEnd  = "\x00j"
 	mInst     = "\x00c" // a live component: followed by its id and \x00
 	mInstEnd  = "\x00k"
+	mInstHeld = "\x00g" // a live component the browser holds as is: its id, \x00, then mInstEnd
 )
 
 // dispatch is the one template executed directly: html/template escapes
@@ -167,7 +168,7 @@ func isMarkerCall(n *parse.ActionNode) bool {
 		return false
 	}
 	id, ok := n.Pipe.Cmds[0].Args[0].(*parse.IdentifierNode)
-	return ok && (id.Ident == "lvC" || id.Ident == "lvE")
+	return ok && (id.Ident == "lvC" || id.Ident == "lvE" || id.Ident == "lvBody")
 }
 
 // executeTo runs template name through the dispatch template.
@@ -312,6 +313,16 @@ func (p *treeParser) frame() *tframe {
 				p.order = append(p.order, id)
 			}
 			p.insts[id] = inner
+			push(tref(id))
+		case 'g':
+			end := strings.IndexByte(p.src[p.i+2:], 0)
+			if end < 0 {
+				p.i = len(p.src)
+				continue
+			}
+			id := p.src[p.i+2 : p.i+2+end]
+			p.i += 2 + end + 1
+			p.expect('k')
 			push(tref(id))
 		case 'h', 's':
 			k, h := p.hash()

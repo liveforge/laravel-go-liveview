@@ -37,6 +37,12 @@ type shadow struct {
 	// the browser holds it (track.go).
 	deps  map[string]map[uint64]bool
 	stale bool
+
+	// held is, per live component, the hash of what its tree was
+	// rendered from (holdHash); pending are this render's, taken into
+	// held as its trees are.
+	held    map[string]uint64
+	pending map[string]uint64
 }
 
 // snapshot is a shadow's state before a reply, to go back to when the
@@ -47,12 +53,16 @@ type snapshot struct {
 	trees    map[string]*hframe
 	htmlOnly map[string]bool
 	deps     map[string]map[uint64]bool
+	held     map[string]uint64
 }
 
 func (sh *shadow) snapshot() snapshot {
 	s := snapshot{sent: append([]uint64(nil), sh.sent...), strs: make(map[uint64]int, len(sh.strs)),
 		trees: make(map[string]*hframe, len(sh.trees)), htmlOnly: make(map[string]bool, len(sh.htmlOnly)),
-		deps: make(map[string]map[uint64]bool, len(sh.deps))}
+		deps: make(map[string]map[uint64]bool, len(sh.deps)), held: make(map[string]uint64, len(sh.held))}
+	for k, v := range sh.held {
+		s.held[k] = v
+	}
 	for k, v := range sh.strs {
 		s.strs[k] = v
 	}
@@ -69,7 +79,7 @@ func (sh *shadow) snapshot() snapshot {
 }
 
 func (sh *shadow) restore(s snapshot) {
-	sh.sent, sh.strs, sh.trees, sh.htmlOnly, sh.deps = s.sent, s.strs, s.trees, s.htmlOnly, s.deps
+	sh.sent, sh.strs, sh.trees, sh.htmlOnly, sh.deps, sh.held = s.sent, s.strs, s.trees, s.htmlOnly, s.deps, s.held
 	sh.stale = false
 }
 
@@ -97,7 +107,8 @@ type lstr struct {
 }
 
 func newShadow(st *staticTable) *shadow {
-	return &shadow{st: st, strs: map[uint64]int{}, trees: map[string]*hframe{}, htmlOnly: map[string]bool{}, deps: map[string]map[uint64]bool{}}
+	return &shadow{st: st, strs: map[uint64]int{}, trees: map[string]*hframe{}, htmlOnly: map[string]bool{}, deps: map[string]map[uint64]bool{},
+		held: map[string]uint64{}, pending: map[string]uint64{}}
 }
 
 const (
@@ -704,9 +715,15 @@ func itoa(i int) string {
 // entries are what a render changed for the browser: insts are the trees
 // this render made (the page's under "c0"), in render order.
 func (sh *shadow) entries(insts map[string]*tframe, order []string) []TreeEntry {
+	defer clear(sh.pending)
 	var out []TreeEntry
 	for _, id := range order {
 		t := insts[id]
+		if h, ok := sh.pending[id]; ok {
+			sh.held[id] = h
+		} else {
+			delete(sh.held, id)
+		}
 		budget := longBudget
 		old, held := sh.trees[id]
 		sh.newStatics, sh.newStrs = sh.newStatics[:0], sh.newStrs[:0]
@@ -794,6 +811,7 @@ func (sh *shadow) forget() {
 			delete(sh.trees, id)
 			delete(sh.htmlOnly, id)
 			delete(sh.deps, id)
+			delete(sh.held, id)
 		}
 	}
 }
