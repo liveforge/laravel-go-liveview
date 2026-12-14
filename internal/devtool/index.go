@@ -180,6 +180,10 @@ func fileComponents(path string) []*compInfo {
 					if typ == alias+".Attrs" {
 						continue
 					}
+					if strings.HasPrefix(typ, alias+".Slot[") {
+						c.Slots = append(c.Slots, prop) // a slot that takes a value
+						continue
+					}
 					p := propInfo{Name: prop, Field: name.Name, Type: typ, Required: hasOption(opts, "required")}
 					if j, ok := tag.Lookup("json"); ok {
 						p.JSON, _, _ = strings.Cut(j, ",")

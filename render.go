@@ -20,6 +20,7 @@ type renderPass struct {
 	// slotLive is, per slot being rendered, whether it lands in a live
 	// component, where its events need the caller's scope.
 	slotLive []bool
+	slotArgs []any // the values Slot[T].Render passes, while they render
 	seen     map[string]bool
 	count    map[string]int
 	owners   []any
@@ -134,6 +135,18 @@ func (s *templateSet) funcs() template.FuncMap {
 			return template.HTMLAttr(`lv-scope="` + f.cid + `"`), nil
 		},
 		"xnew": s.xnew,
+		// slotArg is the value a Slot[T] renders its content with.
+		"slotArg": func(root any) (any, error) {
+			f, err := frameOf(root)
+			if err != nil {
+				return nil, err
+			}
+			if len(f.r.slotArgs) == 0 {
+				return nil, fmt.Errorf("live: a slot's value read outside its Render")
+			}
+			return f.r.slotArgs[len(f.r.slotArgs)-1], nil
+		},
+		"lvSlotEntry": lvSlotEntry,
 		// lvBase renders the component's own template and hands it, as
 		// Children, to the component it embeds, which it returns.
 		"lvBase": func(root any, tag string) (any, error) {
@@ -251,6 +264,9 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 	if ct.attrs >= 0 {
 		sv.Field(ct.attrs).Set(reflect.Zero(sv.Field(ct.attrs).Type()))
 	}
+	for _, as := range ct.argSlots {
+		sv.Field(as.index).Set(reflect.Zero(sv.Field(as.index).Type()))
+	}
 	var passed []string
 	on := map[string]string{}
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -274,6 +290,11 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				return nil, err
 			}
 			sv.Field(ct.slots[strings.TrimPrefix(k, "$slot:")]).SetString(buf.String())
+		case strings.HasPrefix(k, "$aslot:"):
+			inLive := ct.live || len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]
+			if err := s.setArgSlot(sv, ct.argSlots[strings.TrimPrefix(k, "$aslot:")], val.(slotEntry), r, root, dot, inLive); err != nil {
+				return nil, err
+			}
 		case strings.HasPrefix(k, "$extra:"):
 			name := strings.TrimPrefix(k, "$extra:")
 			comp.extra = append(comp.extra, attrKV{name, val})

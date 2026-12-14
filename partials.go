@@ -26,6 +26,7 @@ type partialCall struct{ dot any }
 var rootFuncs = map[string]bool{
 	"xnew": true, "slotDot": true, "liveScope": true, "liveScopeAttr": true,
 	"lvBase": true, "lvC": true, "lvCtx": true, "lvDefer": true, "lvPartial": true, "lvArg": true,
+	"slotArg": true, "lvSlotEntry": true,
 }
 
 const partialVar = "$lvd"

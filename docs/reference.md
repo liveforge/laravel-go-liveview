@@ -304,6 +304,47 @@ var _ = live.Register[Button]() // optional with the live command
   did-you-mean. That covers a tag without its import, an unused import,
   unknown props and slots, and missing required props.
 
+### Slots that take a value
+
+A `live.Slot[T]` field is content the caller writes once and the
+component renders with a value, as many times as it likes. A slice of
+rows holding one is a repeated slot: a table's columns.
+
+```go
+type Table struct {
+	live.Component
+	Rows []Order
+	Cols []Col // <slot:col>
+}
+
+type Col struct {
+	Label string
+	Cell  live.Slot[Order]
+}
+```
+
+```html
+<!-- table.html -->
+<table>
+  <tr>{{range .Cols}}<th>{{.Label}}</th>{{end}}</tr>
+  {{range $row := .Rows}}<tr>{{range $.Cols}}<td>{{.Cell.Render $row}}</td>{{end}}</tr>{{end}}
+</table>
+
+<!-- the caller -->
+<Table :rows=".Orders">
+  <slot:col label="ID" as="$o">#{{$o.ID}}</slot:col>
+  <slot:col label="Total" as="$o">{{$o.Total}}</slot:col>
+</Table>
+```
+
+- `as` names the value (`$it` when left out); the rest of the caller's
+  data reads as in any slot. `$o.Totl` is an error when templates load.
+- A repeated slot is named for its field in the singular (`Cols` is
+  `<slot:col>`); the row's other fields take the tag's attributes
+  (`label`, `:wide=".Wide"`).
+- A lone `Slot[T]` field is a slot of its own name, written once.
+  `Given` reports whether the caller wrote it.
+
 ### Beside the struct
 
 Put each template beside the Go file that declares its struct, in any
