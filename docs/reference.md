@@ -1072,6 +1072,11 @@ into your project.
   Neither overwrites a file.
 - `live build`, `run`, `test`, `vet`, `install` and `list` run the same go
   command with the overlay.
+- `live fmt [paths]` (`laravel live:fmt`) formats the `.html` templates in
+  place, as gofmt does Go: one style, no options. It indents two spaces
+  per element and `{{if}}`/`{{range}}` block, and script and style bodies
+  by their brackets; it never joins or splits lines, and `<pre>` and
+  `<textarea>` keep their text.
 - `live overlay` prints the overlay file, for
   `GOFLAGS=-overlay=$(live overlay)` in scripts and CI.
 - `live clean` removes this project's overlay.

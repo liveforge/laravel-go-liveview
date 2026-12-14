@@ -241,7 +241,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.PageError = pageError
 	}
 	r.Errors(web.Errors{Ignore: p.reported})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, makeCommand{"page"}, &makeComponentCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -467,6 +467,18 @@ func (m *makeComponentCommand) Run(ctx context.Context, c *console.Console) erro
 		args = append(args, "--island="+m.island)
 	}
 	return devtool.Generate(args)
+}
+
+// fmtCommand is laravel live:fmt [paths]: the templates formatted in
+// place, as the live command's live fmt does.
+type fmtCommand struct{}
+
+func (fmtCommand) Name() string { return "live:fmt" }
+
+func (fmtCommand) Description() string { return "Format the live templates (.html) in place" }
+
+func (fmtCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("fmt", c.Args)
 }
 
 // upgradeCommand is laravel live:upgrade [version]: the live modules
