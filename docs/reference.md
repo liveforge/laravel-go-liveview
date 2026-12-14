@@ -1613,6 +1613,10 @@ type Layout struct {
   `Layout() string` method picks its own:
   `func (*Dashboard) Layout() string { return "AdminLayout" }`. A name
   that is no layout fails when the page is routed, with a did-you-mean.
+- A layout in a page's own package, or the nearest package above it,
+  wraps the page: an `AdminLayout` in `handlers/admin` wraps every page
+  under `handlers/admin/` with no `Layout()` method, and the others keep
+  `Config.Layout`.
 - A layout's `Init(ctx)` gets the request's context, so it can read the
   signed-in user (in a go.laravel.com app, `livelaravel.Request(ctx)`).
 - live's scripts go in `<head>` before the layout's own, after an import

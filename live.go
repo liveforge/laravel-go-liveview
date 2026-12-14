@@ -559,6 +559,17 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 func (e *Engine) layoutFor(page any) (*componentType, error) {
 	l, ok := page.(interface{ Layout() string })
 	if !ok {
+		// A layout in the page's package, or the nearest one above it,
+		// wraps the page: admin/ pages get admin/'s layout.
+		t, err := e.templates()
+		if err != nil {
+			return nil, err
+		}
+		if ct := layoutByFolder(reflect.TypeOf(page), func(tag string) bool { return t.Lookup("x-"+tag) != nil }); ct != nil && ct != e.layout {
+			if e.layout == nil || len(ct.typ.PkgPath()) > len(e.layout.typ.PkgPath()) {
+				return ct, nil
+			}
+		}
 		if e.layoutErr != nil {
 			return nil, fmt.Errorf("live: page %s: %s, or give the page a Layout() string method", typeLabel(reflect.TypeOf(page)), strings.TrimPrefix(e.layoutErr.Error(), "live: "))
 		}
@@ -675,6 +686,40 @@ func layoutOf(what, name string, has func(tag string) bool) (*componentType, err
 		return nil, fmt.Errorf("live: the layout %s has no template: add %s.html", name, strings.ReplaceAll(ct.tag, "-", "_"))
 	}
 	return ct, nil
+}
+
+// layoutByFolder is the layout whose package is the page type's or the
+// nearest above it; nil when none is, or two share the nearest.
+func layoutByFolder(page reflect.Type, has func(tag string) bool) *componentType {
+	for page.Kind() == reflect.Pointer {
+		page = page.Elem()
+	}
+	pkg := page.PkgPath()
+	wrapped := map[string]bool{}
+	comps := registered()
+	for _, c := range comps {
+		if c.base != nil {
+			wrapped[c.base.tag] = true
+		}
+	}
+	var best *componentType
+	tie := false
+	for _, c := range comps {
+		lp := c.typ.PkgPath()
+		if !c.layout || wrapped[c.tag] || !has(c.tag) || lp == "" || pkg != lp && !strings.HasPrefix(pkg, lp+"/") {
+			continue
+		}
+		switch {
+		case best == nil || len(lp) > len(best.typ.PkgPath()):
+			best, tie = c, false
+		case len(lp) == len(best.typ.PkgPath()):
+			tie = true
+		}
+	}
+	if tie {
+		return nil
+	}
+	return best
 }
 
 var defaultLayout = template.Must(template.New("layout").Parse(`<!doctype html>
