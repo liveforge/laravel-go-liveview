@@ -122,6 +122,8 @@ var setupScope = []struct{ name, detail, doc, example string }{
 		"el.addEventListener(\"change\", (e) => push(\"Select\", { id: e.target.value }));"},
 	{"call", "call(event, args)", "Sends an event like push, and resolves with {ok, errors, error} once its reply is applied: a form's failing fields, or the event's error.",
 		"const { ok, errors } = await call(\"Save\", { name: input.value });"},
+	{"set", "set(prop, value)", "Writes a live.State prop where its owner holds it, which draws again: a dialog's set(\"open\", false) closes it in the page that opened it.",
+		"el.addEventListener(\"cancel\", () => set(\"open\", false));"},
 }
 
 // scopeDoc is the markdown of a setup name: what it is and an example.
@@ -421,6 +423,8 @@ export interface SetupContext<P, E extends Element = HTMLElement, Ev extends str
   /** Sends an event, like @click: push("Select", { id }). */
   push(event: Ev, args?: Record<string, unknown>): void;
   call(event: Ev, args?: Record<string, unknown>): Promise<{ ok: boolean; errors: Record<string, string[]>; error: string | null }>;
+  /** Writes a live.State prop where its owner holds it: set("open", false). */
+  set<K extends keyof P & string>(prop: K, value: P[K]): void;
 }
 `
 

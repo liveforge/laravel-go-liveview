@@ -111,6 +111,7 @@ type componentType struct {
 	argSlots map[string]*argSlot // slots that take a value (Slot[T]), by name
 	attrs    int                 // Attrs field index, or -1
 	defaults []func(v reflect.Value) error
+	show     string // the State prop tagged show: drawn only while true
 }
 
 type propField struct {
@@ -203,7 +204,7 @@ func describe(t reflect.Type) (*componentType, error) {
 			continue // not a prop: state, or kept in the address
 		}
 		name, opts, _ := strings.Cut(tag, ",")
-		if name == "" || name == "required" || name == "default" || name == "client" {
+		if name == "" || name == "required" || name == "default" || name == "client" || name == "show" {
 			if name != "" {
 				opts = name + "," + opts
 			}
@@ -224,6 +225,15 @@ func describe(t reflect.Type) (*componentType, error) {
 		case attrsT:
 			ct.attrs = i
 			continue
+		}
+		if hasTagOption(opts, "show") {
+			if !isState(f.Type) || f.Type != reflect.TypeFor[State[bool]]() {
+				return nil, fmt.Errorf("live: %s.%s: show is for a live.State[bool]", t.Name(), f.Name)
+			}
+			if ct.show != "" {
+				return nil, fmt.Errorf("live: %s: one State is tagged show; %s is the second", t.Name(), f.Name)
+			}
+			ct.show = name
 		}
 		ct.props[name] = propField{index: i, required: hasTagOption(opts, "required"), typ: f.Type}
 		ct.order = append(ct.order, name)

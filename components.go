@@ -405,6 +405,11 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			}
 		}
 	}
+	snames := stateNamesOf(comps)
+	for n := range fo.stateNames {
+		snames[n] = true
+	}
+	passState(t, snames)
 	lazy, slotNames := lazySlots(t, comps)
 	set.lazy = lazy
 	if len(slotNames) > 0 {
@@ -1058,6 +1063,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	seen := map[string]bool{}
 	var args []string
 	hasKey := false
+	showExpr := ""
 	if c.inSlot > 0 && hasEventAttr(tag) {
 		args = append(args, strconv.Quote("$extra:lv-scope"), "(liveScope $)")
 	}
@@ -1079,6 +1085,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		}
 		if p, isProp := ct.props[key]; isProp {
 			seen[key] = true
+			if key == ct.show {
+				showExpr = expr
+			}
 			if !dynamic && a.hasValue && !strings.Contains(a.value, "{{") {
 				if _, err := convert(p.typ, a.value); err != nil {
 					return "", fmt.Errorf("%s:%d: <%s %s=%q>: %v", c.file, ln, tag.name, key, a.value, err)
@@ -1126,7 +1135,12 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	args = append(args, on...)
 	c.n++
 	site := fmt.Sprintf("%s:%d", c.file, c.n)
-	return `{{template "x-` + name + `" (xnew $ . "` + name + `" ` + strconv.Quote(site) + ` ` + strings.Join(args, " ") + `)}}`, nil
+	call := `{{template "x-` + name + `" (xnew $ . "` + name + `" ` + strconv.Quote(site) + ` ` + strings.Join(args, " ") + `)}}`
+	if showExpr != "" {
+		// Its show State: drawn, and mounted, only while true.
+		call = `{{if lvShown ` + showExpr + `}}` + call + `{{end}}`
+	}
+	return call, nil
 }
 
 func cmpOr(a, b string) string {

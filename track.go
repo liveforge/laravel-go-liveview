@@ -89,6 +89,8 @@ var pure = map[string]bool{
 	"liveScope": true, "liveScopeAttr": true,
 	// A component's props for its script: read from the component alone.
 	"lvProps": true,
+	// Whether a component with a show State is drawn: its argument's value.
+	"lvShown": true,
 }
 
 // reads walks a part's nodes for what it reads. ok is false when the part
@@ -207,7 +209,7 @@ func (rd *reader) pipe(p *parse.PipeNode, dot bool) {
 		return
 	}
 	for _, c := range p.Cmds {
-		if rd.deferRead(c, dot) {
+		if rd.deferRead(c, dot) || rd.stateRead(c, dot) {
 			continue
 		}
 		for _, a := range c.Args {
@@ -220,6 +222,20 @@ func (rd *reader) pipe(p *parse.PipeNode, dot bool) {
 		}
 		rd.declared[v.Ident[0]] = true
 	}
+}
+
+// stateRead reads passState's lvState x "Name" as the read x.Name it
+// stands for: the State, whose value is hashed through it.
+func (rd *reader) stateRead(c *parse.CommandNode, dot bool) bool {
+	if len(c.Args) != 3 {
+		return false
+	}
+	id, ok := c.Args[0].(*parse.IdentifierNode)
+	name, ok2 := c.Args[2].(*parse.StringNode)
+	if !ok || !ok2 || id.Ident != "lvState" {
+		return false
+	}
+	return rd.readAt(c.Args[1], []string{name.Text}, dot)
 }
 
 // deferRead reads passDefer's lvDefer $ x "Name" as the read x.Name it
