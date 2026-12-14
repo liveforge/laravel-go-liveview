@@ -53,7 +53,7 @@ func (s Slot[T]) Render(v T) (template.HTML, error) {
 func (s Slot[T]) Given() bool { return s.fn != nil }
 
 func (s *Slot[T]) setSlot(fn func(any) (template.HTML, error)) { s.fn = fn }
-func (Slot[T]) slotValue() reflect.Type                         { return reflect.TypeFor[T]() }
+func (Slot[T]) slotValue() reflect.Type                        { return reflect.TypeFor[T]() }
 
 type valueSlot interface {
 	setSlot(fn func(any) (template.HTML, error))

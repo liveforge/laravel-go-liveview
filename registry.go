@@ -107,9 +107,9 @@ type componentType struct {
 	baseIdx  int
 	props    map[string]propField // by attribute name
 	order    []string
-	slots    map[string]int // slot name ("" default) -> field index
+	slots    map[string]int      // slot name ("" default) -> field index
 	argSlots map[string]*argSlot // slots that take a value (Slot[T]), by name
-	attrs    int            // Attrs field index, or -1
+	attrs    int                 // Attrs field index, or -1
 	defaults []func(v reflect.Value) error
 }
 
