@@ -4,16 +4,29 @@
   "description": "Client, island adapters and Vite plugin for laravel-go-liveview.",
   "type": "module",
   "repository": "https://github.com/paulmanoni/laravel-go-liveview",
-  "files": ["client/"],
+  "files": [
+    "client/"
+  ],
   "exports": {
-    "./vite": "./client/vite.js",
-    "./react": "./client/react.js",
-    "./vue": "./client/vue.js"
+    "./vite": {
+      "types": "./client/vite.d.ts",
+      "default": "./client/vite.js"
+    },
+    "./react": {
+      "types": "./client/react.d.ts",
+      "default": "./client/react.js"
+    },
+    "./vue": {
+      "types": "./client/vue.d.ts",
+      "default": "./client/vue.js"
+    }
   },
   "peerDependencies": {
     "vite": ">=5"
   },
   "peerDependenciesMeta": {
-    "vite": { "optional": true }
+    "vite": {
+      "optional": true
+    }
   }
 }
