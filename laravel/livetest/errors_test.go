@@ -85,7 +85,8 @@ func TestErrorsInDebug(t *testing.T) {
 	}
 
 	page.Call("Crash").AssertStatus(500).AssertError("kaboom")
-	page.ErrorPage().AssertInternalServerError().AssertSee("kaboom").AssertSee("errors_test.go")
+	page.ErrorPage().AssertInternalServerError().AssertSee("kaboom").AssertSee("errors_test.go").
+		AssertSee("Panic location").AssertSeeHTML(`aria-current="true"><span class="line-number">27</span>`)
 
 	page.Call("Forbid").AssertStatus(403)
 	page.ErrorPage().AssertForbidden()
@@ -95,7 +96,11 @@ func TestErrorsInDebug(t *testing.T) {
 	client.Get("/missing").AssertNotFound()
 	client.Get("/broken").AssertInternalServerError().
 		AssertSee("converting NULL to string is unsupported").
-		AssertSee("(*Broken).Mount").AssertSee("errors_test.go").AssertDontSee("livelaravel.go")
+		AssertSee("(*Broken).Mount").AssertSee("errors_test.go").AssertDontSee("livelaravel.go").
+		// The source around the app's method, as the framework shows a
+		// handler's, under the error's own type.
+		AssertSee("Caller location").AssertSeeHTML(`aria-current="true"><span class="line-number">41</span>`).
+		AssertSee("*errors.errorString").AssertDontSee("liveError")
 }
 
 func TestErrorsInProduction(t *testing.T) {
