@@ -132,6 +132,31 @@ type Search struct {
 }
 ```
 
+### Middleware
+
+Code that runs around every event (audit, timing, authorization) is
+middleware, as in net/http:
+
+```go
+func audit(next live.HandlerFunc) live.HandlerFunc {
+	return func(ctx context.Context, e live.Event) error {
+		start := time.Now()
+		err := next(ctx, e)
+		slog.Info("live event", "handler", e.Name, "took", time.Since(start), "err", err)
+		return err
+	}
+}
+
+lv, _ := live.New(live.Config{Middleware: []func(live.HandlerFunc) live.HandlerFunc{audit}})
+```
+
+- `live.Event` has the `Page`, the `Target` whose handler runs (the page
+  or a live component), the handler's `Name` and its `Args`. Bound fields
+  arrive as `$set`, as-you-type checks as `$validate`.
+- Returning an error without calling `next` refuses the event; the
+  browser shows it as a failed handler. The first middleware is the
+  outermost.
+
 ### Forms
 
 A handler whose argument has a `Rules()` method, the form a framework
@@ -1027,6 +1052,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `Go` | a goroutine (livelaravel: `laravel.Background`) | runs work the engine starts in the background, such as `Connected` |
 | `Inject` | none (livelaravel: `Services`) | fills a page's or component's dependencies before `Mount`/`Init` and on each callback |
 | `Bus` | this process only | a `live.Bus` that carries `Publish` to the app's other servers (`livelaravel.RedisBus`) |
+| `Middleware` | none | `func(live.HandlerFunc) live.HandlerFunc` wrappers around every event (see [Middleware](#middleware)) |
 
 ## Event options
 

@@ -182,6 +182,18 @@ type Config struct {
 	// Bus carries Publish between the app's processes, so a page on one
 	// server hears what another publishes. Nil: this process only.
 	Bus Bus
+
+	// Middleware wraps every event's handler, the first outermost, as
+	// net/http middleware does: audit, time, authorize. Returning an
+	// error fails the event as the handler's would.
+	//
+	//	func audit(next live.HandlerFunc) live.HandlerFunc {
+	//		return func(ctx context.Context, e live.Event) error {
+	//			slog.Info("event", "name", e.Name)
+	//			return next(ctx, e)
+	//		}
+	//	}
+	Middleware []func(HandlerFunc) HandlerFunc
 }
 
 // LayoutData is what the layout template receives.

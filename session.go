@@ -248,28 +248,43 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 		target = entry.inst.Interface()
 		ctx = context.WithValue(ctx, componentKey{}, path)
 	}
-	var err error
 	var shown map[string][]string // a form's errors, for the browser
 	valid := false
-	switch name {
-	case SetEvent:
-		field, _ := args["field"].(string)
-		err = setField(target, field, args["value"])
-	case uploadEvent:
-		err = s.applyUpload(ctx, target)
-	case ValidateEvent:
-		shown, err = s.validateField(ctx, target, args)
-		valid = err == nil && len(shown) == 0
-	default:
-		err = s.call(ctx, target, name, args)
-		if fe := s.e.fieldErrors(err); fe != nil {
-			s.setErrors(name, fe)
-			shown, err = fe, nil
-		} else if err == nil && s.errs[name] != nil {
-			s.setErrors(name, nil)
-			valid = true
+	run := func(ctx context.Context, ev Event) (err error) {
+		target, name, args := ev.Target, ev.Name, ev.Args
+		switch name {
+		case SetEvent:
+			field, _ := args["field"].(string)
+			err = setField(target, field, args["value"])
+		case uploadEvent:
+			err = s.applyUpload(ctx, target)
+		case ValidateEvent:
+			shown, err = s.validateField(ctx, target, args)
+			valid = err == nil && len(shown) == 0
+		default:
+			err = s.call(ctx, target, name, args)
+			if fe := s.e.fieldErrors(err); fe != nil {
+				s.setErrors(name, fe)
+				shown, err = fe, nil
+			} else if err == nil && s.errs[name] != nil {
+				s.setErrors(name, nil)
+				valid = true
+			}
+		}
+		return err
+	}
+	h := run
+	if mw := s.e.cfg.Middleware; len(mw) > 0 {
+		h = func(ctx context.Context, ev Event) (err error) {
+			defer func() {
+				if r := recover(); r != nil {
+					err = recovered("live: middleware panicked on %s: %v", ev.Name, r)
+				}
+			}()
+			return chain(run, mw)(ctx, ev)
 		}
 	}
+	err := h(ctx, Event{Page: s.page, Target: target, Name: name, Args: args})
 	if err != nil {
 		return s.fail(ctx, err, s.js)
 	}
