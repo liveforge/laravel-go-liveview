@@ -224,6 +224,15 @@ route's `r.Validate` and working without JavaScript:
   `lv-success` handler, or, without one, follows the route's redirect.
 - It needs a `route` function (livelaravel has one). `lv-action` on
   another tag, or a value that isn't a route's name, fails at load.
+- A select whose options follow another field binds that field; the
+  form still posts both:
+
+  ```html
+  <select name="country" bind:value="Country">…</select>
+  <select name="city">{{range .Cities}}<option>{{.}}</option>{{end}}</select>
+  ```
+
+  with ``Country string `live:"client"` `` and a `Cities()` method on the page.
 
 ### Rows
 

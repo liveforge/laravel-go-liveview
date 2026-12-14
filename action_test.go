@@ -87,3 +87,36 @@ func TestFormActionMistakes(t *testing.T) {
 		t.Errorf("no route: err = %v", err)
 	}
 }
+
+type addressPage struct {
+	Country string `live:"client"`
+}
+
+func (p *addressPage) Template() string { return "action_page" }
+func (p *addressPage) Cities() []string {
+	return map[string][]string{"ke": {"Nairobi", "Mombasa"}, "tz": {"Arusha"}}[p.Country]
+}
+
+// A dependent select in an lv-action form: the first is bound, the
+// second lists what it allows; both post with the form.
+func TestDependentSelect(t *testing.T) {
+	e, err := actionEngine(t, `<form lv-action="addresses.store"><select name="country" bind:value="Country"><option value="ke">Kenya</option><option value="tz">Tanzania</option></select>`+
+		`<select name="city">{{range .Cities}}<option>{{.}}</option>{{end}}</select></form>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &addressPage{Country: "ke"})
+	if _, err := s.renderRoot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b := newBrowser()
+	b.apply(t, s.Render().Trees)
+	p := s.Event(context.Background(), SetEvent, map[string]any{"field": "Country", "value": "tz"})
+	if p.Error != "" {
+		t.Fatal(p.Error)
+	}
+	b.apply(t, p.Trees)
+	if h := b.html("c0"); !strings.Contains(h, `<select name="city"><option>Arusha</option></select>`) {
+		t.Fatalf("cities: %s", h)
+	}
+}
