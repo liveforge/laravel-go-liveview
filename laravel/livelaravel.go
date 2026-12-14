@@ -240,7 +240,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.PageError == nil {
 		p.cfg.PageError = pageError
 	}
-	r.Errors(web.Errors{Ignore: p.reported})
+	r.Errors(web.Errors{Ignore: p.reported, Respond: debugSource})
 	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
