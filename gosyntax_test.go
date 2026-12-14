@@ -246,3 +246,36 @@ func TestADevEngineStartsWithABrokenTemplate(t *testing.T) {
 		t.Fatalf("after the fix: %v %s", err, out)
 	}
 }
+
+type GsModal struct {
+	Component
+	Size  string
+	Title string
+}
+
+func (m *GsModal) Width() string { return "w-" + m.Size }
+
+var _ = Register[GsModal]()
+
+type gsModalPage struct{}
+
+func (gsModalPage) Template() string { return "gs_modal_page" }
+
+// A component with a script has its root tag's attributes moved into
+// one action as it loads; Go syntax in them is read first.
+func TestGoSyntaxOnAScriptedComponentsRoot(t *testing.T) {
+	e, err := New(Config{Templates: fstest.MapFS{
+		"components/gs_modal.html": {Data: []byte("<dialog\n  class=\"modal {{ Width() }} {{ Size == \"lg\" ? \"big\" : \"small\" }}\"\n  data-title=\"{{ Title }}\"\n>{{ Title }}</dialog>\n<script>\n  const shared = 1;\n</script>\n")},
+		"gs_modal_page.html":       {Data: []byte(`<script setup>import GsModal from "./components/gs_modal"</script><main><GsModal size="lg" title="Hi" /></main>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	html, err := e.render(&gsModalPage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, `class="modal w-lg big"`) || !strings.Contains(html, `data-title="Hi"`) {
+		t.Fatalf("root attributes: %s", html)
+	}
+}
