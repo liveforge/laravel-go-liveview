@@ -78,6 +78,13 @@ type Config struct {
 	// win over PureFuncs and ContextFuncs of the same name.
 	ContextFuncs func(ctx context.Context) template.FuncMap
 
+	// Choices are the strings a template function's argument takes, for
+	// the editor: "icon" names its first argument's, "badge:2" its
+	// second's. With Dev the engine writes them to .live/choices.json at
+	// the module's root, where live lsp completes them inside the
+	// string: {{ icon("del…") }}.
+	Choices map[string]func() []string
+
 	// Layout names the component that wraps a page on its first render,
 	// like "AppLayout": one embedding live.Layout. Empty uses the one
 	// component that does, else a minimal built-in document. The page is
@@ -339,6 +346,9 @@ func New(cfg Config) (*Engine, error) {
 		return nil, err
 	}
 	e.tmpl = t
+	if cfg.Dev && len(cfg.Choices) > 0 {
+		writeChoices(cfg.Choices)
+	}
 	go e.sweep()
 	return e, nil
 }

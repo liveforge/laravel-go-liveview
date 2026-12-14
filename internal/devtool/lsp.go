@@ -326,6 +326,9 @@ func (s *lsp) completion(p docPos) any {
 	if ts, ok := s.templateNameCompletion(p.TextDocument.URI, text, off); ok {
 		return ts
 	}
+	if cs, ok := s.choiceCompletion(text, off); ok {
+		return cs
+	}
 	if ms, ok := s.helperMemberCompletion(text, off); ok {
 		return ms
 	}

@@ -381,7 +381,13 @@ template's are:
   Go syntax as it does the template language: a bare name as the
   struct's field or method, `row.` as the loop element's, the variables
   in scope, and a call's signature (`CanEdit(` shows `r crud.Row`),
-  in actions, `:prop` values and an event's arguments.
+  in actions, `:prop` values and an event's arguments. The app's own
+  functions (`template.FuncMap{"icon": components.Icon}`) complete and
+  hover too, and `Config.Choices` gives the strings an argument takes,
+  completed inside the string: `Choices: map[string]func() []string{"icon":
+  components.IconNames}` offers the icon names in `icon("…")`. With
+  `Config.Dev` the engine writes them to `.live/choices.json`, so they
+  appear once the app has run in development.
 - **Not supported:** function literals, composite literals, type
   assertions and assignments to fields. Compute those in Go, in a method.
 
