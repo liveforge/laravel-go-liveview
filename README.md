@@ -289,6 +289,14 @@ laravel.Options{Packages: []laravel.Package{livelaravel.New()}} // bootstrap/app
 livelaravel.Live("/counter", &live.Counter{})                     // routes/web.go
 ```
 
+`laravel live:init` does the rest of the setup in an Inertia app, and can
+run again safely: the `laravel-go-liveview` npm package at the Go
+module's version, the Vite plugin and a `resources/js/live.ts` entry in
+`vite.config`, `.air.toml` (live templates are read from disk in
+development, so saving one doesn't rebuild; a short `kill_delay`) and
+`.gitignore`. It checks the Go registration and the layout's
+`{{vite …}}` and prints the lines to add when they're missing.
+
 Pages, layouts and components keep their `.html` beside their `.go`
 struct (see [Beside the struct](#beside-the-struct)). `resources/views`
 holds what isn't a component, such as the document the framework's views

@@ -241,7 +241,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.PageError = pageError
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -513,6 +513,21 @@ func (upgradeCommand) Arguments() []laravel.Argument {
 
 func (upgradeCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("upgrade", c.Args)
+}
+
+// initCommand is laravel live:init: the app's setup for live pages,
+// once: the npm package, the Vite plugin and entry, air's rebuilds and
+// .gitignore, and what to add to the Go code and the layout.
+type initCommand struct{}
+
+func (initCommand) Name() string { return "live:init" }
+
+func (initCommand) Description() string {
+	return "Set up live pages: npm package, Vite plugin and entry, air.toml and .gitignore (safe to run again)"
+}
+
+func (initCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("init", c.Args)
 }
 
 // buildCommand is laravel live:build: go build with every component

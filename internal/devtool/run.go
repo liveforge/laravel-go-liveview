@@ -12,7 +12,7 @@ import (
 )
 
 // Usage is the command line Run accepts.
-const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [go args]"
+const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] | init [go args]"
 
 // ErrUsage is returned for an unknown command.
 var ErrUsage = errors.New("usage: " + Usage)
@@ -63,6 +63,12 @@ func Run(cmd string, args []string) error {
 		return dev(ov, args)
 	case "upgrade":
 		return upgrade(ov, args)
+	case "init":
+		out, err := quiet(root, privateEnv(), "go", "list", "-m", "-f", "{{.Version}}", modPath)
+		if err != nil || strings.TrimSpace(out) == "" {
+			return fmt.Errorf("live:init: the module doesn't require %s yet: go get %s/laravel first", modPath, modPath)
+		}
+		return initApp(root, gitRef(strings.TrimSpace(out)), true, os.Stdout)
 	case "build", "run", "test", "vet", "install", "list":
 		if _, err := ov.refresh(); err != nil {
 			return err
