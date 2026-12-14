@@ -454,6 +454,33 @@ while they show:
 - `<Teleport>` without `to` is a load-time error. Before the browser
   script runs, the children show in place.
 
+### Dialogs and confirms
+
+A `<dialog>` opens and closes in the browser, with no flag on the
+server and no round trip: `js.open` shows it modal, Escape or
+`js.close` closes it, and patches keep it as it is. A handler closes it
+with `live.Push(ctx, js.Close("#edit"))`.
+
+```html
+<button @click="js.open('#edit')">Edit</button>
+<dialog id="edit"><form @submit="Save">…</form></dialog>
+```
+
+`live.Confirm` asks before a handler runs, again holding no state:
+
+```go
+func (p *Users) Remove(ctx context.Context, id int) error {
+	return live.Confirm(ctx, live.Ask{Title: "Remove user", Text: "They lose access at once.", Label: "Remove"}, "RemoveNow", id)
+}
+```
+
+- The question shows in a `<dialog class="lv-confirm">` to restyle;
+  `RemoveNow(ctx, id)` runs once the visitor confirms.
+- `lv-confirm="Remove {{.Name}}?"` on an element with an event asks
+  first in the template (`lv-confirm-label` names the button).
+- A dialog rendered with `open` opens: a flag still works where the
+  server decides.
+
 ### Beside the struct
 
 Put each template beside the Go file that declares its struct, in any
@@ -1040,7 +1067,8 @@ func TestLevels(t *testing.T) {
   `@submit`), `Set(field, value)` (as `bind:value`),
   `Upload(field, webtest.FakeImage(...))` (as `bind:file`), and
   `Receive()` for what the server sends on its own, such as a
-  `Publish`. `Component(cid)` aims them at a live component.
+  `Publish`. `Component(cid)`, or `Find(sel).Component()`, aims them
+  at a live component. `Confirm()` answers yes to a `live.Confirm`.
 - Assertions read the page the browser would show: `AssertSee`,
   `AssertDontSee`, `AssertInvalid`, `AssertValid`, `AssertOK`,
   `AssertError`, `AssertStatus`, `AssertRedirect`, `AssertPushed` and

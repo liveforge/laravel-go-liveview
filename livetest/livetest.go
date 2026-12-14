@@ -183,6 +183,26 @@ func State[T any](page *Page) T {
 	return t
 }
 
+// Confirm answers yes to the question the last action asked with
+// live.Confirm, sending its handler as the browser does once confirmed.
+// It fails the test when the last action asked nothing.
+func (p *Page) Confirm() *Page {
+	p.t.Helper()
+	for _, c := range p.last.JS {
+		if c.Op != "confirm" {
+			continue
+		}
+		a, _ := c.Arg.(map[string]any)
+		cid, _ := a["c"].(string)
+		name, _ := a["name"].(string)
+		args, _ := a["args"].([]any)
+		q := &Page{state: p.state, c: cid}
+		return q.event(name, map[string]any{"$args": args})
+	}
+	p.t.Fatalf("livetest: the last action asked nothing to confirm")
+	return p
+}
+
 // Call runs handler with args by position, as @click="Delete(.ID)" does.
 func (p *Page) Call(handler string, args ...any) *Page {
 	p.t.Helper()

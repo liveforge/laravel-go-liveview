@@ -138,3 +138,32 @@ func TestWiringFailures(t *testing.T) {
 		}
 	}
 }
+
+type confirmList struct{ Rows []row }
+
+func (p *confirmList) Template() string { return "confirm_list" }
+func (p *confirmList) Delete(ctx context.Context, id int) error {
+	return live.Confirm(ctx, live.Ask{Text: "Delete it?"}, "DeleteNow", id)
+}
+func (p *confirmList) DeleteNow(ctx context.Context, id int) error {
+	p.Rows = p.Rows[:0]
+	return nil
+}
+
+func TestConfirmAndComponent(t *testing.T) {
+	e, err := live.New(live.Config{Templates: fstest.MapFS{
+		"confirm_list.html": {Data: []byte(`<ul>{{range .Rows}}<li id="row-{{.ID}}">{{.Name}} <button @click="Delete(.ID)">x</button></li>{{end}}</ul>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", e.Page(func() any { return &confirmList{Rows: []row{{1, "pens"}}} }))
+	mux.Handle("/_live/", e.Runtime())
+	page := livetest.New(t, mux).Visit("/")
+	page.Find("#row-1 button").Click().AssertOK().AssertPushed("confirm").AssertSee("pens")
+	page.Confirm().AssertOK().AssertDontSee("pens")
+	if q := page.Find("ul").Component(); livetest.State[*confirmList](q).Rows == nil {
+		t.Fatal("the page's state")
+	}
+}

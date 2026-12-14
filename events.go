@@ -47,6 +47,7 @@ var jsOps = map[string]struct{ op, args string }{
 	"dispatch": {"dispatch", "ta"}, "text": {"text", "ta"},
 	"set": {"set_attr", "taa"}, "setAttr": {"set_attr", "taa"}, "removeAttr": {"remove_attr", "ta"}, "toggleAttr": {"toggle_attr", "ta"},
 	"navigate": {"navigate", "a"}, "patch": {"patch", "a"},
+	"open": {"open", "t"}, "close": {"close", "t"},
 }
 
 var keyMods = map[string]bool{

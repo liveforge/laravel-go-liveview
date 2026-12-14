@@ -477,7 +477,7 @@
         if (el.lvOnce && el.lvOnce[type]) return;
         (el.lvOnce = el.lvOnce || {})[type] = true;
       }
-      const fire = () => {
+      let fire = () => {
         const js = el.getAttribute("lv-" + type + "-js");
         if (js) JSON.parse(js).forEach((cmd) => run(root, cmd));
         const name = el.getAttribute("lv-" + type);
@@ -501,6 +501,11 @@
         el.classList.add("lv-busy");
         loading(root);
       };
+      const ask = el.getAttribute("lv-confirm");
+      if (ask !== null) {
+        const sure = fire;
+        fire = () => confirmDialog({ text: ask, label: el.getAttribute("lv-confirm-label") || "" }).then((ok) => ok && sure());
+      }
       const timed = mods.find((m) => m.startsWith("debounce:") || m.startsWith("throttle:"));
       if (!timed) return fire();
       const [kind, ms] = timed.split(":");
@@ -789,6 +794,8 @@
       ":where(.lv-error-page){position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.5);display:flex;padding:2rem}" +
       ":where(.lv-error-page iframe){flex:1;border:0;border-radius:.5rem;background:#fff}" +
       ":where(.lv-error-page button){all:unset;position:absolute;top:.5rem;right:.75rem;color:#fff;font:24px/1 system-ui,sans-serif;cursor:pointer}" +
+      ":where(.lv-confirm){border:0;border-radius:.5rem;padding:1.25rem;max-width:min(28rem,calc(100vw - 2rem));font:14px/1.4 system-ui,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,.2)}" +
+      ":where(.lv-confirm h2){margin:0 0 .5rem;font-size:16px}:where(.lv-confirm div){display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}" +
       ":where(.lv-offline-banner){position:fixed;z-index:2147483646;top:0;left:50%;transform:translateX(-50%);padding:.375rem .875rem;border-radius:0 0 .5rem .5rem;background:#b45309;color:#fff;font:13px/1.4 system-ui,sans-serif}";
     (document.head || document.documentElement).appendChild(style);
   }
@@ -814,6 +821,42 @@
     el.append(span, close);
     box.appendChild(el);
     setTimeout(() => el.remove(), 6000);
+  }
+
+  // confirmDialog asks a yes-or-no question in a modal <dialog
+  // class="lv-confirm"> (title, text, a cancel and a confirm button,
+  // restyled as plain elements); it resolves true when confirmed.
+  function confirmDialog({ title, text, label }) {
+    errorStyles();
+    return new Promise((resolve) => {
+      const d = document.createElement("dialog");
+      d.className = "lv-confirm";
+      if (title) {
+        const h = document.createElement("h2");
+        h.textContent = title;
+        d.appendChild(h);
+      }
+      const p = document.createElement("p");
+      p.textContent = text || "Are you sure?";
+      const no = document.createElement("button");
+      no.type = "button";
+      no.textContent = "Cancel";
+      no.value = "";
+      const yes = document.createElement("button");
+      yes.type = "button";
+      yes.className = "lv-confirm-ok";
+      yes.textContent = label || "OK";
+      const row = document.createElement("div");
+      row.append(no, yes);
+      d.append(p, row);
+      let ok = false;
+      no.onclick = () => d.close();
+      yes.onclick = () => { ok = true; d.close(); };
+      d.addEventListener("close", () => { d.remove(); resolve(ok); });
+      document.body.appendChild(d);
+      d.showModal();
+      yes.focus();
+    });
   }
 
   // errorPage opens src, or html when src is null, over the page.
@@ -1563,6 +1606,10 @@
 
   function run(root, cmd) {
     if (cmd.op === "event") return heard(root, cmd);
+    if (cmd.op === "confirm") {
+      const a = cmd.arg || {};
+      return void confirmDialog(a).then((ok) => ok && root.lvSend({ t: "event", c: a.c || "", name: a.name, args: { $args: a.args || [] } }));
+    }
     // A live:"url" field changed: the address follows, in place.
     if (cmd.op === "url") return history.replaceState(Object.assign({}, history.state, { lv: true }), "", cmd.arg);
     const targets = cmd.target ? all(root, cmd.target) : [root];
@@ -1572,6 +1619,8 @@
         case "hide": show(el, false, cmd.arg); break;
         case "toggle": show(el, el.hidden, cmd.arg); break;
         case "focus": el.focus(); break;
+        case "open": if (el.showModal && !el.open) el.showModal(); break;
+        case "close": if (el.close && el.open) el.close(); break;
         case "focus_first": { const f = focusables(el)[0]; if (f) f.focus(); break; }
         case "add_class": el.classList.add(cmd.arg); break;
         case "remove_class": el.classList.remove(cmd.arg); break;
@@ -1963,6 +2012,12 @@
       for (const [name] of server) if (!to.hasAttribute(name)) from.removeAttribute(name);
       for (const a of to.attributes) if (server.get(a.name) !== a.value) from.setAttribute(a.name, a.value);
       from.lvServerAttrs = new Map([...to.attributes].map((a) => [a.name, a.value]));
+    } else if (from.tagName === "DIALOG") {
+      // Open or closed is the browser's (js.open, Escape), unless the
+      // server renders the dialog open.
+      for (const a of Array.from(from.attributes)) if (a.name !== "open" && !to.hasAttribute(a.name)) from.removeAttribute(a.name);
+      for (const a of to.attributes) if (a.name !== "open" && from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+      if (to.hasAttribute("open") && !from.open) from.isConnected ? from.showModal() : from.setAttribute("open", "");
     } else {
       for (const a of Array.from(from.attributes)) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
       for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);

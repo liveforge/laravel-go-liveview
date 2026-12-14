@@ -63,6 +63,13 @@ func (e *Element) page() *Page {
 	return e.p
 }
 
+// Component is the page acting on the live component the element is in,
+// as an event from the element would: page.Find("#users").Component().
+func (e *Element) Component() *Page {
+	e.t.Helper()
+	return e.page().inScope(e.n)
+}
+
 // Click clicks the element: the @click on it or on its nearest
 // ancestor that has one runs, or, for a submit button, its form's
 // @submit. It fails the test when nothing would happen.
