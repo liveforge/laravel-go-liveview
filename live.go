@@ -178,6 +178,10 @@ type Config struct {
 	// Inject fills a page's or component's dependencies from ctx: before
 	// Mount and Init, and again at the start of every callback.
 	Inject func(ctx context.Context, v any)
+
+	// Bus carries Publish between the app's processes, so a page on one
+	// server hears what another publishes. Nil: this process only.
+	Bus Bus
 }
 
 // LayoutData is what the layout template receives.
@@ -257,6 +261,9 @@ func New(cfg Config) (*Engine, error) {
 	cfg.Prefix = strings.TrimSuffix(cfg.Prefix, "/")
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = time.Minute
+	}
+	if cfg.Bus != nil {
+		setBus(cfg.Bus)
 	}
 	e := &Engine{cfg: cfg, colocated: len(colocatedPackages()) > 0}
 	t, err := e.parse()

@@ -523,8 +523,18 @@ live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})
   authorization.
 - A page listening from an event handler opens the event stream; one
   listening from `Connected` already has it.
-- Messages reach the sessions of this process. Several app servers need a
-  shared bus (not built in yet).
+- Messages reach the sessions of this process. With several app
+  servers, set `Config.Bus` and they reach every server:
+
+  ```go
+  livelaravel.New(livelaravel.Config{Bus: livelaravel.RedisBus(rdb)})
+  ```
+
+  A `live.Bus` is two methods (`Publish`, `Subscribe`), so any pub/sub
+  can carry it. Messages cross as JSON and are decoded into the
+  listener's type; the publishing server delivers its own as the value
+  it was given. A listener on an interface type hears its own server's
+  messages only.
 
 ## Islands
 
@@ -876,6 +886,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `Within` | none (livelaravel: the page's route) | runs each callback after the first render inside a request to the page's address; returns where to send the browser when that request answers instead |
 | `Go` | a goroutine (livelaravel: `laravel.Background`) | runs work the engine starts in the background, such as `Connected` |
 | `Inject` | none (livelaravel: `Services`) | fills a page's or component's dependencies before `Mount`/`Init` and on each callback |
+| `Bus` | this process only | a `live.Bus` that carries `Publish` to the app's other servers (`livelaravel.RedisBus`) |
 
 ## Event options
 

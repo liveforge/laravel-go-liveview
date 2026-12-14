@@ -71,7 +71,8 @@ func Listen[E any](ctx context.Context, topic string, fn func(ctx context.Contex
 
 // Publish sends msg to the listeners on topic whose message type is
 // msg's. It returns at once: each session runs its listeners in the
-// background. Calls to a session arrive in order.
+// background. Calls to a session arrive in order. With a Config.Bus,
+// it reaches the app's other processes too, as JSON.
 func Publish(ctx context.Context, topic string, msg any) {
 	if msg == nil {
 		return
@@ -94,6 +95,9 @@ func Publish(ctx context.Context, topic string, msg any) {
 	for _, l := range to {
 		l.s.deliver(ctx, l, msg)
 	}
+	if b := currentBus(); b != nil {
+		toBus(ctx, b, topic, msg)
+	}
 }
 
 func (h *pubsub) add(l *listener) {
@@ -106,6 +110,7 @@ func (h *pubsub) add(l *listener) {
 	}
 	if h.topics[l.topic] == nil {
 		h.topics[l.topic] = map[*listener]bool{}
+		subscribe(l.topic)
 	}
 	h.topics[l.topic][l] = true
 	if h.bySession[l.s] == nil {
@@ -118,6 +123,7 @@ func (h *pubsub) removeLocked(l *listener) {
 	delete(h.topics[l.topic], l)
 	if len(h.topics[l.topic]) == 0 {
 		delete(h.topics, l.topic)
+		unsubscribe(l.topic)
 	}
 	delete(h.bySession[l.s], l)
 	if len(h.bySession[l.s]) == 0 {

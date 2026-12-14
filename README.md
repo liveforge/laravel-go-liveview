@@ -238,7 +238,8 @@ func (p *OrderShow) Connected(ctx context.Context) error {
 live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})
 ```
 
-See [updates from the server](docs/reference.md#updates-from-the-server).
+With several servers, `Config.Bus` (`livelaravel.RedisBus(rdb)`) carries
+them everywhere. See [updates from the server](docs/reference.md#updates-from-the-server).
 
 ## Browser code
 
