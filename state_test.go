@@ -42,7 +42,7 @@ func (p *sheetPage) Plain() bool                { return p.Open.Get() }
 
 var sheetFiles = map[string]string{
 	"components/sheet.html": `<aside class="sheet">{{.Title}} open={{.Open}}<button @click="Close">x</button></aside>`,
-	"components/bulb.html":   `<i>{{if .On}}lit{{else}}dark{{end}}</i>`,
+	"components/bulb.html":  `<i>{{if .On}}lit{{else}}dark{{end}}</i>`,
 	"sheets.html": `<script setup>import Sheet from "./components/sheet"
 import Bulb from "./components/bulb"</script>` +
 		`<p>{{if .Open}}page sees open{{else}}page sees closed{{end}} {{.Count}} {{$.Count}}</p>` +
