@@ -115,13 +115,21 @@ func TestLiveChildHeld(t *testing.T) {
 }
 
 // A live component's template is checked for unknown fields at load.
+type metersPage struct{}
+
+func (metersPage) Template() string { return "meters" }
+
 func TestLiveComponentFieldsChecked(t *testing.T) {
-	_, err := New(Config{Dev: true, Templates: fstest.MapFS{
+	e, err := New(Config{Dev: true, Templates: fstest.MapFS{
 		"meters.html":           {Data: []byte(`<script setup>import Meter from "./components/meter"</script><Meter />`)},
 		"components/meter.html": {Data: []byte(`<div>{{.Nn}}</div>`)},
 	}})
-	if err == nil || !strings.Contains(err.Error(), "Nn") {
-		t.Fatalf("err = %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &metersPage{})
+	if _, err := s.renderRoot(context.Background()); err == nil || !strings.Contains(err.Error(), "Nn") {
+		t.Fatalf("render = %v", err)
 	}
 }
 

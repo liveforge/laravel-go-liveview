@@ -313,7 +313,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if f.tag != "" && files2[f.tag] != nil {
 			root = files2[f.tag].ct.typ
 		}
-		src, err := translateGo(f.name, f.src, root, goFuncs)
+		src, err := translateGo(f.name, f.src, root, goFuncs, fo.dev)
 		if err != nil {
 			if err := fail(fmt.Errorf("live: %w", err)); err != nil {
 				return nil, nil, nil, nil, err
@@ -321,7 +321,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			continue
 		}
 		if f.defs != "" {
-			if f.defs, err = translateGo(f.name, f.defs, nil, goFuncs); err != nil {
+			if f.defs, err = translateGo(f.name, f.defs, nil, goFuncs, fo.dev); err != nil {
 				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 			}
 		}

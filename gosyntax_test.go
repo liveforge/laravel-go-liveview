@@ -84,10 +84,12 @@ func TestTranslateGo(t *testing.T) {
 		{`{{ with n := Note }}{{ n }}{{ end }}{{ x := N }}{{ x = x + 1 }}{{ x }}`, `{{with $n := $.Note}}{{$n}}{{ end }}{{$x := $.N}}{{$x = lvAdd $x 1}}{{$x}}`},
 		// A variable the template language declared is read by name too.
 		{`{{range $i, $r := .Rows}}{{ r.Name }}{{end}}`, `{{range $i, $r := .Rows}}{{$r.Name}}{{end}}`},
+		// An action's quotes don't end the attribute it is in.
+		{`<b class="{{ N > 1 ? "big" : "small" }}" :t="Title">{{ Mode }}`, `<b class="{{if gt $.N 1}}{{"big"}}{{else}}{{"small"}}{{end}}" :t="$.Title">{{$.Mode}}`},
 		// Scripts and styles are text.
 		{`<script>if (a<b) { x = ":y" }</script><p :t="Title">`, `<script>if (a<b) { x = ":y" }</script><p :t="$.Title">`},
 	} {
-		got, err := translateGo("t.html", c.in, root, funcs)
+		got, err := translateGo("t.html", c.in, root, funcs, true)
 		if err != nil {
 			t.Errorf("%s: %v", c.in, err)
 			continue
@@ -102,7 +104,7 @@ func TestTranslateGo(t *testing.T) {
 		"{{ for i := 0; i < 3 }}": "t.html:1: {{for i := 0; i < 3}}: a template loop is for k, v := range x",
 		"{{ Title | Mode }}":      "Mode isn't a template function",
 	} {
-		_, err := translateGo("t.html", in, root, funcs)
+		_, err := translateGo("t.html", in, root, funcs, true)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error %v, want %s", in, err, want)
 		}
@@ -174,13 +176,23 @@ func TestGoSyntaxRenders(t *testing.T) {
 	check(out, `<h1>T · picked</h1>`, `<h3>uno (10)</h3>`, `<em>open</em>`, `<p>no note 2 5 7</p>`)
 }
 
-func TestGoSyntaxFieldTyposStopTheLoad(t *testing.T) {
+// A Go-syntax typo is the field check's, as the template language's:
+// in development the render fails with it, else it is a warning.
+func TestGoSyntaxFieldTypos(t *testing.T) {
 	files := fstest.MapFS{
 		"components/gs_card.html": {Data: []byte(`<section>{{ Titel }}</section>`)},
+		"gs.html":                 {Data: []byte(`<script setup>import GsCard from "./components/gs_card"</script><main><GsCard /></main>`)},
 	}
-	_, err := New(Config{Templates: files, Dev: true})
-	if err == nil || !strings.Contains(err.Error(), "Titel") || !strings.Contains(err.Error(), "Title") {
-		t.Fatalf("err = %v", err)
+	if _, err := New(Config{Templates: files}); err != nil {
+		t.Fatalf("outside development: %v", err)
+	}
+	e, err := New(Config{Templates: files, Dev: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &gsPage{})
+	if _, err := s.renderRoot(context.Background()); err == nil || !strings.Contains(err.Error(), "GsCard has no field or method Titel (did you mean Title?)") {
+		t.Fatalf("render = %v", err)
 	}
 }
 
@@ -206,5 +218,31 @@ func TestSlotsReadTheCallersVariables(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in\n%s", want, got)
 		}
+	}
+}
+
+// In development a broken template doesn't stop the engine: a render
+// fails with the error, for the host's error page, until it is fixed.
+func TestADevEngineStartsWithABrokenTemplate(t *testing.T) {
+	files := fstest.MapFS{
+		"components/gs_card.html": {Data: []byte(`<section>{{ Titel }}</section>`)},
+		"gs.html":                 {Data: []byte(`<script setup>import GsCard from "./components/gs_card"</script><main><GsCard :title="Title" /></main>`)},
+	}
+	broken := fstest.MapFS{"components/gs_card.html": {Data: []byte(`<section>{{ if }}</section>`)}}
+	if _, err := New(Config{Templates: broken}); err == nil {
+		t.Fatal("outside development a template that doesn't parse stops the engine")
+	}
+	e, err := New(Config{Templates: files, Dev: true})
+	if err != nil {
+		t.Fatalf("dev engine: %v", err)
+	}
+	s, _ := newSession(e, &gsPage{Title: "T"})
+	if _, err := s.renderRoot(context.Background()); err == nil || !strings.Contains(err.Error(), "did you mean Title?") {
+		t.Fatalf("render = %v, want the template's error", err)
+	}
+	files["components/gs_card.html"] = &fstest.MapFile{Data: []byte(`<section>{{ Title }}</section>`)}
+	out, err := s.renderRoot(context.Background())
+	if err != nil || !strings.Contains(stripMarkers(out), "<section>T</section>") {
+		t.Fatalf("after the fix: %v %s", err, out)
 	}
 }

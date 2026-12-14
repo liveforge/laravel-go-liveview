@@ -32,6 +32,9 @@ type goSyntax struct {
 	file  string
 	src   string
 	funcs map[string]bool
+	// strict reports names the data's type lacks (Config.Dev); else the
+	// field check warns of them, as of the template language's.
+	strict bool
 	// scopes are the open blocks: their variables (with their types,
 	// nil when unknown) and the type of $ in them (nil when unknown).
 	scopes []goScope
@@ -50,11 +53,11 @@ var templateBuiltins = []string{"and", "or", "not", "len", "index", "slice", "pr
 // translateGo rewrites src's Go syntax into the template language. root
 // is the type of the template's data (a component's struct), or nil when
 // it isn't known (a page's); funcs are the template functions.
-func translateGo(file, src string, root reflect.Type, funcs map[string]bool) (string, error) {
+func translateGo(file, src string, root reflect.Type, funcs map[string]bool, strict bool) (string, error) {
 	if !strings.Contains(src, "{{") && !strings.ContainsAny(src, ":@") {
 		return src, nil
 	}
-	g := &goSyntax{file: file, src: src, funcs: funcs, scopes: []goScope{{vars: map[string]reflect.Type{}, root: root}}}
+	g := &goSyntax{file: file, src: src, funcs: funcs, strict: strict, scopes: []goScope{{vars: map[string]reflect.Type{}, root: root}}}
 	if err := g.run(); err != nil {
 		return "", err
 	}
@@ -196,7 +199,7 @@ func (g *goSyntax) tag(i int) (int, string, error) {
 				continue // unquoted: copied as text
 			}
 			q := src[j]
-			end := strings.IndexByte(src[j+1:], q)
+			end := quotedEnd(src[j+1:], q)
 			if end < 0 {
 				g.out.WriteString(src[j:])
 				return len(src), name, nil
@@ -215,11 +218,30 @@ func (g *goSyntax) tag(i int) (int, string, error) {
 	return j, name, nil
 }
 
+// quotedEnd is the index of the quote q that ends an attribute's value,
+// past any actions in it ({{ x ? "a" : "b" }}), or -1.
+func quotedEnd(s string, q byte) int {
+	for i := 0; i < len(s); i++ {
+		if strings.HasPrefix(s[i:], "{{") {
+			end := actionEnd(s, i)
+			if end < 0 {
+				return -1
+			}
+			i = end - 1
+			continue
+		}
+		if s[i] == q {
+			return i
+		}
+	}
+	return -1
+}
+
 // attr translates a :prop's value or an event's arguments; another
 // attribute's value has only its actions translated.
 func (g *goSyntax) attr(at int, name, val string) (string, error) {
 	if strings.Contains(val, "{{") {
-		sub := &goSyntax{file: g.file, src: g.src, funcs: g.funcs, scopes: g.scopes}
+		sub := &goSyntax{file: g.file, src: g.src, funcs: g.funcs, strict: g.strict, scopes: g.scopes}
 		// Actions in a value: translated in place, as in text.
 		var b strings.Builder
 		for i := 0; i < len(val); {
@@ -953,7 +975,7 @@ func (g *goSyntax) binary(e *ast.BinaryExpr) (string, bool, error) {
 
 // member checks that t, when it is known, has the field or method name.
 func (g *goSyntax) member(t reflect.Type, name string) error {
-	if t == nil || memberType(t, name) != nil {
+	if !g.strict || t == nil || memberType(t, name) != nil {
 		return nil
 	}
 	base := t

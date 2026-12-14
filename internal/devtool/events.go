@@ -179,6 +179,37 @@ func calls(text string, a xattr) [][2]int {
 	return out
 }
 
+// eventArgs are the spans of the arguments of @event handler calls
+// (Edit(row.Key)), read as expressions as a :prop's are.
+func eventArgs(text string) [][2]int {
+	var out [][2]int
+	for _, tag := range scanAllTags(text) {
+		for _, a := range tag.attrs {
+			if !isEventAttr(a.name) || a.valAt < 0 {
+				continue
+			}
+			for _, c := range calls(text, a) {
+				if c[1] >= a.valTo || text[c[1]] != '(' {
+					continue
+				}
+				depth, end := 0, a.valTo
+				for i := c[1]; i < a.valTo; i++ {
+					if text[i] == '(' {
+						depth++
+					} else if text[i] == ')' {
+						if depth--; depth == 0 {
+							end = i
+							break
+						}
+					}
+				}
+				out = append(out, [2]int{c[1] + 1, end})
+			}
+		}
+	}
+	return out
+}
+
 // handlerAt is the handler named under the cursor, in an @event value.
 func (s *lsp) handlerAt(p docPos) (*methodInfo, int, int) {
 	text := s.docs[p.TextDocument.URI]
@@ -324,37 +355,110 @@ func (s *lsp) signatureHelp(p docPos) any {
 				if !inside || m == nil {
 					continue
 				}
-				params := []map[string]any{}
-				label := m.Name + "("
-				if m.HasCtx {
-					params = append(params, map[string]any{"label": "ctx", "documentation": "context.Context, passed for you"})
-					label += "ctx"
-					if len(m.Params) > 0 {
-						label += ", "
-					}
-				}
-				for i, prm := range m.Params {
-					if i > 0 {
-						label += ", "
-					}
-					params = append(params, map[string]any{"label": prm})
-					label += prm
-				}
-				label += ")"
-				active := arg
-				if m.HasCtx {
-					active++
-				}
-				doc := "ctx is passed for you: write only the arguments after it."
-				if m.Doc != "" {
-					doc = m.Doc + "\n\n" + doc
-				}
-				return map[string]any{
-					"signatures":      []map[string]any{{"label": label, "documentation": doc, "parameters": params}},
-					"activeSignature": 0, "activeParameter": active,
-				}
+				return methodSignature(m, arg)
 			}
 		}
+	}
+	return s.callSignature(text, off, t)
+}
+
+// methodSignature is signature help for m, at its argument arg.
+func methodSignature(m *methodInfo, arg int) any {
+	params := []map[string]any{}
+	label := m.Name + "("
+	if m.HasCtx {
+		params = append(params, map[string]any{"label": "ctx", "documentation": "context.Context, passed for you"})
+		label += "ctx"
+		if len(m.Params) > 0 {
+			label += ", "
+		}
+	}
+	for i, prm := range m.Params {
+		if i > 0 {
+			label += ", "
+		}
+		params = append(params, map[string]any{"label": prm})
+		label += prm
+	}
+	label += ")"
+	active := arg
+	if m.HasCtx {
+		active++
+	}
+	doc := m.Doc
+	if m.HasCtx {
+		doc = "ctx is passed for you: write only the arguments after it."
+		if m.Doc != "" {
+			doc = m.Doc + "\n\n" + doc
+		}
+	}
+	return map[string]any{
+		"signatures":      []map[string]any{{"label": label, "documentation": doc, "parameters": params}},
+		"activeSignature": 0, "activeParameter": active,
+	}
+}
+
+// callSignature is signature help inside a Go-syntax call in an action
+// or a :prop: CanEdit(row), Page.State.Of("permit").
+func (s *lsp) callSignature(text string, off int, root *typeInfo) any {
+	for _, a := range actions(text, root, s.types) {
+		if off < a.at || off > a.to {
+			continue
+		}
+		// The innermost call still open at the cursor, and its argument.
+		var opens []int
+		var args []int
+		var quote byte
+		for i := a.at; i < off; i++ {
+			c := text[i]
+			switch {
+			case quote != 0:
+				if c == quote {
+					quote = 0
+				}
+			case c == '"' || c == '\'' || c == '`':
+				quote = c
+			case c == '(':
+				opens, args = append(opens, i), append(args, 0)
+			case c == ')' && len(opens) > 0:
+				opens, args = opens[:len(opens)-1], args[:len(args)-1]
+			case c == ',' && len(args) > 0:
+				args[len(args)-1]++
+			}
+		}
+		if len(opens) == 0 {
+			return nil
+		}
+		open := opens[len(opens)-1]
+		j := open
+		for j > a.at && (isIdentByte(text[j-1]) || text[j-1] == '.' || text[j-1] == '$') {
+			j--
+		}
+		name := text[j:open]
+		k := strings.LastIndexByte(name, '.')
+		var t *typeInfo
+		switch {
+		case k < 0 && name != "" && isUpper(name[0]) && !a.inDef:
+			t = root
+		case k == 0:
+			if a.known {
+				t = a.dot
+			}
+		case k == 1 && name[0] == '$':
+			if !a.inDef {
+				t = root
+			}
+		case k > 0:
+			_, t = a.scope().typeOf(name[:k], root, a.inDef, s.types)
+		}
+		if t == nil {
+			return nil
+		}
+		_, m, _ := member(t, name[k+1:], s.types)
+		if m == nil {
+			return nil
+		}
+		return methodSignature(m, args[len(args)-1])
 	}
 	return nil
 }
