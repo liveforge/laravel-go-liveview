@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -49,7 +50,14 @@ func TestFieldTypos(t *testing.T) {
 	// A component's template is checked against its struct.
 	files := page(`<script setup>import TplPanel from "./components/tpl_panel"</script><TplPanel heading="a" />`)
 	files["components/tpl_panel.html"] = &fstest.MapFile{Data: []byte(`<section>{{.Headng}}</section>`)}
-	if _, err := New(Config{Templates: files, Dev: true}); err == nil || !strings.Contains(err.Error(), "TplPanel has no field or method Headng (did you mean Heading?)") {
-		t.Errorf("component: %v", err)
+	const typo = "TplPanel has no field or method Headng (did you mean Heading?)"
+	// In development the engine starts, and the render fails with it.
+	e, err = New(Config{Templates: files, Dev: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &tplPage{})
+	if _, err := s.renderRoot(context.Background()); err == nil || !strings.Contains(err.Error(), typo) {
+		t.Errorf("component in development: %v", err)
 	}
 }

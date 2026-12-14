@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,7 +57,7 @@ func ServeLSP(r io.Reader, w io.Writer) error {
 		if m.Method == "exit" {
 			return nil
 		}
-		result, err := s.handle(m.Method, m.Params)
+		result, err := s.safeHandle(m.Method, m.Params)
 		if m.ID == nil {
 			continue // a notification
 		}
@@ -68,6 +69,19 @@ func ServeLSP(r io.Reader, w io.Writer) error {
 		}
 		s.send(resp)
 	}
+}
+
+// safeHandle answers a request whose handling panicked with an error,
+// so one bad document (a template half typed) doesn't end the server
+// and with it the editor's completion for every file.
+func (s *lsp) safeHandle(method string, params json.RawMessage) (result any, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "live lsp: %s panicked: %v\n%s", method, r, debug.Stack())
+			result, err = nil, fmt.Errorf("live lsp: %s: %v", method, r)
+		}
+	}()
+	return s.handle(method, params)
 }
 
 func readMessage(r *bufio.Reader) ([]byte, error) {

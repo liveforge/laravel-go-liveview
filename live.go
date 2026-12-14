@@ -310,9 +310,21 @@ func New(cfg Config) (*Engine, error) {
 	e := &Engine{cfg: cfg, colocated: len(colocatedPackages()) > 0}
 	t, err := e.parse()
 	if err != nil {
-		return nil, err
+		if !cfg.Dev {
+			return nil, err
+		}
+		// In development a broken template doesn't stop the app: each
+		// render parses again and fails with it (the host's error page
+		// shows it) until the file is fixed.
+		slog.Error(err.Error())
+		err = nil
 	}
-	e.layout, e.layoutErr = layoutOf("Config.Layout", cfg.Layout, func(tag string) bool { return t.Lookup("x-"+tag) != nil })
+	e.layout, e.layoutErr = layoutOf("Config.Layout", cfg.Layout, func(tag string) bool {
+		if t == nil {
+			return registered()[tag] != nil // the templates failed: go by the registered components
+		}
+		return t.Lookup("x-"+tag) != nil
+	})
 	if e.layoutErr != nil && (cfg.Layout != "" || !errors.Is(e.layoutErr, errLayouts)) {
 		return nil, e.layoutErr
 	}
@@ -883,6 +895,9 @@ func (e *Engine) checkHandlers(page any) error {
 	}
 	t, err := e.templates()
 	if err != nil {
+		if e.cfg.Dev {
+			return nil // its render fails with the error, until it is fixed
+		}
 		return err
 	}
 	if e.colocated {

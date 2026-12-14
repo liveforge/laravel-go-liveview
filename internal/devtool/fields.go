@@ -15,22 +15,27 @@ type action struct {
 	known  bool // dot is a known struct (not a variable or an outside type)
 	open   bool // no }} yet: still being typed
 	inDef  bool // inside a {{define}}: $ is the call's data, not the struct
+	vars   map[string]*varInfo
 }
+
+// scope is the action's dot and variables.
+func (a action) scope() dotCtx { return dotCtx{a.dot, a.known, a.vars} }
 
 // actions walks a template's {{…}}, tracking the dot through range,
 // with and end.
 func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
-	stack := []dotCtx{{root, root != nil}}
+	stack := []dotCtx{{root, root != nil, nil}}
 	var out []action
 	defines := 0 // open {{define}}s, where $ is the call's data too
 	var opens []string
-	props := propExprs(text)
+	props := append(propExprs(text), eventArgs(text)...)
+	sort.Slice(props, func(i, j int) bool { return props[i][0] < props[j][0] })
 	// flush adds the :prop="…" expressions before at, read with the dot
 	// that holds there.
 	flush := func(at int) {
 		top := stack[len(stack)-1]
 		for len(props) > 0 && props[0][0] < at {
-			out = append(out, action{props[0][0], props[0][1], top.dot, top.known, false, defines > 0})
+			out = append(out, action{props[0][0], props[0][1], top.dot, top.known, false, defines > 0, top.vars})
 			props = props[1:]
 		}
 	}
@@ -52,31 +57,31 @@ func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
 		to := at + end
 		i = to + 2
 		top := stack[len(stack)-1]
-		out = append(out, action{at, to, top.dot, top.known, unclosed, defines > 0})
+		out = append(out, action{at, to, top.dot, top.known, unclosed, defines > 0, top.vars})
 
 		body := strings.TrimSpace(strings.Trim(strings.TrimSpace(text[at:to]), "-"))
 		word, rest, _ := strings.Cut(body, " ")
 		rest = strings.TrimSpace(rest)
 		switch word {
-		case "range", "with", "if", "block", "define":
+		case "range", "for", "with", "if", "block", "define":
 			opens = append(opens, word)
 		}
 		switch word {
-		case "range":
-			if _, after, ok := strings.Cut(rest, ":="); ok {
-				rest = strings.TrimSpace(after)
-			}
-			el := top.elem(rest, root, ts)
-			stack = append(stack, dotCtx{el, el != nil})
-		case "with":
-			t := top.typeOfExpr(rest, root, ts)
-			stack = append(stack, dotCtx{t, t != nil})
+		case "range", "for", "with":
+			b, _ := bindingOf(text[at:to], at)
+			stack = append(stack, top.enter(b, root, defines > 0, ts))
 		case "if", "block":
 			stack = append(stack, top)
 		case "define":
 			// A partial's dot is whatever its {{template}} call passes.
-			stack = append(stack, dotCtx{nil, false})
+			stack = append(stack, dotCtx{nil, false, nil})
 			defines++
+		case "else":
+		default:
+			if b, ok := bindingOf(text[at:to], at); ok && b.word == "" {
+				key, _ := top.typeOf(b.expr, root, defines > 0, ts)
+				stack[len(stack)-1].vars = withVar(top.vars, b.value, &varInfo{key, b.valueAt})
+			}
 		case "end":
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
@@ -118,95 +123,15 @@ func inAction(text string, off int) bool {
 	return open >= 0 && strings.LastIndex(text[:off], "}}") < open
 }
 
-// dotCtx is what the dot is at a point of a template.
+// dotCtx is what the dot is at a point of a template, and the
+// variables in scope there.
 type dotCtx struct {
 	dot   *typeInfo
 	known bool
+	vars  map[string]*varInfo
 }
 
-// typeOfExpr is the struct type a field chain like .Item.Product names.
-func (d dotCtx) typeOfExpr(expr string, root *typeInfo, ts map[string]*typeInfo) *typeInfo {
-	m := chainRe.FindStringSubmatch(" " + expr)
-	if m == nil || strings.TrimSpace(expr) != m[2]+m[3] {
-		return nil
-	}
-	t, ok := d.dot, d.known
-	if m[2] == "$" {
-		t, ok = root, root != nil
-	}
-	if !ok {
-		return nil
-	}
-	for _, seg := range strings.Split(strings.TrimPrefix(m[3], "."), ".") {
-		f, _, _ := member(t, seg, ts)
-		if f == nil {
-			return nil
-		}
-		if t = named(f.typeKey(), ts); t == nil {
-			return nil
-		}
-	}
-	return t
-}
-
-// elem is the element type of a ranged expression: []Item is Item, and
-// stream .Posts of a live.Stream[Post] is Post.
-func (d dotCtx) elem(expr string, root *typeInfo, ts map[string]*typeInfo) *typeInfo {
-	isStream := false
-	if after, ok := strings.CutPrefix(expr, "stream "); ok {
-		expr, isStream = strings.TrimSpace(after), true
-	}
-	m := chainRe.FindStringSubmatch(" " + expr)
-	if m == nil || strings.TrimSpace(expr) != m[2]+m[3] {
-		return nil
-	}
-	start, ok := d.dot, d.known
-	if m[2] == "$" {
-		start, ok = root, root != nil
-	}
-	if !ok {
-		return nil
-	}
-	segs := strings.Split(strings.TrimPrefix(m[3], "."), ".")
-	t := start
-	for i, seg := range segs {
-		f, _, _ := member(t, seg, ts)
-		if f == nil {
-			return nil
-		}
-		if i == len(segs)-1 {
-			typ := f.typeKey()
-			if _, ok := streamElem(f.Type); ok || isStream {
-				if !ok {
-					return nil
-				}
-				k := strings.IndexByte(typ, '[')
-				if k < 0 || !strings.HasSuffix(typ, "]") {
-					return nil
-				}
-				return named(typ[k+1:len(typ)-1], ts)
-			}
-			switch {
-			case strings.HasPrefix(typ, "[]"):
-				typ = typ[2:]
-			case strings.HasPrefix(typ, "map["):
-				if k := strings.Index(typ, "]"); k >= 0 {
-					typ = typ[k+1:]
-				}
-			default:
-				return nil
-			}
-			el := named(typ, ts)
-			return el
-		}
-		if t = named(f.typeKey(), ts); t == nil {
-			return nil
-		}
-	}
-	return nil
-}
-
-var streamType = regexp.MustCompile(`^\*?(?:[A-Za-z_]\w*\.)?Stream\[(.+)\]$`)
+var streamType = regexp.MustCompile(`^\*?(?:[\w./\-]*\.)?Stream\[(.+)\]$`)
 
 // streamElem is T of a live.Stream[T] field type.
 func streamElem(typ string) (string, bool) {
@@ -217,31 +142,34 @@ func streamElem(typ string) (string, bool) {
 	return m[1], true
 }
 
-// fieldOf is the field a plain chain (.A.B, $.A) names, if it can tell.
+// fieldOf is the field a plain chain (.A.B, $.A, $v.A, Go syntax's A
+// or v.A) names, if it can tell.
 func (d dotCtx) fieldOf(expr string, root *typeInfo, ts map[string]*typeInfo) *fieldInfo {
-	m := chainRe.FindStringSubmatch(" " + expr)
-	if m == nil || strings.TrimSpace(expr) != m[2]+m[3] {
+	expr = strings.TrimSpace(expr)
+	k := strings.LastIndexByte(expr, '.')
+	if k < 0 {
+		if expr == "" || !isUpper(expr[0]) || root == nil {
+			return nil
+		}
+		f, _, _ := member(root, expr, ts)
+		return f
+	}
+	var t *typeInfo
+	switch head := expr[:k]; head {
+	case "":
+		if d.known {
+			t = d.dot
+		}
+	case "$":
+		t = root
+	default:
+		_, t = d.typeOf(head, root, false, ts)
+	}
+	if t == nil {
 		return nil
 	}
-	t, ok := d.dot, d.known
-	if m[2] == "$" {
-		t, ok = root, root != nil
-	}
-	segs := strings.Split(strings.TrimPrefix(m[3], "."), ".")
-	for i, seg := range segs {
-		if !ok || t == nil {
-			return nil
-		}
-		f, _, _ := member(t, seg, ts)
-		if f == nil {
-			return nil
-		}
-		if i == len(segs)-1 {
-			return f
-		}
-		t = named(f.typeKey(), ts)
-	}
-	return nil
+	f, _, _ := member(t, expr[k+1:], ts)
+	return f
 }
 
 // diagnoseRanges reports {{range stream .X}} over a field that isn't a
@@ -267,7 +195,7 @@ func (s *lsp) diagnoseRanges(uri, text string) []diag {
 		if after, ok := strings.CutPrefix(rest, "stream "); ok {
 			rest, isStream = strings.TrimSpace(after), true
 		}
-		f := dotCtx{a.dot, a.known}.fieldOf(rest, root, s.types)
+		f := a.scope().fieldOf(rest, root, s.types)
 		if f == nil {
 			continue
 		}
@@ -372,7 +300,7 @@ var templateKeywords = []string{"range", "if", "else", "with", "end", "define", 
 
 // funcCompletion completes a name at the start of a pipeline word: the
 // keywords, the functions, and after range the fields worth ranging.
-func (s *lsp) funcCompletion(text string, a action, off int, partial string) []map[string]any {
+func (s *lsp) funcCompletion(text string, a action, root *typeInfo, off int, partial string) []map[string]any {
 	r := rng{offsetPos(text, off-len(partial)), offsetPos(text, off)}
 	before := strings.TrimSpace(strings.TrimLeft(text[a.at:off-len(partial)], "-"))
 	items := []map[string]any{}
@@ -395,8 +323,22 @@ func (s *lsp) funcCompletion(text string, a action, off int, partial string) []m
 			}
 		}
 	}
+	if strings.HasPrefix(before, "for ") && strings.HasSuffix(before, "range") && !a.inDef {
+		// Go syntax ranges over the root's fields, by bare name.
+		if root != nil {
+			fs, _ := members(root, s.types)
+			for _, f := range fs {
+				if _, _, ok := elemKeys(f.typeKey(), false); ok {
+					items = append(items, map[string]any{
+						"label": f.Name, "kind": 5, "detail": f.Type, "sortText": "1" + f.Name,
+						"textEdit": map[string]any{"range": r, "newText": f.Name},
+					})
+				}
+			}
+		}
+	}
 	if before == "" {
-		for _, k := range templateKeywords {
+		for _, k := range append(templateKeywords, "for") {
 			items = append(items, map[string]any{"label": k, "kind": 14, "sortText": "2" + k,
 				"textEdit": map[string]any{"range": r, "newText": k}})
 		}
@@ -568,7 +510,7 @@ func members(t *typeInfo, ts map[string]*typeInfo) ([]*fieldInfo, []*methodInfo)
 			}
 		}
 		for n, m := range t.Methods {
-			if _, ok := methods[n]; !ok && (!m.HasCtx || m.Deferred) && len(m.Params) == 0 && !reserved[n] {
+			if _, ok := methods[n]; !ok && (!m.HasCtx || m.Deferred) && !reserved[n] {
 				methods[n] = m
 			}
 		}
@@ -590,45 +532,102 @@ func members(t *typeInfo, ts map[string]*typeInfo) ([]*fieldInfo, []*methodInfo)
 	return fs, ms
 }
 
-// chainRe finds field chains: .Item.Name, or $.Title from the root. A
-// chain right after a name or a closing bracket ($x.Name, (f).Name) is
-// not the dot's, so it is skipped.
-var chainRe = regexp.MustCompile(`(^|[^A-Za-z0-9_$)\]"'` + "`" + `.])(\$?)((?:\.[A-Za-z_][A-Za-z0-9_]*)+)`)
-
 type chain struct {
 	root   bool
+	v      string // a variable it starts from: $row.Key, or row.Key in Go syntax
+	vAt    int
 	segs   []string
 	starts []int // offset of each segment's name
 }
 
-// chains are the field chains of an action, outside string literals.
+// start is the struct a chain's first segment is looked up in.
+func (a action) start(c chain, root *typeInfo, ts map[string]*typeInfo) (*typeInfo, bool) {
+	switch {
+	case c.v != "":
+		v := a.vars[c.v]
+		if v == nil {
+			return nil, false
+		}
+		t := named(v.key, ts)
+		return t, t != nil
+	case c.root:
+		return root, root != nil && !a.inDef
+	}
+	return a.dot, a.known
+}
+
+// chains are the field chains of an action, outside string literals:
+// .Item.Name from the dot, $.Title from the root, $row.Key from a
+// variable, and Go syntax's Title (the root's) and row.Key (a
+// variable's). A chain right after a name or a closing bracket
+// ((f).Name) is not one, nor is a bare name that is no variable and is
+// lowercase (a function).
 func chains(text string, a action) []chain {
 	body := text[a.at:a.to]
-	masked := []byte(body)
+	m := []byte(body)
 	var quote byte
-	for i := 0; i < len(masked); i++ {
-		c := masked[i]
+	for i := 0; i < len(m); i++ {
+		c := m[i]
 		switch {
 		case quote != 0:
 			if c == quote {
 				quote = 0
 			} else {
-				masked[i] = ' '
+				m[i] = ' '
 			}
 		case c == '"' || c == '`' || c == '\'':
 			quote = c
 		}
 	}
-	var out []chain
-	for _, m := range chainRe.FindAllSubmatchIndex(masked, -1) {
-		c := chain{root: m[5] > m[4]}
-		pos := m[6]
-		for _, seg := range strings.Split(body[m[6]+1:m[7]], ".") {
-			c.segs = append(c.segs, seg)
-			c.starts = append(c.starts, a.at+pos+1)
-			pos += 1 + len(seg)
+	ident := func(j int) int {
+		for j < len(m) && isIdentByte(m[j]) {
+			j++
 		}
-		out = append(out, c)
+		return j
+	}
+	var out []chain
+	for i := 0; i < len(m); i++ {
+		c := m[i]
+		if i > 0 {
+			if p := m[i-1]; isIdentByte(p) || strings.IndexByte("$)].\"'`", p) >= 0 {
+				continue
+			}
+		}
+		ch := chain{vAt: -1}
+		j := i
+		switch {
+		case c == '$':
+			k := ident(i + 1)
+			if k == i+1 {
+				ch.root = true
+			} else {
+				ch.v, ch.vAt = body[i+1:k], a.at+i+1
+			}
+			j = k
+		case isIdentStart(c):
+			k := ident(i)
+			if isUpper(c) {
+				ch.root = true
+				ch.segs, ch.starts = []string{body[i:k]}, []int{a.at + i}
+			} else {
+				ch.v, ch.vAt = body[i:k], a.at+i
+			}
+			j = k
+		case c != '.':
+			continue
+		}
+		for j+1 < len(m) && m[j] == '.' && isIdentStart(m[j+1]) {
+			k := ident(j + 1)
+			ch.segs = append(ch.segs, body[j+1:k])
+			ch.starts = append(ch.starts, a.at+j+1)
+			j = k
+		}
+		if len(ch.segs) > 0 || ch.v != "" && a.vars[ch.v] != nil {
+			out = append(out, ch)
+		}
+		if j > i {
+			i = j - 1
+		}
 	}
 	return out
 }
@@ -645,10 +644,7 @@ func (s *lsp) diagnoseFields(uri, text string) []diag {
 			continue
 		}
 		for _, c := range chains(text, a) {
-			t, known := a.dot, a.known
-			if c.root {
-				t, known = root, !a.inDef
-			}
+			t, known := a.start(c, root, s.types)
 			for i, seg := range c.segs {
 				if !known || t == nil {
 					break
@@ -682,7 +678,8 @@ func (s *lsp) diagnoseFields(uri, text string) []diag {
 	return out
 }
 
-// fieldAt is the field or method a chain names under the cursor.
+// fieldAt is the field or method a chain names under the cursor; on a
+// variable, a stand-in field for it, declared where the template does.
 func (s *lsp) fieldAt(uri string, off int) (*fieldInfo, *methodInfo, int, int) {
 	text := s.docs[uri]
 	root := s.ownerOf(uri)
@@ -694,10 +691,15 @@ func (s *lsp) fieldAt(uri string, off int) (*fieldInfo, *methodInfo, int, int) {
 			continue
 		}
 		for _, c := range chains(text, a) {
-			t, known := a.dot, a.known
-			if c.root {
-				t, known = root, !a.inDef
+			if v := a.vars[c.v]; v != nil && off >= c.vAt && off <= c.vAt+len(c.v) {
+				p := offsetPos(text, v.at)
+				typ := shortType(v.key)
+				if typ == "" {
+					typ = "any"
+				}
+				return &fieldInfo{Name: c.v, Type: typ, File: uriPath(uri), Line: p.Line + 1, Col: p.Character + 1}, nil, c.vAt, c.vAt + len(c.v)
 			}
+			t, known := a.start(c, root, s.types)
 			for i, seg := range c.segs {
 				if !known || t == nil {
 					break
@@ -716,7 +718,8 @@ func (s *lsp) fieldAt(uri string, off int) (*fieldInfo, *methodInfo, int, int) {
 	return nil, nil, 0, 0
 }
 
-// fieldCompletion completes .Field inside an action.
+// fieldCompletion completes inside an action: .Field, $.Field,
+// $row.Field, Go syntax's row.Field and Field, a variable, a function.
 func (s *lsp) fieldCompletion(uri, text string, off int) ([]map[string]any, bool) {
 	root := s.ownerOf(uri)
 	if root == nil {
@@ -731,51 +734,83 @@ func (s *lsp) fieldCompletion(uri, text string, off int) ([]map[string]any, bool
 			i--
 		}
 		expr := text[i:off]
-		isRoot := strings.HasPrefix(expr, "$.")
-		if isRoot {
-			expr = expr[1:]
-		}
-		if !strings.HasPrefix(expr, ".") {
-			if strings.HasPrefix(expr, "$") || strings.Contains(expr, ".") {
-				return nil, true
+		k := strings.LastIndexByte(expr, '.')
+		if k < 0 {
+			if strings.HasPrefix(expr, "$") {
+				return s.varItems(text, a, off, expr, "$"), true
 			}
-			return s.funcCompletion(text, a, off, expr), true
-		}
-		segs := strings.Split(expr[1:], ".")
-		t, known := a.dot, a.known
-		if isRoot {
-			t, known = root, !a.inDef
-		}
-		for _, seg := range segs[:len(segs)-1] {
-			if !known || t == nil {
-				return nil, true
+			items := s.funcCompletion(text, a, root, off, expr)
+			items = append(items, s.varItems(text, a, off, expr, "")...)
+			if before := text[a.at : off-len(expr)]; !a.inDef && !inTemplateSyntax(before) && !strings.HasSuffix(strings.TrimSpace(before), "range") {
+				r := rng{offsetPos(text, off-len(expr)), offsetPos(text, off)}
+				items = append(items, memberItems(root, s.types, r, "4")...)
 			}
-			f, _, _ := member(t, seg, s.types)
-			if f == nil {
-				return nil, true
-			}
-			t = named(f.typeKey(), s.types)
+			return items, true
 		}
-		if t == nil || !known {
+		var t *typeInfo
+		switch head := expr[:k]; head {
+		case "":
+			if a.known {
+				t = a.dot
+			}
+		case "$":
+			if !a.inDef {
+				t = root
+			}
+		default:
+			_, t = a.scope().typeOf(head, root, a.inDef, s.types)
+		}
+		if t == nil {
 			return nil, true
 		}
-		partial := segs[len(segs)-1]
+		partial := expr[k+1:]
 		r := rng{offsetPos(text, off-len(partial)), offsetPos(text, off)}
-		items := []map[string]any{}
-		fs, ms := members(t, s.types)
-		for _, f := range fs {
-			items = append(items, map[string]any{
-				"label": f.Name, "kind": 5, "detail": f.Type, "documentation": f.Doc,
-				"textEdit": map[string]any{"range": r, "newText": f.Name},
-			})
-		}
-		for _, m := range ms {
-			items = append(items, map[string]any{
-				"label": m.Name, "kind": 2, "detail": m.Signature, "documentation": m.Doc,
-				"textEdit": map[string]any{"range": r, "newText": m.Name},
-			})
-		}
-		return items, true
+		return memberItems(t, s.types, r, ""), true
 	}
 	return nil, false
+}
+
+// inTemplateSyntax reports whether an action written so far is in the
+// template language (it reads from the dot), where a bare name is a
+// function, not a field of the root.
+func inTemplateSyntax(before string) bool {
+	before = strings.TrimSpace(strings.TrimLeft(before, "- "))
+	return strings.HasPrefix(before, ".") || strings.HasPrefix(before, "$") || strings.Contains(before, " .") || strings.Contains(before, " $")
+}
+
+// memberItems are t's fields and methods as completions over r.
+func memberItems(t *typeInfo, ts map[string]*typeInfo, r rng, sort string) []map[string]any {
+	items := []map[string]any{}
+	fs, ms := members(t, ts)
+	for _, f := range fs {
+		items = append(items, map[string]any{
+			"label": f.Name, "kind": 5, "detail": f.Type, "documentation": f.Doc, "sortText": sort + f.Name,
+			"textEdit": map[string]any{"range": r, "newText": f.Name},
+		})
+	}
+	for _, m := range ms {
+		items = append(items, map[string]any{
+			"label": m.Name, "kind": 2, "detail": m.Signature, "documentation": m.Doc, "sortText": sort + m.Name,
+			"textEdit": map[string]any{"range": r, "newText": m.Name},
+		})
+	}
+	return items
+}
+
+// varItems are the variables in scope at the action, written with
+// prefix ($ in the template language).
+func (s *lsp) varItems(text string, a action, off int, partial, prefix string) []map[string]any {
+	r := rng{offsetPos(text, off-len(partial)), offsetPos(text, off)}
+	items := []map[string]any{}
+	for name, v := range a.vars {
+		if v.at >= off-len(partial) && v.at <= off {
+			continue // the one being declared
+		}
+		items = append(items, map[string]any{
+			"label": prefix + name, "kind": 6, "detail": shortType(v.key), "sortText": "0" + name,
+			"textEdit": map[string]any{"range": r, "newText": prefix + name},
+		})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i]["label"].(string) < items[j]["label"].(string) })
+	return items
 }

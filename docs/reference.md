@@ -353,7 +353,7 @@ template's are:
     <td><button @click="Remove(row.ID)">Delete</button></td>
   </tr>
 {{ end }}
-<LiveForm :dialog="true" :open="DialogOpen" :form="Dialog.Form" />
+<LiveForm dialog :open="DialogOpen" :form="Dialog.Form" />
 ```
 
 - **Names.** An exported name (`Title`, `CanEdit(row)`) is a field or
@@ -372,10 +372,16 @@ template's are:
   As in Go, `for i := range x` gives the index of a slice or map and the
   value of an int or an iterator.
 - **State.** A `live.State` field reads as its value: `{{ if DialogOpen }}`.
-- **Checked at startup.** In a component's template every name is checked
-  against its struct, and loop variables against the element type:
-  `gs_card.html:2: GsCard has no field or method Titel (did you mean
-  Title?)`.
+- **Checked as the templates load.** With `Config.Dev` every name is
+  checked against the struct, and loop variables against the element
+  type: `gs_card.html:2: GsCard has no field or method Titel (did you
+  mean Title?)`, shown on the page that draws it (see the field check
+  under Components).
+- **In the editor.** `live lsp` completes, hovers, jumps to and checks
+  Go syntax as it does the template language: a bare name as the
+  struct's field or method, `row.` as the loop element's, the variables
+  in scope, and a call's signature (`CanEdit(` shows `r crud.Row`),
+  in actions, `:prop` values and an event's arguments.
 - **Not supported:** function literals, composite literals, type
   assertions and assignments to fields. Compute those in Go, in a method.
 
@@ -1678,7 +1684,13 @@ func (p *Report) Refresh(ctx context.Context) error {
 - Field typos are caught when the templates load: `{{.Titel}}` in a
   page's or a component's template (on its own dot or `$`) is
   "OrderShow has no field or method Titel (did you mean Title?)". With
-  `Config.Dev` it stops the app; without it, it is logged as a warning.
+  `Config.Dev` the page that draws it fails with the error (livelaravel
+  shows it on the debug page) until the file is fixed, while the rest of
+  the app runs; without it, it is logged as a warning.
+- With `Config.Dev` no template error stops the app: one that doesn't
+  parse is logged at startup and fails each render, so the page shows it,
+  and the next render after the fix draws again. Without `Config.Dev` it
+  stops the app, so a broken build never serves.
   Paths through maps, interfaces and `{{range}}`/`{{with}}` bodies are
   left to the render.
 - A live component's template is one element. DOM events on its tag

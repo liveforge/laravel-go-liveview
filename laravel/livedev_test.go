@@ -3,6 +3,7 @@ package livelaravel_test
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -21,8 +22,9 @@ import (
 
 type Board struct{}
 
-// A component that is not registered fails the app with a hint, except
-// under live:dev, which starts laravel dev with the overlay instead.
+// A component that is not registered fails the page with a hint (in
+// debug mode the app starts, and the debug page shows it), except under
+// live:dev, which starts laravel dev with the overlay instead.
 func TestLiveDev(t *testing.T) {
 	views := fstest.MapFS{
 		"board.html":        {Data: []byte(`<script setup>import Unregistered from "./unregistered"</script><div><Unregistered /></div>`)},
@@ -38,8 +40,15 @@ func TestLiveDev(t *testing.T) {
 			}},
 		})
 	}
-	if _, err := build(); err == nil || !strings.Contains(err.Error(), "laravel live:dev") {
-		t.Fatalf("no hint: %v", err)
+	app, err := build()
+	if err != nil {
+		t.Fatalf("a debug app starts with a broken template: %v", err)
+	}
+	res := httptest.NewRecorder()
+	app.ServeHTTP(res, httptest.NewRequest("GET", "/", nil))
+	app.Close()
+	if res.Code != http.StatusInternalServerError || !strings.Contains(res.Body.String(), "laravel live:dev") {
+		t.Fatalf("no hint on the page: %d %.300s", res.Code, res.Body.String())
 	}
 
 	args := os.Args
