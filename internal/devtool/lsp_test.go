@@ -471,3 +471,78 @@ func (t *Table) Saved(ctx context.Context) error { return nil }
 		t.Fatalf("diagnostics: %s", diags)
 	}
 }
+
+// Chains complete and check at every level, through struct types of the
+// module's other packages and generic ones: $.Table.Can.Delete, and
+// range .Page.Rows over a crud.Page[Row].
+func TestLSPFieldsAcrossPackages(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "handlers", "pages")
+	os.MkdirAll(dir, 0o755)
+	os.MkdirAll(filepath.Join(root, "handlers", "crud"), 0o755)
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "handlers", "crud", "crud.go"), []byte(`package crud
+
+type Table struct {
+	Noun string
+	Can  Can
+}
+
+// Can is what the user may do besides looking.
+type Can struct {
+	Add    bool
+	Delete bool // remove a row
+}
+
+type Page[T any] struct {
+	Rows  []T
+	Total int
+}
+
+func (p Page[T]) Pages() int { return 1 }
+`), 0o644)
+	os.WriteFile(filepath.Join(dir, "table.go"), []byte(`package pages
+
+import (
+	c "app/handlers/crud"
+)
+
+type Table struct {
+	Table c.Table
+	Page  *c.Page[Row]
+}
+
+type Row struct {
+	Name string
+}
+`), 0o644)
+	cl := start(t, root)
+	uri := pathURI(filepath.Join(dir, "table.html"))
+	text := "{{$.Table.Can.}}\n{{range .Page.Rows}}{{.N}}{{$.Table.Can.Delete}}{{end}}\n{{.Page.}}\n{{.Table.Can.Delte}}"
+	var notes []map[string]any
+	cl.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": text}})
+	at := func(line, col int) map[string]any {
+		return map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{line, col}}
+	}
+	res := string(cl.call("textDocument/completion", at(0, 14), &notes))
+	if !strings.Contains(res, `"label":"Delete"`) || !strings.Contains(res, `"label":"Add"`) || strings.Contains(res, `"label":"Noun"`) {
+		t.Fatalf("$.Table.Can.: %s", res)
+	}
+	res = string(cl.call("textDocument/completion", at(1, 23), nil))
+	if !strings.Contains(res, `"label":"Name"`) {
+		t.Fatalf("range .Page.Rows: %s", res)
+	}
+	res = string(cl.call("textDocument/completion", at(2, 8), nil))
+	if !strings.Contains(res, `"label":"Rows"`) || !strings.Contains(res, `"label":"Total"`) || !strings.Contains(res, `"label":"Pages"`) {
+		t.Fatalf(".Page.: %s", res)
+	}
+	res = string(cl.call("textDocument/hover", at(1, 45), nil))
+	if !strings.Contains(res, "Delete bool") || !strings.Contains(res, "remove a row") {
+		t.Fatalf("hover: %s", res)
+	}
+	diags := fmt.Sprint(notes)
+	// The half-typed {{.N}} is checked against Row, the range's element.
+	if !strings.Contains(diags, "Can has no field or method Delte (did you mean Delete?)") || !strings.Contains(diags, "Row has no field or method N") || strings.Count(diags, "has no field") != 2 {
+		t.Fatalf("diagnostics: %s", diags)
+	}
+}
