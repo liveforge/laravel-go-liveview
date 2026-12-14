@@ -117,7 +117,9 @@ func TestPageOnly(t *testing.T) {
 		})
 	}
 	lv := livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata"), Transport: "http",
-		ContextFuncs: func(ctx context.Context) template.FuncMap { return template.FuncMap{"visit": func() string { return "" }} }})
+		ContextFuncs: func(ctx context.Context) template.FuncMap {
+			return template.FuncMap{"visit": func() string { return "" }}
+		}})
 	a, err := laravel.New(laravel.Options{
 		Config:   laraveltest.Config(),
 		Env:      config.NewEnv(nil),

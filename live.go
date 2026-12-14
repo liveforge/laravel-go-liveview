@@ -542,6 +542,12 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		}
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.owner(r), expires: time.Now().Add(e.cfg.SessionTTL)})
 		e.serveDocument(w, r, page, doc, html)
+		if s.eager.Load() {
+			// <Suspense eager>: the deferred values load while the
+			// browser loads the page.
+			ctx := context.WithoutCancel(r.Context())
+			e.background(ctx, func(ctx context.Context) { s.prefetch(withSession(ctx, s), page) })
+		}
 	})
 }
 

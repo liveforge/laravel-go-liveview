@@ -188,3 +188,62 @@ func TestPassDefer(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
+
+// <Suspense eager> loads its deferred values from the first paint on:
+// the join finds them loaded.
+func TestSuspenseEager(t *testing.T) {
+	e, err := New(Config{Templates: fstest.MapFS{
+		"defer_page.html": {Data: []byte(`<div><Suspense eager>{{with .Stats}}<b>{{.Users}}</b>{{end}}<slot:fallback><i>wait</i></slot:fallback></Suspense></div>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", e.Page(func() any { return &deferPage{} }))
+	mux.Handle("/_live/", e.Runtime())
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	deferCalls["Stats"].Store(0)
+
+	res, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if !strings.Contains(string(body), "<i>wait</i>") {
+		t.Fatalf("first paint: %s", body)
+	}
+	for i := 0; deferCalls["Stats"].Load() == 0; i++ {
+		if i > 100 {
+			t.Fatal("Stats didn't start before the join")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	sid := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindSubmatch(body)[1]
+	ctx := context.Background()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/_live/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	_ = wsjson.Write(ctx, c, clientMsg{T: "join", S: string(sid)})
+	var reply serverMsg
+	if err := wsjson.Read(ctx, c, &reply); err != nil || reply.T != "render" {
+		t.Fatalf("join: %+v %v", reply, err)
+	}
+	reply = serverMsg{}
+	if err := wsjson.Read(ctx, c, &reply); err != nil || len(reply.Trees) != 1 {
+		t.Fatalf("the content after the join: %+v %v", reply, err)
+	}
+	got := fmt.Sprint(reply.Trees[0].Tree)
+	if h := reply.Trees[0].HTML; h != nil {
+		got = *h
+	}
+	if !strings.Contains(got, "<b>5</b>") {
+		t.Fatalf("the content after the join: %s", got)
+	}
+	if n := deferCalls["Stats"].Load(); n != 1 {
+		t.Fatalf("Stats loaded %d times", n)
+	}
+}

@@ -48,6 +48,14 @@ type Session struct {
 	// deferred are the deferred methods' values (defer.go).
 	deferMu  sync.Mutex
 	deferred map[string]any
+	// prefetching is the prefetch going on, or done, for the page
+	// (defer.go); eager says a <Suspense eager> showed its fallback, so
+	// the prefetch starts with the first paint.
+	prefetching *prefetchRun
+	eager       atomic.Bool
+	// ready says a navigate's prefetch finished in time: its <Suspense>
+	// shows the content at once.
+	ready atomic.Bool
 
 	v   int           // the version of the trees the browser holds after the last reply
 	req *http.Request // the page's request, for patches
@@ -442,7 +450,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 		}
 	}
 	if s.suspended.Load() {
-		s.prefetch(ctx)
+		s.prefetch(ctx, s.page)
 	}
 	if s.pendingStart.Swap(false) {
 		s.startPendingWork(ctx)

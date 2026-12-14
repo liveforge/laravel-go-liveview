@@ -20,8 +20,18 @@ import (
 // The first paint shows the fallback. Once the browser joins, the page
 // renders again with the content, so the components inside run their
 // Init only then. If the content fails, the error slot shows instead.
+//
+// <Suspense eager> starts loading the page's deferred values the content
+// reads with the first paint, so they are there, or nearer, when the
+// browser joins; a visitor that never joins (a crawler) costs the
+// queries. On a navigate the browser is there already: the deferred
+// values load first, and when they take under navigateWait the content
+// shows at once, without the fallback.
 type suspense struct {
 	Component
+	// Eager starts the deferred values the content reads with the first
+	// paint, not once the browser joins: <Suspense eager>.
+	Eager    bool
 	Children Node
 	Fallback Node
 	Error    Node
@@ -79,9 +89,14 @@ const fallbackOpen = `<lv-fallback><style>lv-fallback{display:contents}lv-fallba
 func (s *templateSet) suspend(f *frame, root, dot any, kv []any) (any, error) {
 	r := f.r
 	slots := map[string]string{}
+	eager := false
 	for i := 0; i+1 < len(kv); i += 2 {
-		if k, ok := kv[i].(string); ok && strings.HasPrefix(k, "$slot:") {
+		k, _ := kv[i].(string)
+		switch {
+		case strings.HasPrefix(k, "$slot:"):
 			slots[strings.TrimPrefix(k, "$slot:")] = kv[i+1].(string)
+		case k == "eager":
+			eager, _ = kv[i+1].(bool)
 		}
 	}
 	run := func(name string) (Node, error) {
@@ -98,8 +113,11 @@ func (s *templateSet) suspend(f *frame, root, dot any, kv []any) (any, error) {
 	}
 	sp := &suspense{}
 	var err error
-	if r.s != nil && !r.s.joined {
+	if r.s != nil && !r.s.joined && !r.s.ready.Load() {
 		r.s.suspended.Store(true)
+		if eager {
+			r.s.eager.Store(true)
+		}
 		sp.Children, err = run(slots["fallback"])
 		if sp.Children != "" {
 			sp.Children = fallbackOpen + sp.Children + "</lv-fallback>"

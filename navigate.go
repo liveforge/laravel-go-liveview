@@ -261,6 +261,10 @@ func (e *Engine) heldSession(id string, r *http.Request) *Session {
 	return e.borrow(id, r)
 }
 
+// navigateWait is how long a navigate waits for its page's deferred
+// values before it shows a <Suspense> fallback.
+const navigateWait = 150 * time.Millisecond
+
 // navigate makes page the session's, from request r, and returns what
 // changed for the browser; false, with the session as it was, when the
 // page needs another transport than the one the browser has open.
@@ -282,9 +286,21 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request) (Patc
 	s.js, s.emits = nil, nil
 	s.sh.deps = map[string]map[uint64]bool{} // nothing of the old page is kept by value
 	s.deferMu.Lock()
-	oldDeferred := s.deferred
-	s.deferred = nil
+	oldDeferred, oldPrefetch := s.deferred, s.prefetching
+	s.deferred, s.prefetching = nil, nil
 	s.deferMu.Unlock()
+	oldEager := s.eager.Swap(false)
+	// The browser is there: a <Suspense>'s deferred values start now, and
+	// when they come within navigateWait its content shows at once.
+	s.ready.Store(false)
+	loaded := make(chan bool, 1)
+	pctx := context.WithoutCancel(ctx)
+	s.e.background(pctx, func(context.Context) { loaded <- s.prefetch(pctx, page) })
+	select {
+	case had := <-loaded:
+		s.ready.Store(had)
+	case <-time.After(navigateWait):
+	}
 	trees, err := s.update(context.WithValue(ctx, sessionKey{}, s), "", nil)
 	pending := s.pendingStart.Swap(s.pendingWork())
 	if err != nil || s.e.transportFor(s) != s.tr {
@@ -292,8 +308,9 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request) (Patc
 		s.page, s.comps, s.byCID, s.nextC, s.req, s.joined = old.page, old.comps, old.byCID, old.nextC, old.req, old.joined
 		s.sh.restore(old.snap)
 		s.suspended.Store(suspended)
+		s.eager.Store(oldEager)
 		s.deferMu.Lock()
-		s.deferred = oldDeferred
+		s.deferred, s.prefetching = oldDeferred, oldPrefetch
 		s.deferMu.Unlock()
 		return Patch{}, false
 	}

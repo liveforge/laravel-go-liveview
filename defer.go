@@ -339,18 +339,37 @@ func (s *Session) deferPut(key string, v any) {
 	s.deferred[key] = v
 }
 
+// prefetchRun is a prefetch going on: another one waits for it, and a
+// navigate, which drops the session's deferred values, drops it.
+type prefetchRun struct{ done chan struct{} }
+
 // prefetch loads the page's deferred values its templates read, in
-// parallel, before the render after the join.
-func (s *Session) prefetch(ctx context.Context) {
+// parallel, before the render after the join; or, for a <Suspense
+// eager>, from the first paint on. A prefetch already going on is
+// waited for instead. It reports whether there were values to load.
+func (s *Session) prefetch(ctx context.Context, page any) bool {
+	s.deferMu.Lock()
+	if run := s.prefetching; run != nil {
+		s.deferMu.Unlock()
+		select {
+		case <-run.done:
+		case <-ctx.Done():
+		}
+		return true
+	}
+	run := &prefetchRun{done: make(chan struct{})}
+	s.prefetching = run
+	pv := reflect.ValueOf(page)
+	s.deferMu.Unlock()
+	defer close(run.done)
 	t, err := s.e.templates()
 	if err != nil {
-		return
+		return false
 	}
 	u, _ := deferUses.Load(t)
 	used, _ := u.(map[string]bool)
-	pv := reflect.ValueOf(s.page)
 	if len(used) == 0 || pv.Kind() != reflect.Pointer || pv.IsNil() {
-		return
+		return false
 	}
 	var names []string
 	for name := range used {
@@ -368,11 +387,19 @@ func (s *Session) prefetch(ctx context.Context) {
 		go func() {
 			defer wg.Done()
 			if v, err := callDeferred(ctx, pv, name); err == nil {
-				s.deferPut("\x00"+name, v)
+				s.deferMu.Lock()
+				if s.prefetching == run { // not a page navigated away from
+					if s.deferred == nil || len(s.deferred) >= deferCap {
+						s.deferred = map[string]any{}
+					}
+					s.deferred["\x00"+name] = v
+				}
+				s.deferMu.Unlock()
 			} // an error comes again from the render, to its error slot
 		}()
 	}
 	wg.Wait()
+	return len(names) > 0
 }
 
 // Reload drops the session's deferred values named (all of them with

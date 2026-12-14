@@ -1335,6 +1335,13 @@ Without an error slot, the page fails as it would without Suspense.
   content that loads sooner replaces it without a flash of skeleton.
 - Slots are spelled `<slot:name>` or `<x-slot:name>`. Without a fallback,
   nothing shows until the join.
+- `<Suspense eager>` starts the page's deferred values the content reads
+  (see Deferred values) with the first paint, so they are ready, or
+  nearer, when the browser joins. A visitor that never joins, such as a
+  crawler, still costs those queries.
+- On a navigate the browser is already there: the page's deferred values
+  load first, and when they come within 150ms the content shows at once,
+  without the fallback.
 - Suspense blocks nest, and a component's template can use them.
 - Outside a live page, such as in a plain view, the content renders at
   once.
