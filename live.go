@@ -202,6 +202,10 @@ type Config struct {
 	// upload:"direct". The field's accept and max rules are checked
 	// first, against what the browser says of the file.
 	Presign func(ctx context.Context, f FileInfo) (Presigned, error)
+
+	// Observer hears every event (handler, time, bytes), for metrics.
+	// Each event also logs through slog at Debug.
+	Observer Observer
 }
 
 // LayoutData is what the layout template receives.
@@ -262,6 +266,7 @@ type Engine struct {
 	broken    map[string]error // pages that did not load, by name
 	scripts   *scriptBundle    // the component scripts, served under Prefix
 	colocated bool             // templates sit beside their structs (live.Files)
+	recent    recentEvents     // the last events, for Debug
 }
 
 type pendingSession struct {

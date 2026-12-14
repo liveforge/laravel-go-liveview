@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [".", "laravel"]
+        module: [".", "laravel", "liveotel"]
     defaults:
       run:
         working-directory: ${{ matrix.module }}

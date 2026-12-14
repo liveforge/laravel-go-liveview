@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
@@ -249,9 +250,12 @@ func (s *Session) Event(ctx context.Context, name string, args map[string]any) P
 // cid ("" for the page), renders that component again and returns what
 // changed in it.
 func (s *Session) ComponentEvent(ctx context.Context, cid, name string, args map[string]any) Patch {
-	return s.within(ctx, s.address(), func(ctx context.Context) Patch {
+	start := time.Now()
+	p := s.within(ctx, s.address(), func(ctx context.Context) Patch {
 		return s.componentEvent(ctx, cid, name, args)
 	})
+	s.observe(ctx, cid, name, start, p)
+	return p
 }
 
 func (s *Session) componentEvent(ctx context.Context, cid, name string, args map[string]any) Patch {

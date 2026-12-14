@@ -19,6 +19,7 @@ edge case, by topic.
 - [Component rules](#component-rules)
 - [Layouts](#layouts)
 - [Component script rules](#component-script-rules)
+- [Observability](#observability)
 - [Performance](#performance)
 - [Browser and reconnects](#browser-and-reconnects)
 - [Transports](#transports)
@@ -1107,6 +1108,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `Go` | a goroutine (livelaravel: `laravel.Background`) | runs work the engine starts in the background, such as `Connected` |
 | `Inject` | none (livelaravel: `Services`) | fills a page's or component's dependencies before `Mount`/`Init` and on each callback |
 | `Bus` | this process only | a `live.Bus` that carries `Publish` to the app's other servers (`livelaravel.RedisBus`) |
+| `Observer` | none | hears every event's handler, time and bytes, for metrics (see [Observability](#observability)) |
 | `Presign` | none | signs a storage URL for a `live.Upload` field tagged `upload:"direct"` (see [Uploads](#uploads)) |
 | `Middleware` | none | `func(live.HandlerFunc) live.HandlerFunc` wrappers around every event (see [Middleware](#middleware)) |
 
@@ -1506,6 +1508,23 @@ type Layout struct {
 - A script with `src`, a non-JavaScript `type`, or `inline` stays in the
   HTML. Scripts in page templates and the layout are not moved.
 - A component has at most one `<script setup>` and one plain `<script>`.
+
+## Observability
+
+Each event logs through `slog` at Debug: page, handler, time and the
+reply's bytes. For metrics, set `Config.Observer`; `liveotel` (its own
+module) reports to OpenTelemetry:
+
+```go
+live.Config{Observer: liveotel.New(otel.GetMeterProvider())}
+```
+
+- An `Observer` has one method, `Event(ctx, live.EventStats)`, with the
+  session, page, component, handler, duration, bytes and error text.
+- In development, mount the debug page as pprof is mounted:
+  `http.Handle("/_live/debug/", lv.Debug())`. It lists the sessions, and
+  for each its fields, live components and recent events. It answers
+  only with `Config.Dev`.
 
 ## Performance
 
