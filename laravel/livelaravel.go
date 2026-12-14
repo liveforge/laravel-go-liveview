@@ -241,7 +241,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.PageError = pageError
 	}
 	r.Errors(web.Errors{Ignore: p.reported})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, makeCommand{"page"}, &makeComponentCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -417,6 +417,56 @@ func (devCommand) Description() string {
 
 func (devCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("dev", nil)
+}
+
+// makeCommand is laravel make:live Orders [dir]: a page's .go, .html
+// and test, as the live command's live new page writes them.
+type makeCommand struct{ kind string }
+
+func (makeCommand) Name() string { return "make:live" }
+
+func (makeCommand) Description() string {
+	return "Create a live page: its struct, template and test"
+}
+
+func (makeCommand) Arguments() []laravel.Argument {
+	return []laravel.Argument{
+		{Name: "name", Description: "The page's Go type, such as OrderList", Required: true},
+		{Name: "dir", Description: "The folder to write to; the current one when omitted"},
+	}
+}
+
+func (m makeCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Generate(append([]string{"page"}, c.Args...))
+}
+
+// makeComponentCommand is laravel make:component Card [dir]
+// [-island vue]: a component's .go, .html and test, or an island file.
+type makeComponentCommand struct{ island string }
+
+func (*makeComponentCommand) Name() string { return "make:component" }
+
+func (*makeComponentCommand) Description() string {
+	return "Create a live component (or, with -island, a Vue, React or Svelte island)"
+}
+
+func (*makeComponentCommand) Arguments() []laravel.Argument {
+	return []laravel.Argument{
+		{Name: "name", Description: "The component's Go type, such as Card", Required: true},
+		{Name: "dir", Description: "The folder to write to; ./components when omitted"},
+	}
+}
+
+func (m *makeComponentCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&m.island, "island", "", "write an island instead: `vue`, react or svelte")
+}
+
+func (m *makeComponentCommand) Run(ctx context.Context, c *console.Console) error {
+	args := append([]string{"component"}, c.Args...)
+	if m.island != "" {
+		args = append(args, "--island="+m.island)
+	}
+	return devtool.Generate(args)
 }
 
 // upgradeCommand is laravel live:upgrade [version]: the live modules

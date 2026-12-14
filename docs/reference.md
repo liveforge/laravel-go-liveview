@@ -1042,6 +1042,12 @@ into your project.
 
 - `live dev` runs `laravel dev` in a go.laravel.com app. In any other
   project it builds your app and restarts it on save.
+- `live new page OrderList [dir]` (`laravel make:live` in an app) writes
+  `order_list.go`, `order_list.html` and a `livetest` test;
+  `live new component Card [dir]` (`laravel make:component`) the same for
+  a component, in `./components` by default. `--island=vue` (`react`,
+  `svelte`; `-island` for make:component) writes an island file instead.
+  Neither overwrites a file.
 - `live build`, `run`, `test`, `vet`, `install` and `list` run the same go
   command with the overlay.
 - `live overlay` prints the overlay file, for

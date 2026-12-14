@@ -5,6 +5,7 @@
 // your project.
 //
 //	live dev               # laravel dev (or build, run and restart on save)
+//	live new page Orders   # orders.go, orders.html, orders_test.go (or: new component Card [--island=vue])
 //	live lsp               # language server for templates (VS Code: editors/vscode)
 //	live types             # TypeScript types for component scripts, in .live/types
 //	live build ./...       # go build, with the overlay
