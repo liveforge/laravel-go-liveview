@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -22,31 +24,63 @@ import (
 // handler's, and the error's own type in place of liveError.
 
 // debugSource is the package's Errors.Respond: in debug mode, it adds
-// where the app's code failed to the debug page of a live error.
-func debugSource(r *web.Request, res *web.Response, err error) *web.Response {
+// where the app's code failed to the debug page of a live error: the
+// Go line, and the template line a template error names.
+func (p *Package) debugSource(r *web.Request, res *web.Response, err error) *web.Response {
 	if res == nil || len(res.Body) == 0 || res.Status < 500 || !config.From(r).App.Debug ||
 		!strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
 		return nil
 	}
+	base := config.From(r).App.BasePath
+	var panels []panel
 	var at interface{ Callers() []uintptr }
-	if !errors.As(err, &at) {
+	if errors.As(err, &at) {
+		if f, ok := appFrame(at.Callers(), base); ok {
+			title := "Caller location"
+			var wp *web.PanicError
+			if errors.As(err, &wp) && wp.Value != nil {
+				title = "Panic location"
+			}
+			panels = append(panels, panel{Title: title, Location: relative(base, f.File) + ":" + strconv.Itoa(f.Line),
+				Language: "go", Lines: excerpt(readFile(f.File), f.Line)})
+		}
+	}
+	if tp, ok := p.templatePanel(base, err); ok {
+		panels = append(panels, tp)
+	}
+	if len(panels) == 0 {
 		return nil
 	}
-	f, ok := appFrame(at.Callers(), config.From(r).App.BasePath)
-	if !ok {
-		return nil
-	}
-	title := "Caller location"
-	var wp *web.PanicError
-	if errors.As(err, &wp) && wp.Value != nil {
-		title = "Panic location"
-	}
-	body, ok := withSource(res.Body, title, f, relative(config.From(r).App.BasePath, f.File), errorType(err))
+	body, ok := withSource(res.Body, panels, errorType(err))
 	if !ok {
 		return nil
 	}
 	res.Body = body
 	return res
+}
+
+// templateAt matches where a template failed: "template: NAME:LINE:COL:".
+// A live template's NAME is its file, as the app's Templates hold it.
+var templateAt = regexp.MustCompile(`template: ([^\s:"]+\.html):(\d+):(\d+):`)
+
+// templatePanel is the source around the deepest template line err
+// names: the template that failed, past the ones that called it.
+func (p *Package) templatePanel(base string, err error) (panel, bool) {
+	all := templateAt.FindAllStringSubmatch(err.Error(), -1)
+	if len(all) == 0 {
+		return panel{}, false
+	}
+	m := all[len(all)-1]
+	line, _ := strconv.Atoi(m[2])
+	src, rerr := fs.ReadFile(p.cfg.Templates, m[1])
+	if rerr != nil {
+		src = readFile(filepath.Join(base, m[1]))
+	}
+	lines := excerpt(src, line)
+	if lines == nil {
+		return panel{}, false
+	}
+	return panel{Title: "Template", Location: m[1] + ":" + m[2] + ":" + m[3], Language: "html", Lines: lines}, true
 }
 
 // appFrame is the first frame of pcs in the app's own code, beneath
@@ -94,28 +128,33 @@ var (
 	liveErrTitle = []byte(`>*livelaravel.liveError</h1>`)
 )
 
-// withSource is page with a source panel titled title for f, shown as
-// file, f as its location under the title, and kind as its type in place of liveError.
-// ok is false when page isn't the debug page withSource knows.
-func withSource(page []byte, title string, f runtime.Frame, file, kind string) ([]byte, bool) {
+// panel is a source panel of the framework's debug page.
+type panel struct {
+	Title, Location, Language string
+	Lines                     []sourceLine
+}
+
+// withSource is page with panels before its other diagnostics, the
+// first panel's location under the title, and kind as its type in
+// place of liveError. ok is false when page isn't the debug page
+// withSource knows.
+func withSource(page []byte, panels []panel, kind string) ([]byte, bool) {
 	i := bytes.Index(page, diagnostics)
 	if i < 0 {
 		return nil, false
 	}
 	i += len(diagnostics)
-	at := file + ":" + strconv.Itoa(f.Line)
-	var panel bytes.Buffer
-	if err := sourcePanel.Execute(&panel, struct {
-		Title, Location string
-		Lines           []sourceLine
-	}{title, at, excerpt(f.File, f.Line)}); err != nil {
-		return nil, false
+	var html bytes.Buffer
+	for _, p := range panels {
+		if err := sourcePanel.Execute(&html, p); err != nil {
+			return nil, false
+		}
 	}
-	out := make([]byte, 0, len(page)+panel.Len()+len(at))
+	out := make([]byte, 0, len(page)+html.Len()+len(panels[0].Location))
 	out = append(out, page[:i]...)
-	out = append(out, panel.Bytes()...)
+	out = append(out, html.Bytes()...)
 	out = append(out, page[i:]...)
-	out = bytes.Replace(out, emptyAt, []byte(`location">`+template.HTMLEscapeString(at)+`</div>`), 1)
+	out = bytes.Replace(out, emptyAt, []byte(`location">`+template.HTMLEscapeString(panels[0].Location)+`</div>`), 1)
 	out = bytes.Replace(out, liveErrTitle, []byte(">"+template.HTMLEscapeString(kind)+"</h1>"), 1)
 	return out, true
 }
@@ -127,7 +166,7 @@ var sourcePanel = template.Must(template.New("source").Parse(`
                 <details open class="source-panel rounded-lg border border-neutral-200 dark:border-white/10 overflow-hidden shadow-xs">
                     <summary class="flex items-center gap-3 bg-white dark:bg-white/3 font-mono text-xs"><span class="source-dot bg-rose-500" aria-hidden="true"></span><span>{{.Location}}</span></summary>
                     {{- if .Lines}}
-                    <div data-language="go" class="source-code text-sm bg-neutral-50 border-t border-neutral-100 dark:bg-neutral-900 dark:border-white/10"><pre><code>{{range .Lines}}<span class="source-line"{{if .Current}} aria-current="true"{{end}}><span class="line-number">{{.Number}}</span>{{.Text}}</span>{{end}}</code></pre></div>
+                    <div data-language="{{.Language}}" class="source-code text-sm bg-neutral-50 border-t border-neutral-100 dark:bg-neutral-900 dark:border-white/10"><pre><code>{{range .Lines}}<span class="source-line"{{if .Current}} aria-current="true"{{end}}><span class="line-number">{{.Number}}</span>{{.Text}}</span>{{end}}</code></pre></div>
                     {{- else}}
                     <p class="source-unavailable text-sm text-neutral-500 dark:text-neutral-400">Source unavailable.</p>
                     {{- end}}
@@ -140,11 +179,15 @@ type sourceLine struct {
 	Current bool
 }
 
-// excerpt is the source around line of file, or nil when it can't be
-// read.
-func excerpt(file string, line int) []sourceLine {
-	src, err := os.ReadFile(file)
-	if err != nil {
+// readFile is file's source, or nil when it can't be read.
+func readFile(file string) []byte {
+	src, _ := os.ReadFile(file)
+	return src
+}
+
+// excerpt is the source around line of src, or nil when src has none.
+func excerpt(src []byte, line int) []sourceLine {
+	if src == nil {
 		return nil
 	}
 	lines := strings.Split(strings.TrimSuffix(string(src), "\n"), "\n")

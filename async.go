@@ -112,6 +112,11 @@ func (a *Async[T]) start(ctx context.Context, s *Session, path string, fn func(c
 				return nil // started again, or cancelled
 			}
 			a.value, a.err, a.loading, a.done, a.run = v, err, false, true, nil
+			if err != nil {
+				// The template shows its error state; the app's log and,
+				// in development, the error's page get it too.
+				s.caughtError(ctx, err)
+			}
 			return nil
 		}
 		s.deliver(rctx, l, struct{}{})

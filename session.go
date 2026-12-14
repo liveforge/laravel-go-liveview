@@ -71,6 +71,10 @@ type Session struct {
 	failMu   sync.Mutex
 	failures map[int]error
 	failN    int
+	// caught is the page of an error a render caught (a <Suspense>
+	// showing its error slot), for the next patch to open; "" for none.
+	caught       string
+	caughtStatus int
 
 	// Uploads (upload.go): the session's temporary files.
 	upMu  sync.Mutex
@@ -375,6 +379,12 @@ func (s *Session) upgrade() bool {
 
 // stamp versions a patch of changes; s.mu is held.
 func (s *Session) stamp(p Patch) Patch {
+	s.failMu.Lock()
+	if s.caught != "" && p.Page == "" {
+		p.Page, p.Status = s.caught, s.caughtStatus
+	}
+	s.caught, s.caughtStatus = "", 0
+	s.failMu.Unlock()
 	if len(p.Trees) > 0 {
 		p.Base = s.v
 		s.v++
@@ -447,8 +457,7 @@ func (s *Session) waits() bool {
 func connectedHook(pv reflect.Value, ctx context.Context) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("live: Connected panicked: %v", r)
-			log.Print(err)
+			err = recovered("live: Connected panicked: %v", r)
 		}
 	}()
 	return callHook(pv, "Connected", ctx, nil)

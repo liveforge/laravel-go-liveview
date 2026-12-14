@@ -1324,8 +1324,9 @@ component loads its own data, and the page needs no `Loaded` flag.
 If the content fails, the error slot shows instead: a component's `Init`
 returned an error, or a method returned one. A method that returns
 `(string, error)` shows its string (`{{.Total}}`) and fails on its error.
-The error is logged. Without an error slot, the page fails as it would
-without Suspense.
+The error is reported as a failed event's is, and with `Config.Dev` (in
+a go.laravel.com app, debug mode) its page opens over the live page.
+Without an error slot, the page fails as it would without Suspense.
 
 - The fallback stays invisible for its first 200ms, keeping its space:
   content that loads sooner replaces it without a flash of skeleton.
