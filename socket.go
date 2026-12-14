@@ -58,6 +58,16 @@ func (e *Engine) Runtime() http.Handler {
 			_, _ = w.Write(src)
 		})
 	}
+	mux.HandleFunc("GET "+e.cfg.Prefix+"/components.css", func(w http.ResponseWriter, r *http.Request) {
+		b := e.bundle()
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		if r.URL.Query().Get("v") == b.cssHash && b.cssHash != "" {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		_, _ = w.Write([]byte(b.css))
+	})
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/components.js", func(w http.ResponseWriter, r *http.Request) {
 		b := e.bundle()
 		serveJS(w, r, b.index, b.hash)
@@ -85,6 +95,7 @@ func (e *Engine) Runtime() http.Handler {
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/events", e.serveEvents)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/poll", e.servePoll)
 	mux.HandleFunc("POST "+e.cfg.Prefix+"/s/{id}/upload", e.serveUpload)
+	mux.HandleFunc("POST "+e.cfg.Prefix+"/s/{id}/presign", e.servePresign)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/file/{file}", e.serveFile)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/error/{n}", e.serveError)
 	return mux
@@ -123,7 +134,9 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	// A dropped socket can join the session again within SessionTTL,
 	// from the same owner.
+	s.connection(1)
 	defer func() {
+		s.connection(-1)
 		e.sockets.Delete(s.id)
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.owner(r), expires: time.Now().Add(e.cfg.SessionTTL)})
 	}()

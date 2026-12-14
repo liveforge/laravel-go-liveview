@@ -14,7 +14,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode"
+
+	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
 )
 
 // verifyTracking renders every tracked update again in full and checks
@@ -71,7 +74,21 @@ type Session struct {
 
 	// Uploads (upload.go): the session's temporary files.
 	upMu  sync.Mutex
+	dir   directs // presigned uploads waiting to finish
 	files map[string]*File
+
+	// Background work (async.go): the Async runs going on, and whether
+	// work started before the browser joined waits for it.
+	asyncMu      sync.Mutex
+	asyncs       map[*asyncRun]bool
+	pendingStart atomic.Bool
+	painted      bool // the first render is done; s.mu guards it
+
+	// Connections (presence.go): how many are open, and what runs when
+	// the last closes or one opens again.
+	awayMu  sync.Mutex
+	conns   int
+	awayFns map[string]func(away bool)
 
 	outMu  sync.Mutex
 	out    []serverMsg   // messages for the browser outside a reply (SSE, poll)
@@ -124,7 +141,25 @@ func newSession(e *Engine, page any) (*Session, error) {
 	if reflect.TypeOf(page).Kind() != reflect.Pointer {
 		return nil, fmt.Errorf("page %T must be a pointer", page)
 	}
-	return &Session{e: e, id: newID(), page: page, comps: map[string]*liveEntry{}, streams: map[*streamCore]bool{}, byCID: map[string]string{}, sh: newShadow(&e.statics), outSig: make(chan struct{}, 1)}, nil
+	s := &Session{e: e, id: newID(), page: page, comps: map[string]*liveEntry{}, streams: map[*streamCore]bool{}, byCID: map[string]string{}, sh: newShadow(&e.statics), outSig: make(chan struct{}, 1)}
+	if testhook.On.Load() {
+		testhook.Put(s.id, s.state)
+	}
+	return s, nil
+}
+
+// state is the page's struct, or the live component's with DOM id cid,
+// for livetest.State.
+func (s *Session) state(cid string) (any, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cid == "" {
+		return s.page, true
+	}
+	if en := s.comps[s.byCID[cid]]; en != nil {
+		return en.inst.Interface(), true
+	}
+	return nil, false
 }
 
 // ID is the session's id, written into the page's root element.
@@ -140,6 +175,8 @@ func (s *Session) renderRoot(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	s.pendingStart.Store(s.pendingWork())
+	s.painted = true
 	s.tr = s.e.transportFor(s)
 	return s.wrap(stripMarkers(out)), nil
 }
@@ -181,15 +218,27 @@ func (s *Session) wrap(html string) string {
 	if s.e.cfg.Dev {
 		tr += ` data-lv-dev` // the browser shows script errors over the page
 	}
+	if s.e.cfg.Presign != nil {
+		tr += ` data-lv-presign` // ask before each upload where it goes
+	}
 	return `<div data-lv-root data-lv-session="` + s.id + `"` + tr + `>` + html + `</div>`
 }
 
-// Push queues a client command from inside an event handler.
-func Push(ctx context.Context, cmd Command) {
+// Push queues browser commands from inside an event handler; they run
+// before the patch. Package js builds them: Push(ctx, js.Show("#m")).
+func Push(ctx context.Context, cmds ...JS) {
 	if s, ok := ctx.Value(sessionKey{}).(*Session); ok {
-		s.js = append(s.js, cmd)
+		for _, c := range cmds {
+			s.js = append(s.js, c.JS()...)
+		}
 	}
 }
+
+// JS is what Push sends: a Command, or a js.Cmd from package js.
+type JS interface{ JS() []Command }
+
+// JS makes a Command a JS.
+func (c Command) JS() []Command { return []Command{c} }
 
 // Event runs the page's handler name with args, renders the page again
 // and returns what changed. Calls run one at a time.
@@ -201,9 +250,12 @@ func (s *Session) Event(ctx context.Context, name string, args map[string]any) P
 // cid ("" for the page), renders that component again and returns what
 // changed in it.
 func (s *Session) ComponentEvent(ctx context.Context, cid, name string, args map[string]any) Patch {
-	return s.within(ctx, s.address(), func(ctx context.Context) Patch {
+	start := time.Now()
+	p := s.within(ctx, s.address(), func(ctx context.Context) Patch {
 		return s.componentEvent(ctx, cid, name, args)
 	})
+	s.observe(ctx, cid, name, start, p)
+	return p
 }
 
 func (s *Session) componentEvent(ctx context.Context, cid, name string, args map[string]any) Patch {
@@ -224,28 +276,45 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 		target = entry.inst.Interface()
 		ctx = context.WithValue(ctx, componentKey{}, path)
 	}
-	var err error
 	var shown map[string][]string // a form's errors, for the browser
 	valid := false
-	switch name {
-	case SetEvent:
-		field, _ := args["field"].(string)
-		err = setField(target, field, args["value"])
-	case uploadEvent:
-		err = s.applyUpload(ctx, target)
-	case ValidateEvent:
-		shown, err = s.validateField(ctx, target, args)
-		valid = err == nil && len(shown) == 0
-	default:
-		err = s.call(ctx, target, name, args)
-		if fe := s.e.fieldErrors(err); fe != nil {
-			s.setErrors(name, fe)
-			shown, err = fe, nil
-		} else if err == nil && s.errs[name] != nil {
-			s.setErrors(name, nil)
-			valid = true
+	run := func(ctx context.Context, ev Event) (err error) {
+		target, name, args := ev.Target, ev.Name, ev.Args
+		switch name {
+		case SetEvent:
+			field, _ := args["field"].(string)
+			err = setField(target, field, args["value"])
+		case uploadEvent:
+			err = s.applyUpload(ctx, target)
+		case ValidateEvent:
+			shown, err = s.validateField(ctx, target, args)
+			valid = err == nil && len(shown) == 0
+		case RecoverEvent:
+			err = s.recoverForm(ctx, target, args)
+		default:
+			err = s.call(ctx, target, name, args)
+			if fe := s.e.fieldErrors(err); fe != nil {
+				s.setErrors(name, fe)
+				shown, err = fe, nil
+			} else if err == nil && s.errs[name] != nil {
+				s.setErrors(name, nil)
+				valid = true
+			}
+		}
+		return err
+	}
+	h := run
+	if mw := s.e.cfg.Middleware; len(mw) > 0 {
+		h = func(ctx context.Context, ev Event) (err error) {
+			defer func() {
+				if r := recover(); r != nil {
+					err = recovered("live: middleware panicked on %s: %v", ev.Name, r)
+				}
+			}()
+			return chain(run, mw)(ctx, ev)
 		}
 	}
+	err := h(ctx, Event{Page: s.page, Target: target, Name: name, Args: args})
 	if err != nil {
 		return s.fail(ctx, err, s.js)
 	}
@@ -297,7 +366,7 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 // upgrade moves a page on the HTTP transport that started listening to
 // the event stream, which carries what the server publishes; s.mu is held.
 func (s *Session) upgrade() bool {
-	if s.tr != transportHTTP || !s.listening.Load() || hub.count(s) == 0 {
+	if s.tr != transportHTTP || !(s.listening.Load() && hub.count(s) > 0 || s.running()) {
 		return false
 	}
 	s.tr = transportSSE
@@ -343,7 +412,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	s.joined = true
 	pv := reflect.ValueOf(s.page)
 	hook := pv.MethodByName("Connected").IsValid()
-	if !hook && !s.suspended.Load() {
+	if !hook && !s.suspended.Load() && !s.pendingStart.Load() {
 		return Patch{}, false
 	}
 	s.js, s.emits = nil, nil
@@ -356,6 +425,9 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	if s.suspended.Load() {
 		s.prefetch(ctx)
 	}
+	if s.pendingStart.Swap(false) {
+		s.startPendingWork(ctx)
+	}
 	trees, err := s.update(ctx, "", nil)
 	if err != nil {
 		return s.fail(ctx, err, s.js), true
@@ -364,9 +436,10 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 }
 
 // waits reports whether the page renders again once a browser joins:
-// it has a Connected hook, or showed a <Suspense> fallback.
+// it has a Connected hook, showed a <Suspense> fallback, or started an
+// Async's work before the join.
 func (s *Session) waits() bool {
-	return s.suspended.Load() || reflect.ValueOf(s.page).MethodByName("Connected").IsValid()
+	return s.suspended.Load() || s.pendingStart.Load() || reflect.ValueOf(s.page).MethodByName("Connected").IsValid()
 }
 
 // connectedHook runs Connected, which runs outside a request's handler,
@@ -495,6 +568,7 @@ func (s *Session) drop(path string, seen map[string]bool) {
 	if s.listening.Load() {
 		hub.drop(s, func(p string) bool { return p == "" || s.comps[p] != nil })
 	}
+	s.stopAsync(func(p string) bool { return p == "" || s.comps[p] != nil })
 }
 
 // Render returns every instance's whole tree, for a browser that joins
@@ -592,7 +666,7 @@ func isHandler(mt reflect.Type) bool {
 		(mt.NumOut() == 0 || mt.NumOut() == 1 && mt.Out(0) == errType)
 }
 
-var reservedMethods = map[string]bool{"Mount": true, "Update": true, "Init": true, "Template": true, "Title": true, "Connected": true, "HandleParams": true}
+var reservedMethods = map[string]bool{"Mount": true, "Update": true, "Init": true, "Template": true, "Title": true, "Connected": true, "HandleParams": true, "Recover": true}
 
 // NoHandlerError is an event naming no handler of the page.
 type NoHandlerError struct{ Name, Page string }
@@ -633,6 +707,7 @@ func bindStruct(t reflect.Type, args map[string]any, lenient bool) (reflect.Valu
 	}
 	v := reflect.New(base).Elem()
 	var bad map[string][]string
+	args = expandKeys(args)
 	for i := 0; i < base.NumField(); i++ {
 		f := base.Field(i)
 		if !f.IsExported() {
@@ -655,6 +730,12 @@ func bindStruct(t reflect.Type, args map[string]any, lenient bool) (reflect.Valu
 		}
 		if str, isStr := raw.(string); lenient && isStr && strings.TrimSpace(str) == "" && f.Type.Kind() != reflect.String {
 			continue
+		}
+		if nestable(f.Type) {
+			if fv, ok := bindNested(f.Type, raw, key, lenient, &bad); ok {
+				v.Field(i).Set(fv)
+				continue
+			}
 		}
 		fv, err := convert(f.Type, raw)
 		if err != nil {

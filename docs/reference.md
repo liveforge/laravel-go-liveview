@@ -19,6 +19,7 @@ edge case, by topic.
 - [Component rules](#component-rules)
 - [Layouts](#layouts)
 - [Component script rules](#component-script-rules)
+- [Observability](#observability)
 - [Performance](#performance)
 - [Browser and reconnects](#browser-and-reconnects)
 - [Transports](#transports)
@@ -132,6 +133,31 @@ type Search struct {
 }
 ```
 
+### Middleware
+
+Code that runs around every event (audit, timing, authorization) is
+middleware, as in net/http:
+
+```go
+func audit(next live.HandlerFunc) live.HandlerFunc {
+	return func(ctx context.Context, e live.Event) error {
+		start := time.Now()
+		err := next(ctx, e)
+		slog.Info("live event", "handler", e.Name, "took", time.Since(start), "err", err)
+		return err
+	}
+}
+
+lv, _ := live.New(live.Config{Middleware: []func(live.HandlerFunc) live.HandlerFunc{audit}})
+```
+
+- `live.Event` has the `Page`, the `Target` whose handler runs (the page
+  or a live component), the handler's `Name` and its `Args`. Bound fields
+  arrive as `$set`, as-you-type checks as `$validate`.
+- Returning an error without calling `next` refuses the event; the
+  browser shows it as a failed handler. The first middleware is the
+  outermost.
+
 ### Forms
 
 A handler whose argument has a `Rules()` method, the form a framework
@@ -174,6 +200,45 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - From an island, `live.call("Save", data)` resolves with
   `{ok, errors, error}`.
 
+### Rows
+
+A list of rows is a slice in the form, and adding a row is `append`:
+
+```go
+type OrderForm struct {
+	Items []LineItem `json:"items"`
+}
+
+type Order struct{ Form OrderForm `live:"client"` }
+
+func (p *Order) AddItem(ctx context.Context) error {
+	p.Form.Items = append(p.Form.Items, LineItem{})
+	return nil
+}
+
+func (p *Order) RemoveItem(ctx context.Context, i int) error {
+	p.Form.Items = slices.Delete(p.Form.Items, i, i+1)
+	return nil
+}
+```
+
+```html
+{{range $i, $it := .Form.Items}}
+  <input bind:value="Form.Items[$i].Name"> {{error (printf "items.%d.name" $i)}}
+  <button @click="RemoveItem($i)">Remove</button>
+{{end}}
+<button @click="AddItem">Add a row</button>
+```
+
+- `bind:value` takes a path into a `live:"client"` field, its indexes
+  the template's variables. A path that doesn't fit the struct is an
+  error when templates load, with a did-you-mean; the browser can't
+  write past a slice's end.
+- A submitted form names rows `items[0].name` (or `items.0.name`,
+  `items[0][name]`) and binds them into the slice. A row's struct may
+  have its own `Rules()`; its errors are keyed `items.0.name`, and the
+  input gets `aria-invalid`.
+
 ### Uploads
 
 A `live.Upload` field takes the files an input with `bind:file` picks,
@@ -214,6 +279,38 @@ func (p *Profile) Save(ctx context.Context) error {
 - `lv-progress="Photo"` sets a `<progress>`'s value, or `data-progress`
   and `--lv-progress` on any element; `lv-loading="Photo"` shows while
   it uploads.
+
+`bind:file` on any other element makes it a drop zone: files dropped on
+it upload to the field. While files are dragged over it, it has the
+`lv-drag-over` class.
+
+```html
+<div class="dropzone" bind:file="Photo">Drop a photo here</div>
+```
+
+To send files straight to storage such as S3, tag the field
+`upload:"direct"` and sign URLs with `Config.Presign`:
+
+```go
+type Profile struct {
+	Photo live.Upload `upload:"direct" accept:"image/*" max:"20MB"`
+}
+
+live.Config{Presign: func(ctx context.Context, f live.FileInfo) (live.Presigned, error) {
+	key := "avatars/" + f.Name
+	url, err := presignPut(ctx, key, f.Type) // your storage client
+	return live.Presigned{URL: url, Key: key, Headers: map[string]string{"Content-Type": f.Type}}, err
+}}
+```
+
+- The browser asks the server, which checks `accept` and `max` against
+  the file's name, type and size and calls `Presign`; then it sends the
+  file to `URL` (`Method`, PUT when empty, with `Headers`) and tells the
+  server it is there. The field's `File().Key` is where it went.
+- The file never reaches the server, so `Open` and `SaveAs` return an
+  error; check the object in storage before you trust it.
+- A field tagged `upload:"direct"` with no `Config.Presign` fails when
+  the page is registered.
 
 ## Components
 
@@ -264,6 +361,95 @@ var _ = live.Register[Button]() // optional with the live command
 - Mistakes fail when templates load, with the file, the line and a
   did-you-mean. That covers a tag without its import, an unused import,
   unknown props and slots, and missing required props.
+
+### Slots that take a value
+
+A `live.Slot[T]` field is content the caller writes once and the
+component renders with a value, as many times as it likes. A slice of
+rows holding one is a repeated slot: a table's columns.
+
+```go
+type Table struct {
+	live.Component
+	Rows []Order
+	Cols []Col // <slot:col>
+}
+
+type Col struct {
+	Label string
+	Cell  live.Slot[Order]
+}
+```
+
+```html
+<!-- table.html -->
+<table>
+  <tr>{{range .Cols}}<th>{{.Label}}</th>{{end}}</tr>
+  {{range $row := .Rows}}<tr>{{range $.Cols}}<td>{{.Cell.Render $row}}</td>{{end}}</tr>{{end}}
+</table>
+
+<!-- the caller -->
+<Table :rows=".Orders">
+  <slot:col label="ID" as="$o">#{{$o.ID}}</slot:col>
+  <slot:col label="Total" as="$o">{{$o.Total}}</slot:col>
+</Table>
+```
+
+- `as` names the value (`$it` when left out); the rest of the caller's
+  data reads as in any slot. `$o.Totl` is an error when templates load.
+- A repeated slot is named for its field in the singular (`Cols` is
+  `<slot:col>`); the row's other fields take the tag's attributes
+  (`label`, `:wide=".Wide"`).
+- A lone `Slot[T]` field is a slot of its own name, written once.
+  `Given` reports whether the caller wrote it.
+
+### Scoped styles
+
+A component's `<style scoped>` styles its own elements only:
+
+```html
+<!-- components/tag_chip.html -->
+<span class="chip">{{.Label}}</span>
+
+<style scoped>
+  .chip { border-radius: 999px; padding: 0 .5em }
+</style>
+```
+
+- Each element the component's template writes gets a `data-s-…`
+  attribute, and each selector matches only elements that have it.
+  Children and slot contents keep the styles of the template that wrote
+  them.
+- The styles of all components are served once, as
+  `/_live/components.css`, linked by `{{.Script}}`.
+- The style can't hold template actions: it is shared by every instance.
+
+### Teleport and FocusTrap
+
+Both are built in, like `<Suspense>`. `<Teleport to="body">` moves its
+children to the end of the element `to` names, out of any parent's
+`overflow` or `z-index`; `<FocusTrap>` keeps Tab inside its children
+while they show:
+
+```html
+{{if .Editing}}
+<Teleport to="body">
+  <FocusTrap>
+    <div role="dialog" class="modal" @click.outside="Close" @window:keydown.escape="Close">
+      <input bind:value="Name">
+      <button @click="Save">Save</button>
+    </div>
+  </FocusTrap>
+</Teleport>
+{{end}}
+```
+
+- Events, `bind:` and forms inside a teleport go to the component that
+  wrote them, as if in place; patches reach it there.
+- A `<FocusTrap>` focuses its `[autofocus]` element, or its first
+  focusable one, when it shows, and gives focus back when it goes.
+- `<Teleport>` without `to` is a load-time error. Before the browser
+  script runs, the children show in place.
 
 ### Beside the struct
 
@@ -374,10 +560,45 @@ for each instance when it appears; a plain `<script>` runs once per page.
 - `props` is the component's props as JSON, kept current: `Points` is
   `props.points`, or the field's `json` name.
 - `push("Select", { id })` sends an event, like `@click`.
+- `on("ChartPoints", fn)` hears what the server sends with `live.Send`
+  (see [Sending to browser code](#sending-to-browser-code)).
 - The page downloads a component's script the first time it shows that
   component, and never inlines it, so a strict CSP needs no nonces.
 - Mistakes fail when templates load: `{{.Points}}` inside a script,
   `props.piont`, `push("Selct")`, or Vue's `onMounted`.
+
+### Sending to browser code
+
+A handler sends data to the page's scripts with `live.Send`. The
+message's Go type is its name, and its JSON is the data:
+
+```go
+type ChartPoints struct{ Points []float64 `json:"points"` }
+
+func (p *Sales) Zoom(ctx context.Context, days int) error {
+	return live.Send(ctx, ChartPoints{Points: p.points(days)})
+}
+```
+
+```html
+<script setup>
+  on("ChartPoints", (m) => chart.update(m.points));
+</script>
+```
+
+- Sent from a live component, it reaches the scripts inside that
+  component; from the page, every script on it.
+- Islands and other scripts use `Live.on("ChartPoints", fn)`, which
+  hears every message of that name and returns a function that stops
+  listening (call it in a `useEffect` cleanup or Vue's `onUnmounted`).
+- `Send` works in an event handler, `Connected` and a listener. It
+  fails outside a live session, for a value of an unnamed type (a map),
+  and for one `encoding/json` can't encode.
+- Built with the `live` command, a `<script setup>`'s `on("ChartPonts")`
+  fails when its template loads, and in the editor: no `live.Send` in
+  the module sends a `ChartPonts` (did you mean ChartPoints?). The check
+  is skipped when some `Send`'s type can't be read from the source (an
+  interface value or a function's result).
 
 ### With Vite
 
@@ -430,6 +651,10 @@ type it with a `/** @type {import("../../.live/types/sparkline").Setup} */`
 comment. The template still checks the file's `props.x` reads when it
 loads.
 
+`.live/types/sends.d.ts` types `on()`: each name a `live.Send` sends,
+with its Go type's JSON. `on("ChartPoints", (m) => m.points)` knows
+`m.points` is a `number[]`, and a name nothing sends is an error.
+
 ## Streams
 
 A feed, a chat or a log can grow without bound. Make it a `live.Stream`:
@@ -452,10 +677,12 @@ func (f *Feed) Remove(ctx context.Context, id int) error {
 
 - Each item needs an `id` on its first element. `Delete` takes that id.
   Appending an item whose id the browser already holds replaces it in place.
-- The methods are `Append`, `Prepend`, `Delete(id)`, `Reset(items...)` and
-  `Limit(n)`. With a limit, the browser keeps at most n items and drops
+- The methods are `Append`, `Prepend`, `Insert(i, items...)`, `Delete(id)`,
+  `Reset(items...)` and `Limit(n)`. With a limit, the browser keeps at most n items and drops
   them from the far end.
 - After a reconnect, the browser keeps the items it has.
+- Infinite scroll: `<ul @viewport.bottom="More">` calls `More` when the
+  last item shows; `More` appends the next page.
 
 ## Updates from the server
 
@@ -493,8 +720,49 @@ live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})
   authorization.
 - A page listening from an event handler opens the event stream; one
   listening from `Connected` already has it.
-- Messages reach the sessions of this process. Several app servers need a
-  shared bus (not built in yet).
+- Messages reach the sessions of this process. With several app
+  servers, set `Config.Bus` and they reach every server:
+
+  ```go
+  livelaravel.New(livelaravel.Config{Bus: livelaravel.RedisBus(rdb)})
+  ```
+
+  A `live.Bus` is two methods (`Publish`, `Subscribe`), so any pub/sub
+  can carry it. Messages cross as JSON and are decoded into the
+  listener's type; the publishing server delivers its own as the value
+  it was given. A listener on an interface type hears its own server's
+  messages only.
+
+### Presence
+
+A `live.Presence[M]` field lists who is on a topic: a page's visitors,
+a document's editors. Each page tracks itself, and every tracking page's
+list stays current.
+
+```go
+type Member struct{ Name string }
+
+type Room struct{ Online live.Presence[Member] }
+
+func (r *Room) Connected(ctx context.Context) error {
+	return r.Online.Track(ctx, "room.1", Member{Name: user(ctx).Name})
+}
+```
+
+```html
+<p>{{.Online.Len}} online: {{range .Online.List}}{{.Name}} {{end}}</p>
+```
+
+- `List` is in the order they came; `Len` is how many.
+- A page leaves when its tab closes (and is back if it rejoins), when
+  it is navigated away from, its live component goes, or its session
+  ends. `Track` again updates the meta.
+- To act on changes, listen on the same topic:
+  `live.Listen(ctx, "room.1", func(ctx context.Context, e live.Joined[Member]) error { … })`,
+  and `live.Left[Member]`.
+- With a `Config.Bus` the list spans every server, and a server that
+  stops answering drops out within a minute. One field tracks one
+  topic.
 
 ## Islands
 
@@ -769,9 +1037,28 @@ func TestLevels(t *testing.T) {
   `Publish`. `Component(cid)` aims them at a live component.
 - Assertions read the page the browser would show: `AssertSee`,
   `AssertDontSee`, `AssertInvalid`, `AssertValid`, `AssertOK`,
-  `AssertError`, `AssertStatus`, `AssertRedirect` and `AssertPushed`.
+  `AssertError`, `AssertStatus`, `AssertRedirect`, `AssertPushed` and
+  `AssertSent(ChartPoints{…})` (a zero value matches any message of
+  its type). `Receive()` also applies a `live.Async`'s result.
   `HTML()` is the page itself; `ErrorPage()` loads the page a failure
   opens over it.
+- `Find(selector)` acts through the element's own wiring, so the test
+  proves the template calls the handler: `Find("#row-3 button").Click()`,
+  `Find("input[name=title]").Fill("Pens")`, `Check()`, `Uncheck()`,
+  `Find("form").Submit()`, plus `Text()` and `Attr(name)`. A click that
+  would do nothing fails the test. `Count(selector)` counts matches.
+- `livetest.State[*Levels](page)` is the page's struct (or a live
+  component's, after `Component`), to assert on Go values.
+- `livetest.Render(t, lv, &Card{Title: "x"})` renders one component
+  with the app's engine, without a page.
+
+Without go.laravel.com, the root `livetest` package drives a plain
+`net/http` handler the same way:
+
+```go
+page := livetest.New(t, mux).Visit("/orders")
+page.Find("#new").Click().AssertSee("New order")
+```
 
 ## The live command
 
@@ -786,8 +1073,19 @@ into your project.
 
 - `live dev` runs `laravel dev` in a go.laravel.com app. In any other
   project it builds your app and restarts it on save.
+- `live new page OrderList [dir]` (`laravel make:live` in an app) writes
+  `order_list.go`, `order_list.html` and a `livetest` test;
+  `live new component Card [dir]` (`laravel make:component`) the same for
+  a component, in `./components` by default. `--island=vue` (`react`,
+  `svelte`; `-island` for make:component) writes an island file instead.
+  Neither overwrites a file.
 - `live build`, `run`, `test`, `vet`, `install` and `list` run the same go
   command with the overlay.
+- `live fmt [paths]` (`laravel live:fmt`) formats the `.html` templates in
+  place, as gofmt does Go: one style, no options. It indents two spaces
+  per element and `{{if}}`/`{{range}}` block, and script and style bodies
+  by their brackets; it never joins or splits lines, and `<pre>` and
+  `<textarea>` keep their text.
 - `live overlay` prints the overlay file, for
   `GOFLAGS=-overlay=$(live overlay)` in scripts and CI.
 - `live clean` removes this project's overlay.
@@ -819,6 +1117,12 @@ In VS Code, run **Developer: Install Extension from Location…** and pick
   in `push("…")`, and the names in scope;
 - the load-time errors as you type, plus `range stream` over a field that
   isn't a `live.Stream`, and `range` over one that is.
+- quick fixes: on a handler the struct doesn't have, **Create handler**
+  writes the method (parameters typed from the call's arguments); on an
+  attribute of a component tag that isn't a prop, **Add field** adds it
+  to the component's struct;
+- rename on a handler renames the Go method and its calls in the
+  template together.
 
 Other editors can run `live lsp` as an HTML language server.
 
@@ -844,6 +1148,10 @@ Other editors can run `live lsp` as an HTML language server.
 | `Within` | none (livelaravel: the page's route) | runs each callback after the first render inside a request to the page's address; returns where to send the browser when that request answers instead |
 | `Go` | a goroutine (livelaravel: `laravel.Background`) | runs work the engine starts in the background, such as `Connected` |
 | `Inject` | none (livelaravel: `Services`) | fills a page's or component's dependencies before `Mount`/`Init` and on each callback |
+| `Bus` | this process only | a `live.Bus` that carries `Publish` to the app's other servers (`livelaravel.RedisBus`) |
+| `Observer` | none | hears every event's handler, time and bytes, for metrics (see [Observability](#observability)) |
+| `Presign` | none | signs a storage URL for a `live.Upload` field tagged `upload:"direct"` (see [Uploads](#uploads)) |
+| `Middleware` | none | `func(live.HandlerFunc) live.HandlerFunc` wrappers around every event (see [Middleware](#middleware)) |
 
 ## Event options
 
@@ -853,19 +1161,48 @@ Other editors can run `live lsp` as an HTML language server.
 - Events: `click`, `dblclick`, `submit`, `change`, `input`, `keydown`,
   `keyup`, `focus`, `blur`, `mouseenter`, `mouseleave`. `lv:click` is an
   alias of `@click`.
-- Client commands: `js.show`, `js.hide`, `js.toggle`, `js.focus` (each
-  takes a selector), `js.addClass` / `js.removeClass` (a selector and a
-  class), `js.dispatch` (a selector and an event), `js.navigate` (a URL),
-  `js.text` (a selector and text) and `js.set` (a selector, an attribute
-  and its value). They change the page at once; the server's patch then
-  sets it as the server has it.
+- Client commands: `js.show`, `js.hide`, `js.toggle` (a selector, and a
+  [transition](#element-transitions) name if you like), `js.focus`,
+  `js.focusFirst` (a selector), `js.addClass` / `js.removeClass` /
+  `js.toggleClass` (a selector and a class), `js.setAttr` (or `js.set`; a
+  selector, an attribute and its value), `js.removeAttr` /
+  `js.toggleAttr` (a selector and an attribute), `js.dispatch` (a
+  selector and an event), `js.text` (a selector and text), `js.navigate`
+  and `js.patch` (a URL). They change the page at once; the server's
+  patch then sets it as the server has it.
   You can chain several, then a handler:
   `@click="js.hide('#menu'); Save"`.
-- `live.Push(ctx, live.Command{...})` runs the same commands from a handler.
-  `live.PushPatch(ctx, url)` and `live.PushNavigate(ctx, url)` move like an
-  `lv-navigate` link (see [Navigation](#navigation)).
+- From a handler, package `js` has the same commands, typed:
+
+  ```go
+  live.Push(ctx, js.Show("#modal").Transition("fade"), js.Focus("#name"))
+  ```
+
+  `js.Navigate(url)` and `js.Patch(url)` move like an `lv-navigate` link
+  (see [Navigation](#navigation)), as `live.PushNavigate` and
+  `live.PushPatch` do. A `js.Cmd` also marshals inside a
+  [`live.Send`](#sending-to-browser-code) message. `live.Command` still works.
 - While an event is in flight, its element has `aria-busy="true"`,
   `data-loading` and the `lv-busy` class.
+
+### Element transitions
+
+`lv-enter="fade"` plays the `fade` transition when a patch adds the
+element; `lv-leave="fade"` plays it before a patch removes it. The
+classes are the ones [page transitions](#page-transitions) use:
+
+```html
+<li id="row-{{.ID}}" lv-enter="fade" lv-leave="fade">{{.Name}}</li>
+
+<style>
+  .fade-enter-active, .fade-leave-active { transition: opacity .3s }
+  .fade-enter-from, .fade-leave-to { opacity: 0 }
+</style>
+```
+
+- The first paint plays no enter transition; patches do.
+- `js.show('#m', 'fade')` and `js.Show("#m").Transition("fade")` play
+  the same classes.
 
 ### Loading states
 
@@ -1038,6 +1375,47 @@ func (p *Dashboard) Refresh(ctx context.Context) error {
 - The page must be one `Page` names, or a registered component. Methods
   run concurrently, so they shouldn't write the struct.
 
+### Background work
+
+A slow query started by a click shouldn't freeze the page. Make the
+field a `live.Async[T]` and start the work: it runs in its own
+goroutine while the page keeps answering events, and its result is
+patched in when it returns.
+
+```go
+type Report struct{ Sales live.Async[[]Sale] }
+
+func (p *Report) Refresh(ctx context.Context) error {
+	from := p.From // read the page here, not in the work
+	p.Sales.Start(ctx, func(ctx context.Context) ([]Sale, error) {
+		return p.db.Sales(ctx, from)
+	})
+	return nil
+}
+```
+
+```html
+{{if .Sales.Loading}}<div class="skeleton"></div>
+{{else if .Sales.Err}}<p>{{.Sales.Err}}</p>
+{{else}}{{range .Sales.Value}}…{{end}}{{end}}
+```
+
+- `Loading`, `Value`, `Err` and `Done` (a run finished, none running)
+  read the field. A new run keeps the old `Value` until it finishes.
+- The work takes its inputs as arguments or a closure and returns its
+  result. It must not change the page, which events change while it
+  runs. Its error is the field's (`Err`), not the page's; a panic is an
+  error.
+- Its `ctx` has the request's values, and is cancelled when `Start`
+  runs again, on `Cancel()`, or when its page or live component goes.
+  `Set(v, err)` gives the field a value at once.
+- Started in `Mount` or a component's `Init`, the work runs once the
+  browser joins, so the first paint isn't held up; the field is
+  `Loading` until then.
+- The field belongs to a page or a live component (a stateless
+  component renders anew each time). A page on the HTTP transport opens
+  the event stream for the result.
+
 ## Component rules
 
 - `default:"…"` sets a prop's default, and `live:",required"` makes it
@@ -1157,8 +1535,9 @@ type Layout struct {
 
 - In scope in `<script setup>`: `el` (the root element), `props`,
   `onMount(fn)` (a function it returns runs on destroy), `onUpdate(fn)`,
-  `onDestroy(fn)`, `onDisconnect(fn)`, `onReconnect(fn)`
-  and `push(event, args)`. Variables belong to the instance.
+  `onDestroy(fn)`, `onDisconnect(fn)`, `onReconnect(fn)`,
+  `on(name, fn)`, `push(event, args)` and `call(event, args)`. Variables
+  belong to the instance.
 - Setup needs one root element, the one attributes fall through to.
 - Imports at the top of setup are hoisted into the module. Without Vite,
   relative imports of `.js` files resolve beside the template and are
@@ -1170,6 +1549,23 @@ type Layout struct {
 - A script with `src`, a non-JavaScript `type`, or `inline` stays in the
   HTML. Scripts in page templates and the layout are not moved.
 - A component has at most one `<script setup>` and one plain `<script>`.
+
+## Observability
+
+Each event logs through `slog` at Debug: page, handler, time and the
+reply's bytes. For metrics, set `Config.Observer`; `liveotel` (its own
+module) reports to OpenTelemetry:
+
+```go
+live.Config{Observer: liveotel.New(otel.GetMeterProvider())}
+```
+
+- An `Observer` has one method, `Event(ctx, live.EventStats)`, with the
+  session, page, component, handler, duration, bytes and error text.
+- In development, mount the debug page as pprof is mounted:
+  `http.Handle("/_live/debug/", lv.Debug())`. It lists the sessions, and
+  for each its fields, live components and recent events. It answers
+  only with `Config.Dev`.
 
 ## Performance
 
@@ -1207,6 +1603,20 @@ These are measured on a 1,000-row table where one cell changes.
   keeps the session for `Config.SessionTTL` and sends every tree as it now
   is. Events made while offline are sent after the client rejoins. If the
   session is gone, after a server restart for example, the page reloads.
+- What the user typed survives that reload: bound fields come back
+  through `bind:`, and each `@submit` form's inputs are filled again
+  (and checked again where the form has `validate`). Passwords, files
+  and hidden inputs are not kept.
+- State the form implies, such as rows the user added, comes back
+  through a `Recover` method taking the form's type. It is checked when
+  the page is registered, like `Mount`:
+
+  ```go
+  func (p *OrderEdit) Recover(ctx context.Context, f OrderForm) error {
+  	p.Form = f // the rows come back with the values
+  	return nil
+  }
+  ```
 
 ## Transports
 

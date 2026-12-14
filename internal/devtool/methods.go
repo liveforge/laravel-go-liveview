@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ type typeInfo struct {
 
 type fieldInfo struct {
 	Name, Type string
+	Tag        string // its json tag, as written: "points,omitempty"
 	File       string
 	Line, Col  int
 	Doc        string
@@ -116,12 +118,18 @@ func typesIndex(root string) map[string]*typeInfo {
 						if doc == "" {
 							doc = strings.TrimSpace(fl.Comment.Text())
 						}
+						tag := ""
+						if fl.Tag != nil {
+							if v, err := strconv.Unquote(fl.Tag.Value); err == nil {
+								tag, _ = reflect.StructTag(v).Lookup("json")
+							}
+						}
 						for _, n := range fl.Names {
 							if !n.IsExported() {
 								continue
 							}
 							fp := fset.Position(n.Pos())
-							t.Fields[n.Name] = &fieldInfo{Name: n.Name, Type: typ, File: p, Line: fp.Line, Col: fp.Column, Doc: doc}
+							t.Fields[n.Name] = &fieldInfo{Name: n.Name, Type: typ, Tag: tag, File: p, Line: fp.Line, Col: fp.Column, Doc: doc}
 						}
 					}
 				}

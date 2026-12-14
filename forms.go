@@ -54,10 +54,32 @@ func (e *Engine) validates(t reflect.Type) bool {
 	if base.Kind() != reflect.Struct {
 		return false
 	}
-	pt := reflect.PointerTo(base)
-	_, rules := pt.MethodByName("Rules")
-	_, auth := pt.MethodByName("Authorize")
-	return rules || auth
+	return hasRules(base, map[reflect.Type]bool{})
+}
+
+// hasRules reports whether a form struct, or a struct in its fields (a
+// row of a slice), has Rules or Authorize.
+func hasRules(t reflect.Type, seen map[reflect.Type]bool) bool {
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct || seen[t] {
+		return false
+	}
+	seen[t] = true
+	pt := reflect.PointerTo(t)
+	if _, ok := pt.MethodByName("Rules"); ok {
+		return true
+	}
+	if _, ok := pt.MethodByName("Authorize"); ok {
+		return true
+	}
+	for i := 0; i < t.NumField(); i++ {
+		if f := t.Field(i); f.IsExported() && nestable(f.Type) && hasRules(f.Type, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 // bindForm binds args into a new form of type t and validates it; the
@@ -68,7 +90,7 @@ func (s *Session) bindForm(ctx context.Context, t reflect.Type, args map[string]
 	if t.Kind() != reflect.Pointer {
 		ptr = v.Addr()
 	}
-	fields, err := s.e.cfg.Validate(ctx, ptr.Interface(), args)
+	fields, err := s.e.cfg.Validate(ctx, ptr.Interface(), expandKeys(args))
 	if err != nil {
 		return reflect.Value{}, err
 	}

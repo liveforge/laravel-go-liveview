@@ -20,7 +20,7 @@ import (
 //
 //	<script setup> … </script>   runs for each instance when it appears,
 //	                              with el, props, onMount, onUpdate, onDestroy,
-//	                              onDisconnect, onReconnect, push and call in scope
+//	                              onDisconnect, onReconnect, on, push and call in scope
 //	<script> … </script>         runs once per page, the first time the
 //	                              page shows the component
 //
@@ -379,6 +379,7 @@ func componentOf(t reflect.Type) *componentType {
 var (
 	propsUse = regexp.MustCompile(`\bprops\s*\.\s*([A-Za-z_$][\w$]*)`)
 	pushUse  = regexp.MustCompile(`\b(?:push|call)\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
+	onUse    = regexp.MustCompile(`(?:^|[^\w$.])on\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
 	vueHook  = regexp.MustCompile(`\b(onMounted|onBeforeMount|onUpdated|onBeforeUpdate|onUnmounted|onBeforeUnmount|onDestroyed)\s*\(`)
 )
 
@@ -425,6 +426,11 @@ func (cs *componentScript) check(ct *componentType, uses *[]handlerUse) error {
 			continue
 		}
 		return fmt.Errorf("%s:%d: %s: %s", file, cs.setupLine+strings.Count(body[:m[0]], "\n"), name, vueHooks[name])
+	}
+	for _, m := range onUse.FindAllStringSubmatchIndex(body, -1) {
+		if msg := checkOn(ct.typ.PkgPath(), body[m[2]:m[3]]); msg != "" {
+			return fmt.Errorf("%s:%d: %s", file, cs.setupLine+strings.Count(body[:m[2]], "\n"), msg)
+		}
 	}
 	for _, m := range pushUse.FindAllStringSubmatchIndex(body, -1) {
 		*uses = append(*uses, handlerUse{name: body[m[2]:m[3]], nargs: -1, file: file, line: cs.setupLine + strings.Count(body[:m[0]], "\n")})
@@ -495,6 +501,8 @@ type scriptBundle struct {
 	files   map[string]string // templates path -> a .js file a module imports
 	index   string            // components.js
 	hash    string
+	css     string // components.css: the scoped styles
+	cssHash string
 }
 
 // bundleScripts builds the modules. Relative imports resolve against
@@ -519,7 +527,7 @@ func bundleScripts(prefix string, fsys fs.FS, scripts []*componentScript) (*scri
 		case cs.setupSrc != "":
 			m.WriteString("export { default } from " + strconv.Quote(relPath(path.Dir(cs.file), cs.setupSrc)) + ";\n")
 		case cs.hasSetup:
-			m.WriteString("export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, push, call }) => {" + setup + "};\n")
+			m.WriteString("export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, on, push, call }) => {" + setup + "};\n")
 		default:
 			m.WriteString("export default null;\n")
 		}
@@ -580,8 +588,15 @@ func (b *scriptBundle) addFile(fsys fs.FS, from, spec, p string) error {
 
 // scriptTag is the tag {{.Script}} adds for the component scripts.
 func (b *scriptBundle) scriptTag(prefix string) template.HTML {
-	if b == nil || b.index == "" {
+	if b == nil {
 		return ""
 	}
-	return template.HTML(`<script type="module" src="` + template.HTMLEscapeString(prefix) + `/components.js?v=` + b.hash + `"></script>`)
+	var tags template.HTML
+	if b.css != "" {
+		tags = template.HTML(`<link rel="stylesheet" href="` + template.HTMLEscapeString(prefix) + `/components.css?v=` + b.cssHash + `">`)
+	}
+	if b.index == "" {
+		return tags
+	}
+	return tags + template.HTML(`<script type="module" src="`+template.HTMLEscapeString(prefix)+`/components.js?v=`+b.hash+`"></script>`)
 }

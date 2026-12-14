@@ -107,8 +107,9 @@ type componentType struct {
 	baseIdx  int
 	props    map[string]propField // by attribute name
 	order    []string
-	slots    map[string]int // slot name ("" default) -> field index
-	attrs    int            // Attrs field index, or -1
+	slots    map[string]int      // slot name ("" default) -> field index
+	argSlots map[string]*argSlot // slots that take a value (Slot[T]), by name
+	attrs    int                 // Attrs field index, or -1
 	defaults []func(v reflect.Value) error
 }
 
@@ -166,7 +167,7 @@ func describe(t reflect.Type) (*componentType, error) {
 	if err := checkHooks(reflect.PointerTo(t), false); err != nil {
 		return nil, err
 	}
-	ct := &componentType{tag: kebab(t.Name()), typ: t, props: map[string]propField{}, slots: map[string]int{}, attrs: -1}
+	ct := &componentType{tag: kebab(t.Name()), typ: t, props: map[string]propField{}, slots: map[string]int{}, argSlots: map[string]*argSlot{}, attrs: -1}
 	embeds := false
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
@@ -207,6 +208,10 @@ func describe(t reflect.Type) (*componentType, error) {
 				opts = name + "," + opts
 			}
 			name = kebab(f.Name)
+		}
+		if sname, as := describeSlot(f); as != nil {
+			ct.argSlots[sname] = as
+			continue
 		}
 		switch f.Type {
 		case slotT:

@@ -38,6 +38,12 @@ type listener struct {
 	typ   reflect.Type
 	fn    func(ctx context.Context, msg any) error
 	base  *base // the request the listener was registered in, for Within
+	// gone runs once the listener is removed (its page, component or
+	// session went), outside the hub's lock.
+	gone func()
+	// direct, on the process's own listeners (s nil), takes messages
+	// from the bus at once instead of a session's handler.
+	direct func(msg any)
 }
 
 type pubsub struct {
@@ -71,16 +77,28 @@ func Listen[E any](ctx context.Context, topic string, fn func(ctx context.Contex
 
 // Publish sends msg to the listeners on topic whose message type is
 // msg's. It returns at once: each session runs its listeners in the
-// background. Calls to a session arrive in order.
+// background. Calls to a session arrive in order. With a Config.Bus,
+// it reaches the app's other processes too, as JSON.
 func Publish(ctx context.Context, topic string, msg any) {
 	if msg == nil {
 		return
 	}
+	publishLocal(ctx, topic, msg)
+	if b := currentBus(); b != nil {
+		toBus(ctx, b, topic, msg)
+	}
+}
+
+// publishLocal delivers msg to this process's session listeners only.
+func publishLocal(ctx context.Context, topic string, msg any) {
 	t := reflect.TypeOf(msg)
 	hub.mu.RLock()
 	var to []*listener
 	mismatch := false
 	for l := range hub.topics[topic] {
+		if l.direct != nil {
+			continue
+		}
 		if t == l.typ || l.typ.Kind() == reflect.Interface && t.Implements(l.typ) {
 			to = append(to, l)
 		} else {
@@ -97,15 +115,18 @@ func Publish(ctx context.Context, topic string, msg any) {
 }
 
 func (h *pubsub) add(l *listener) {
+	var gone []func()
+	defer func() { runGone(gone) }()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for old := range h.bySession[l.s] {
 		if old.path == l.path && old.topic == l.topic && old.typ == l.typ {
-			h.removeLocked(old)
+			gone = append(gone, h.removeLocked(old)...)
 		}
 	}
 	if h.topics[l.topic] == nil {
 		h.topics[l.topic] = map[*listener]bool{}
+		subscribe(l.topic)
 	}
 	h.topics[l.topic][l] = true
 	if h.bySession[l.s] == nil {
@@ -114,25 +135,40 @@ func (h *pubsub) add(l *listener) {
 	h.bySession[l.s][l] = true
 }
 
-func (h *pubsub) removeLocked(l *listener) {
+// removeLocked removes l, returning its gone to run once h.mu is
+// released.
+func (h *pubsub) removeLocked(l *listener) []func() {
 	delete(h.topics[l.topic], l)
 	if len(h.topics[l.topic]) == 0 {
 		delete(h.topics, l.topic)
+		unsubscribe(l.topic)
 	}
 	delete(h.bySession[l.s], l)
 	if len(h.bySession[l.s]) == 0 {
 		delete(h.bySession, l.s)
+	}
+	if l.gone != nil {
+		return []func(){l.gone}
+	}
+	return nil
+}
+
+func runGone(fns []func()) {
+	for _, fn := range fns {
+		fn()
 	}
 }
 
 // drop removes the session's listeners that keep(path) rejects; nil
 // keep removes them all.
 func (h *pubsub) drop(s *Session, keep func(path string) bool) {
+	var gone []func()
+	defer func() { runGone(gone) }()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for l := range h.bySession[s] {
 		if keep == nil || !keep(l.path) {
-			h.removeLocked(l)
+			gone = append(gone, h.removeLocked(l)...)
 		}
 	}
 }

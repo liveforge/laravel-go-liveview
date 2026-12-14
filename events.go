@@ -3,6 +3,8 @@ package live
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -34,11 +36,17 @@ var domEvents = map[string]bool{
 	"mouseenter": true, "mouseleave": true,
 }
 
-var jsOps = map[string]string{
-	"show": "show", "hide": "hide", "toggle": "toggle", "focus": "focus",
-	"addClass": "add_class", "removeClass": "remove_class",
-	"dispatch": "dispatch", "navigate": "navigate",
-	"text": "text", "set": "set_attr",
+// jsOps are the template's js.* commands: the op, and the arguments
+// they take: "t" a target selector, "t?" an optional transition after
+// it, "a" one more string, "aa" two more. The names match package js's,
+// lowercased.
+var jsOps = map[string]struct{ op, args string }{
+	"show": {"show", "t?"}, "hide": {"hide", "t?"}, "toggle": {"toggle", "t?"},
+	"focus": {"focus", "t"}, "focusFirst": {"focus_first", "t"},
+	"addClass": {"add_class", "ta"}, "removeClass": {"remove_class", "ta"}, "toggleClass": {"toggle_class", "ta"},
+	"dispatch": {"dispatch", "ta"}, "text": {"text", "ta"},
+	"set": {"set_attr", "taa"}, "setAttr": {"set_attr", "taa"}, "removeAttr": {"remove_attr", "ta"}, "toggleAttr": {"toggle_attr", "ta"},
+	"navigate": {"navigate", "a"}, "patch": {"patch", "a"},
 }
 
 var keyMods = map[string]bool{
@@ -63,18 +71,16 @@ func isEventAttr(name string) bool {
 func (c *compiler) eventAttrs(a tagAttr, ln int) ([]tagAttr, error) {
 	spec := strings.TrimPrefix(strings.TrimPrefix(a.name, "@"), "lv:")
 	parts := strings.Split(spec, ".")
-	event := parts[0]
-	if !domEvents[event] {
-		names := make([]string, 0, len(domEvents))
-		for n := range domEvents {
-			names = append(names, n)
-		}
-		return nil, fmt.Errorf("%s:%d: %s: no event %q%s", c.file, ln, a.name, event, didYouMean(event, names))
+	event, err := c.eventName(a, ln, parts)
+	if err != nil {
+		return nil, err
 	}
 	var mods []string
 	for i := 1; i < len(parts); i++ {
 		m := parts[i]
 		switch m {
+		case "outside", "bottom", "top":
+			continue // part of the event's name
 		case "debounce", "throttle":
 			ms := "300"
 			if i+1 < len(parts) && !knownMod(parts[i+1]) {
@@ -157,6 +163,59 @@ func (c *compiler) eventAttrs(a tagAttr, ln int) ([]tagAttr, error) {
 	return out, nil
 }
 
+// Events outside the element: on the window or the document.
+var globalEvents = map[string]map[string]bool{
+	"window":   {"keydown": true, "keyup": true, "resize": true, "scroll": true, "focus": true, "blur": true, "online": true, "offline": true},
+	"document": {"visibilitychange": true, "keydown": true, "keyup": true, "click": true},
+}
+
+// eventName is the lv-* name of an @event: click, click-outside
+// (@click.outside), window-keydown (@window:keydown), viewport-bottom
+// (@viewport.bottom).
+func (c *compiler) eventName(a tagAttr, ln int, parts []string) (string, error) {
+	event := parts[0]
+	has := func(m string) bool { return slices.Contains(parts[1:], m) }
+	if where, name, ok := strings.Cut(event, ":"); ok {
+		evs, known := globalEvents[where]
+		if !known {
+			return "", fmt.Errorf("%s:%d: %s: @window: or @document:, not @%s:", c.file, ln, a.name, where)
+		}
+		if !evs[name] {
+			names := make([]string, 0, len(evs))
+			for n := range evs {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			return "", fmt.Errorf("%s:%d: %s: no %s event %q%s", c.file, ln, a.name, where, name, didYouMean(name, names))
+		}
+		return where + "-" + name, nil
+	}
+	if event == "viewport" {
+		switch {
+		case has("bottom"):
+			return "viewport-bottom", nil
+		case has("top"):
+			return "viewport-top", nil
+		}
+		return "", fmt.Errorf("%s:%d: %s: say which end: @viewport.bottom or @viewport.top", c.file, ln, a.name)
+	}
+	if !domEvents[event] {
+		names := make([]string, 0, len(domEvents)+3)
+		for n := range domEvents {
+			names = append(names, n)
+		}
+		names = append(names, "viewport", "window:", "document:")
+		return "", fmt.Errorf("%s:%d: %s: no event %q%s", c.file, ln, a.name, event, didYouMean(event, names))
+	}
+	if has("outside") {
+		if event != "click" {
+			return "", fmt.Errorf("%s:%d: %s: .outside works on @click", c.file, ln, a.name)
+		}
+		return "click-outside", nil
+	}
+	return event, nil
+}
+
 // splitCall splits "Move(.ID, 1)" into Move and its arguments.
 func splitCall(s string) (name string, args []string, parens bool, err error) {
 	open := strings.IndexByte(s, '(')
@@ -231,12 +290,13 @@ func parseJS(s string) (Command, error) {
 	if err != nil {
 		return Command{}, err
 	}
-	op, ok := jsOps[name]
+	spec, ok := jsOps[name]
 	if !ok {
 		names := make([]string, 0, len(jsOps))
 		for n := range jsOps {
 			names = append(names, n)
 		}
+		sort.Strings(names)
 		return Command{}, fmt.Errorf("no command js.%s%s", name, didYouMean(name, names))
 	}
 	var args []string
@@ -248,18 +308,24 @@ func parseJS(s string) (Command, error) {
 		}
 		args = append(args, v)
 	}
-	cmd := Command{Op: op}
+	cmd := Command{Op: spec.op}
 	switch {
-	case op == "navigate" && len(args) == 1:
-		cmd.Arg = args[0]
-	case (op == "add_class" || op == "remove_class" || op == "dispatch" || op == "text") && len(args) == 2:
-		cmd.Target, cmd.Arg = args[0], args[1]
-	case op == "set_attr" && len(args) == 3:
-		cmd.Target, cmd.Arg = args[0], []string{args[1], args[2]}
-	case len(args) == 1 && op != "navigate" && op != "add_class" && op != "remove_class" && op != "dispatch" && op != "text" && op != "set_attr":
+	case spec.args == "t?" && (len(args) == 1 || len(args) == 2):
 		cmd.Target = args[0]
+		if len(args) == 2 {
+			cmd.Arg = args[1] // the transition
+		}
+	case spec.args == "t" && len(args) == 1:
+		cmd.Target = args[0]
+	case spec.args == "a" && len(args) == 1:
+		cmd.Arg = args[0]
+	case spec.args == "ta" && len(args) == 2:
+		cmd.Target, cmd.Arg = args[0], args[1]
+	case spec.args == "taa" && len(args) == 3:
+		cmd.Target, cmd.Arg = args[0], []string{args[1], args[2]}
 	default:
-		return Command{}, fmt.Errorf("js.%s: wrong number of arguments", name)
+		want := map[string]string{"t?": "a selector, and a transition if you like", "t": "a selector", "a": "a URL", "ta": "a selector and a value", "taa": "a selector, a name and a value"}[spec.args]
+		return Command{}, fmt.Errorf("js.%s takes %s", name, want)
 	}
 	return cmd, nil
 }
@@ -283,6 +349,7 @@ func splitCallAny(s string) (string, []string, bool, error) {
 const (
 	bindUse     = -2
 	bindFileUse = -3
+	bindPathUse = -4 // bind:value="Form.Items[$i].Name"
 )
 
 // bindAttrs compiles bind:value="Query" (and bind:checked="Done") on a
@@ -303,6 +370,9 @@ func (c *compiler) bindAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) 
 		return nil, fmt.Errorf("%s:%d: <%s %s>: bind works on input, textarea and select", c.file, ln, t.name, a.name)
 	}
 	field := strings.TrimSpace(a.value)
+	if strings.ContainsAny(field, ".[") {
+		return c.bindPath(t, a, ln, prop, tag, parts)
+	}
 	for i, r := range field {
 		if !(unicode.IsLetter(r) || r == '_' || i > 0 && unicode.IsDigit(r)) {
 			return nil, fmt.Errorf("%s:%d: %s=%q: name a field of the page, like %s=\"Query\"", c.file, ln, a.name, field, a.name)
@@ -311,6 +381,32 @@ func (c *compiler) bindAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) 
 	if field == "" || !unicode.IsUpper(rune(field[0])) {
 		return nil, fmt.Errorf("%s:%d: %s=%q: name an exported field of the page", c.file, ln, a.name, field)
 	}
+	mods, err := c.bindMods(a, ln, parts)
+	if err != nil {
+		return nil, err
+	}
+	c.binds = append(c.binds, handlerUse{name: field, file: c.file, line: ln})
+	return bindOut(t, tag, prop, field, "."+field, mods), nil
+}
+
+// bindPath compiles bind:value="Form.Items[$i].Name": a path into a
+// client field, its indexes the template's variables.
+func (c *compiler) bindPath(t *tagToken, a tagAttr, ln int, prop, tag string, parts []string) ([]tagAttr, error) {
+	path := strings.TrimSpace(a.value)
+	segs, err := parseBindPath(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s:%d: %s=%q: %v", c.file, ln, a.name, path, err)
+	}
+	mods, err := c.bindMods(a, ln, parts)
+	if err != nil {
+		return nil, err
+	}
+	c.binds = append(c.binds, handlerUse{name: path, nargs: bindPathUse, file: c.file, line: ln})
+	addr, expr := bindTemplate(segs)
+	return bindOut(t, tag, prop, addr, expr, mods), nil
+}
+
+func (c *compiler) bindMods(a tagAttr, ln int, parts []string) ([]string, error) {
 	var mods []string
 	for i := 1; i < len(parts); i++ {
 		switch m := parts[i]; m {
@@ -330,25 +426,31 @@ func (c *compiler) bindAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) 
 			return nil, fmt.Errorf("%s:%d: %s: no modifier %q%s", c.file, ln, a.name, m, didYouMean(m, []string{"lazy", "debounce", "throttle"}))
 		}
 	}
-	c.binds = append(c.binds, handlerUse{name: field, file: c.file, line: ln})
+	return mods, nil
+}
+
+// bindOut is a bound field's attributes: addr is what the browser sends
+// back, expr the template expression of its value.
+func bindOut(t *tagToken, tag, prop, addr, expr string, mods []string) []tagAttr {
 	out := []tagAttr{
-		{name: "lv-bind", value: field, hasValue: true},
-		{name: "lv-bind-value", value: "{{." + field + "}}", hasValue: true},
+		{name: "lv-bind", value: addr, hasValue: true},
+		{name: "lv-bind-value", value: "{{" + expr + "}}", hasValue: true},
 	}
 	if len(mods) > 0 {
 		out = append(out, tagAttr{name: "lv-bind-mods", value: strings.Join(mods, " "), hasValue: true})
 	}
 	switch {
 	case prop == "checked":
-		out = append(out, tagAttr{raw: "{{if ." + field + "}}checked{{end}}"})
+		out = append(out, tagAttr{raw: "{{if " + expr + "}}checked{{end}}"})
 	case tag == "input" && !hasAttrNamed(t, "value") && !isChoice(t):
-		out = append(out, tagAttr{name: "value", value: "{{." + field + "}}", hasValue: true})
+		out = append(out, tagAttr{name: "value", value: "{{" + expr + "}}", hasValue: true})
 	}
-	return out, nil
+	return out
 }
 
 // bindFile compiles bind:file="Photo" on a file input: what the user
-// picks uploads to the live.Upload field Photo.
+// picks uploads to the live.Upload field Photo. On another element it
+// makes a drop zone: files dropped on it upload there.
 func (c *compiler) bindFile(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) {
 	if a.name != "bind:file" {
 		return nil, fmt.Errorf("%s:%d: %s: bind:file takes no modifiers", c.file, ln, a.name)
@@ -359,15 +461,19 @@ func (c *compiler) bindFile(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) {
 			isFile = true
 		}
 	}
-	if strings.ToLower(t.name) != "input" || !isFile {
-		return nil, fmt.Errorf("%s:%d: <%s %s>: bind:file works on <input type=\"file\">", c.file, ln, t.name, a.name)
+	if strings.ToLower(t.name) == "input" && !isFile {
+		return nil, fmt.Errorf("%s:%d: <%s %s>: bind:file works on <input type=\"file\">, or on another element as a drop zone", c.file, ln, t.name, a.name)
+	}
+	attr := "lv-upload"
+	if strings.ToLower(t.name) != "input" {
+		attr = "lv-drop" // a drop zone: files dropped on it upload
 	}
 	field := strings.TrimSpace(a.value)
 	if field == "" || !unicode.IsUpper(rune(field[0])) || strings.ContainsAny(field, ". ()") {
 		return nil, fmt.Errorf("%s:%d: %s=%q: name a live.Upload field of the page, like bind:file=\"Photo\"", c.file, ln, a.name, field)
 	}
 	c.binds = append(c.binds, handlerUse{name: field, nargs: bindFileUse, file: c.file, line: ln})
-	return []tagAttr{{name: "lv-upload", value: field, hasValue: true}}, nil
+	return []tagAttr{{name: attr, value: field, hasValue: true}}, nil
 }
 
 func hasAttrNamed(t *tagToken, name string) bool {

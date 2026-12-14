@@ -178,7 +178,17 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
+		if err := checkBuiltins(p, text); err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+		}
 		text = expandSuspense(text)
+		text, css, err := takeScopedStyle(p, tag, text)
+		if err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+		}
+		if css != "" && fo.styles != nil {
+			fo.styles[tag] = css
+		}
 		if script != nil && script.setupSrc != "" {
 			// Read for the load-time checks; the module imports it.
 			b, err := fs.ReadFile(fsys, script.setupSrc)
@@ -245,6 +255,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			continue
 		}
 		text, _, names, err := extractScripts(p, "", string(src), r)
+		if err == nil {
+			err = checkBuiltins(p, text)
+		}
 		text = expandSuspense(text)
 		if err != nil && copies[p] {
 			broken[pageName(p)] = fmt.Errorf("live: %w", err) // said when used as a page
@@ -300,7 +313,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			handlers[key] = uses
 		}
 		for _, b := range c.binds {
-			if b.nargs != bindFileUse {
+			if b.nargs != bindFileUse && b.nargs != bindPathUse {
 				b.nargs = bindUse
 			}
 			handlers[key] = append(handlers[key], b)
@@ -855,6 +868,8 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 
 	// Named slots are <x-slot:name> children; the rest is the default slot.
 	slots := map[string]string{}
+	var argSlots []string // "$aslot:name" (lvSlotEntry …) pairs, in order
+	argEntries := map[string]int{}
 	var def strings.Builder
 	for i := 0; i < len(children); {
 		j := strings.Index(children[i:], "<x-slot:")
@@ -869,12 +884,32 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			return "", fmt.Errorf("%s:%d: %v", c.file, line(file, childOffset+i), err)
 		}
 		slot := strings.TrimPrefix(st.name, "x-slot:")
+		if as := ct.argSlots[slot]; as != nil {
+			close, after, err := findClose(children, st.end, st.name)
+			if err != nil {
+				return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, line(file, childOffset+i), st.name, err)
+			}
+			entry, err := c.argSlotEntry(file, ct, slot, as, st, children[st.end:close], childOffset+st.end, line(file, childOffset+i))
+			if err != nil {
+				return "", err
+			}
+			if !as.repeated && argEntries[slot] > 0 {
+				return "", fmt.Errorf("%s:%d: <%s>: %s takes one; make it a slice of rows to repeat it", c.file, line(file, childOffset+i), st.name, slot)
+			}
+			argEntries[slot]++
+			argSlots = append(argSlots, strconv.Quote("$aslot:"+slot), entry)
+			i = after
+			continue
+		}
 		if _, ok := ct.slots[slot]; !ok {
 			var names []string
 			for n := range ct.slots {
 				if n != "" {
 					names = append(names, n)
 				}
+			}
+			for n := range ct.argSlots {
+				names = append(names, n)
 			}
 			return "", fmt.Errorf("%s:%d: <%s>: %s has no slot %q (add a live.Node field %s)%s", c.file, line(file, childOffset+i), st.name, ct.typ.Name(), slot, pascal(slot), didYouMean(slot, names))
 		}
@@ -999,6 +1034,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	for _, s := range sortedKeys(slots) {
 		args = append(args, strconv.Quote("$slot:"+s), strconv.Quote(slots[s]))
 	}
+	args = append(args, argSlots...)
 	args = append(args, on...)
 	c.n++
 	site := fmt.Sprintf("%s:%d", c.file, c.n)
@@ -1010,6 +1046,48 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// argSlotEntry compiles one <slot:col label="ID" as="$o">…</slot:col>
+// of a slot that takes a value: its content defined as a template that
+// binds the value to as, and its attributes as the row's fields.
+func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as *argSlot, st *tagToken, body string, offset, ln int) (string, error) {
+	name := "$it"
+	var kv []string
+	for _, a := range st.attrs {
+		if a.name == "as" {
+			name = strings.TrimSpace(a.value)
+			if !validIndex(name) || !strings.HasPrefix(name, "$") {
+				return "", fmt.Errorf("%s:%d: <%s as=%q>: name a variable, like as=\"$row\"", c.file, ln, st.name, a.value)
+			}
+			continue
+		}
+		key := strings.TrimPrefix(a.name, ":")
+		if _, ok := as.attrs[key]; !ok || !as.repeated {
+			return "", fmt.Errorf("%s:%d: <%s %s>: the slot's rows have no field %s%s", c.file, ln, st.name, a.name, pascal(key), didYouMean(key, as.order))
+		}
+		expr := interpolate(a.value)
+		switch {
+		case strings.HasPrefix(a.name, ":"):
+			expr = "(" + a.value + ")"
+		case !a.hasValue:
+			expr = "true"
+		}
+		kv = append(kv, strconv.Quote(key), expr)
+	}
+	if err := checkSlotReads(as.elem, name, body); err != nil {
+		return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, ln, st.name, err)
+	}
+	c.inSlot++
+	compiled, err := c.compileAt(file, body, offset)
+	c.inSlot--
+	if err != nil {
+		return "", err
+	}
+	c.n++
+	tmpl := fmt.Sprintf("slot:%s:%d", c.file, c.n)
+	fmt.Fprintf(&c.slots, "{{define %q}}{{%s := slotArg $}}{{range slotDot $}}%s{{end}}{{end}}", tmpl, name, compiled)
+	return "(lvSlotEntry " + strconv.Quote(tmpl) + " " + strings.Join(kv, " ") + ")", nil
 }
 
 func (c *compiler) define(body string) string {

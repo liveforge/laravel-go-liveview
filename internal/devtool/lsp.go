@@ -29,6 +29,7 @@ type lsp struct {
 
 	comps map[string]*compInfo
 	types map[string]*typeInfo
+	sent  sendInfo
 	stamp string
 }
 
@@ -130,6 +131,8 @@ func (s *lsp) handle(method string, params json.RawMessage) (any, error) {
 				"completionProvider":    map[string]any{"triggerCharacters": []string{"<", "-", " ", ":", "@", "\"", "'", ".", "(", "/"}},
 				"hoverProvider":         true,
 				"definitionProvider":    true,
+				"codeActionProvider":    true,
+				"renameProvider":        true,
 				"inlayHintProvider":     true,
 				"signatureHelpProvider": map[string]any{"triggerCharacters": []string{"(", ","}},
 			},
@@ -191,6 +194,14 @@ func (s *lsp) handle(method string, params json.RawMessage) (any, error) {
 		var p docPos
 		json.Unmarshal(params, &p)
 		return s.definition(p), nil
+	case "textDocument/codeAction":
+		var p codeActionParams
+		json.Unmarshal(params, &p)
+		return s.codeActions(p), nil
+	case "textDocument/rename":
+		var p renameParams
+		json.Unmarshal(params, &p)
+		return s.rename(p)
 	}
 	if strings.HasPrefix(method, "$/") {
 		return nil, nil
@@ -204,7 +215,7 @@ func (s *lsp) components() map[string]*compInfo {
 		s.root = moduleOf(".")
 	}
 	if st := stamp(s.root, ".go"); st != s.stamp || s.comps == nil {
-		s.stamp, s.comps, s.types = st, index(s.root), typesIndex(s.root)
+		s.stamp, s.comps, s.types, s.sent = st, index(s.root), typesIndex(s.root), sends(s.root)
 	}
 	return s.comps
 }

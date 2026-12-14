@@ -134,6 +134,9 @@ func islandOpen(name string, kv ...any) (template.HTML, error) {
 
 // setField writes a client-writable field: one tagged `live:"client"`.
 func setField(page any, field string, raw any) error {
+	if strings.ContainsAny(field, ".[") {
+		return setPath(page, field, raw)
+	}
 	v := reflect.ValueOf(page).Elem()
 	f, ok := v.Type().FieldByName(field)
 	if !ok || !f.IsExported() || len(f.Index) != 1 || !hasTagOption(f.Tag.Get("live"), "client") {

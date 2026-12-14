@@ -19,7 +19,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -33,6 +35,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
 )
 
 // Mounter is implemented by a page that loads its state from the
@@ -178,6 +182,32 @@ type Config struct {
 	// Inject fills a page's or component's dependencies from ctx: before
 	// Mount and Init, and again at the start of every callback.
 	Inject func(ctx context.Context, v any)
+
+	// Bus carries Publish between the app's processes, so a page on one
+	// server hears what another publishes. Nil: this process only.
+	Bus Bus
+
+	// Middleware wraps every event's handler, the first outermost, as
+	// net/http middleware does: audit, time, authorize. Returning an
+	// error fails the event as the handler's would.
+	//
+	//	func audit(next live.HandlerFunc) live.HandlerFunc {
+	//		return func(ctx context.Context, e live.Event) error {
+	//			slog.Info("event", "name", e.Name)
+	//			return next(ctx, e)
+	//		}
+	//	}
+	Middleware []func(HandlerFunc) HandlerFunc
+
+	// Presign signs a URL the browser uploads a file to, straight to
+	// storage such as S3, for a live.Upload field tagged
+	// upload:"direct". The field's accept and max rules are checked
+	// first, against what the browser says of the file.
+	Presign func(ctx context.Context, f FileInfo) (Presigned, error)
+
+	// Observer hears every event (handler, time, bytes), for metrics.
+	// Each event also logs through slog at Debug.
+	Observer Observer
 }
 
 // LayoutData is what the layout template receives.
@@ -238,6 +268,7 @@ type Engine struct {
 	broken    map[string]error // pages that did not load, by name
 	scripts   *scriptBundle    // the component scripts, served under Prefix
 	colocated bool             // templates sit beside their structs (live.Files)
+	recent    recentEvents     // the last events, for Debug
 }
 
 type pendingSession struct {
@@ -258,6 +289,9 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = time.Minute
 	}
+	if cfg.Bus != nil {
+		setBus(cfg.Bus)
+	}
 	e := &Engine{cfg: cfg, colocated: len(colocatedPackages()) > 0}
 	t, err := e.parse()
 	if err != nil {
@@ -267,6 +301,16 @@ func New(cfg Config) (*Engine, error) {
 	if e.layoutErr != nil && (cfg.Layout != "" || !errors.Is(e.layoutErr, errLayouts)) {
 		return nil, e.layoutErr
 	}
+	registry.Lock()
+	for _, ct := range registry.byTag {
+		if err == nil {
+			err = e.checkDirect(ct.typ)
+		}
+	}
+	registry.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	e.tmpl = t
 	go e.sweep()
 	return e, nil
@@ -274,7 +318,8 @@ func New(cfg Config) (*Engine, error) {
 
 func (e *Engine) parse() (*template.Template, error) {
 	fsys, pkgs := templateFS(e.cfg.Templates, e.cfg.Dev)
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets})
+	styles := map[string]string{}
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets, styles: styles})
 	if err != nil {
 		return nil, err
 	}
@@ -290,6 +335,11 @@ func (e *Engine) parse() (*template.Template, error) {
 	b, err := bundleScripts(e.cfg.Prefix, fsys, scripts)
 	if err != nil {
 		return nil, fmt.Errorf("live: %w", err)
+	}
+	if len(styles) > 0 {
+		b.css = joinStyles(styles)
+		sum := sha256.Sum256([]byte(b.css))
+		b.cssHash = hex.EncodeToString(sum[:6])
 	}
 	e.scriptsMu.Lock()
 	e.scripts = b
@@ -622,6 +672,7 @@ func (e *Engine) take(id string, r *http.Request) *Session {
 	if time.Now().After(p.expires) {
 		hub.drop(p.s, nil)
 		p.s.dropFiles()
+		p.s.stopAsync(nil)
 		return nil
 	}
 	e.sockets.Store(id, p)
@@ -649,6 +700,7 @@ func (e *Engine) sweep() {
 			if p := v.(*pendingSession); now.After(p.expires) && e.pending.CompareAndDelete(k, v) {
 				hub.drop(p.s, nil)
 				p.s.dropFiles()
+				p.s.stopAsync(nil)
 			}
 			return true
 		})
@@ -771,6 +823,12 @@ func (e *Engine) checkHandlers(page any) error {
 	if err := checkUses(reflect.TypeOf(page), e.handlers[name+".html"]); err != nil {
 		return err
 	}
+	if err := e.checkDirect(reflect.TypeOf(page)); err != nil {
+		return err
+	}
+	if err := checkRecover(reflect.TypeOf(page)); err != nil {
+		return err
+	}
 	if tt := t.Lookup(name); tt != nil && tt.Tree != nil {
 		return fieldProblem(checkFields(tt.Tree, reflect.TypeOf(page)), e.cfg.Dev)
 	}
@@ -791,6 +849,12 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 		}
 	}
 	for _, u := range uses {
+		if u.nargs == bindPathUse {
+			if err := checkBindPath(pt.Elem(), u.name); err != nil {
+				return fmt.Errorf("live: %s:%d: bind %q: %v", u.file, u.line, u.name, err)
+			}
+			continue
+		}
 		if u.nargs == bindUse || u.nargs == bindFileUse {
 			f, ok := pt.Elem().FieldByName(u.name)
 			if !ok || len(f.Index) != 1 {
@@ -834,4 +898,37 @@ func typeLabel(pt reflect.Type) string {
 		return "*" + pt.Elem().String()
 	}
 	return pt.String()
+}
+
+func init() {
+	testhook.Render = func(engine, comp any) (string, error) {
+		e, ok := engine.(*Engine)
+		if !ok || e == nil {
+			return "", fmt.Errorf("livetest: Render takes the app's *live.Engine")
+		}
+		return e.renderComponent(comp)
+	}
+}
+
+// renderComponent renders one component's template with v as it is,
+// for livetest.Render.
+func (e *Engine) renderComponent(v any) (string, error) {
+	t := reflect.TypeOf(v)
+	if t == nil || t.Kind() != reflect.Pointer {
+		return "", fmt.Errorf("livetest: Render(%T): pass a pointer to a component, like &Card{}", v)
+	}
+	ct, err := describe(t.Elem())
+	if err != nil {
+		return "", err
+	}
+	tm, err := e.templates()
+	if err != nil {
+		return "", err
+	}
+	if tm.Lookup("x-"+ct.tag) == nil {
+		return "", fmt.Errorf("livetest: Render: no template for %s (%s.html)", typeName(t.Elem()), strings.ReplaceAll(ct.tag, "-", "_"))
+	}
+	r := &renderPass{ctx: context.Background(), seen: map[string]bool{}, count: map[string]int{}}
+	out, err := e.execute(tm, r, "x-"+ct.tag, v, "", "")
+	return stripMarkers(out), err
 }
