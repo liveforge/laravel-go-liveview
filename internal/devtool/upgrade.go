@@ -28,7 +28,7 @@ func upgrade(ov *overlay, args []string) error {
 		return fmt.Errorf("usage: live:upgrade [version]")
 	}
 	root := ov.root
-	env := privateEnv()
+	env := directEnv()
 
 	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
@@ -81,12 +81,16 @@ func gitRef(version string) string {
 	return strings.TrimSuffix(version, "+incompatible")
 }
 
-// privateEnv adds the library to GOPRIVATE, so go fetches it from its
-// repository, not the public proxy and checksum database.
-func privateEnv() []string {
-	cur := os.Getenv("GOPRIVATE")
+// directEnv adds the library to GONOPROXY, so go fetches a tag just
+// pushed from its repository rather than waiting for the proxy. Not
+// GOPRIVATE: that would also skip the checksum database, which checks
+// that a version is the one everyone else got.
+func directEnv() []string {
+	// go env reports GONOPROXY with its default, GOPRIVATE, filled in, so
+	// setting it keeps the user's private modules off the proxy too.
+	cur := os.Getenv("GONOPROXY")
 	if cur == "" {
-		if out, err := exec.Command("go", "env", "GOPRIVATE").Output(); err == nil {
+		if out, err := exec.Command("go", "env", "GONOPROXY").Output(); err == nil {
 			cur = strings.TrimSpace(string(out))
 		}
 	}
@@ -100,7 +104,7 @@ func privateEnv() []string {
 	if cur != "" {
 		cur += ","
 	}
-	return []string{"GOPRIVATE=" + cur + modPath}
+	return []string{"GONOPROXY=" + cur + modPath}
 }
 
 // step runs one command in dir, showing it and its output.
