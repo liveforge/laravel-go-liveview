@@ -459,6 +459,49 @@
     listen("focusout", (ev) => validate(ev, "blur"));
     listen("input", (ev) => validate(ev, "input"));
 
+    // <form lv-action="orders.store"> posts to its route as the browser
+    // would, asking for JSON: a 422's errors, or the success, go to the
+    // server as "$action"; a success without lv-success follows the
+    // route's redirect.
+    listen("submit", async (ev) => {
+      const form = ev.target;
+      if (ev.defaultPrevented || !(form instanceof HTMLFormElement) || !form.hasAttribute("lv-action") || !owns(root, form)) return;
+      const method = (form.getAttribute("method") || "post").toUpperCase();
+      if (method === "GET") return;
+      ev.preventDefault();
+      if (form.lvPosting) return;
+      form.lvPosting = true;
+      form.setAttribute("aria-busy", "true");
+      const name = form.getAttribute("lv-action");
+      const then = form.getAttribute("lv-success") || "";
+      const done = (args) => send({ t: "event", c: scope(root, form), name: "$action", args: Object.assign({ name, then }, args) });
+      try {
+        const res = await fetch(form.action, {
+          method,
+          // As the browser would: urlencoded unless the form says multipart.
+          body: form.enctype === "multipart/form-data" ? new FormData(form, ev.submitter) : new URLSearchParams(new FormData(form, ev.submitter)),
+          headers: csrfHeaders({ Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }),
+          credentials: "same-origin",
+        });
+        if (res.status === 422) {
+          const body = await res.json().catch(() => ({}));
+          done({ errors: body.errors || {} });
+        } else if (!res.ok) {
+          toast("live: " + name + " answered " + res.status, "error");
+        } else if (!then && res.redirected) {
+          done({});
+          go(res.url, {});
+        } else {
+          done({});
+        }
+      } catch (e) {
+        toast("live: " + name + " failed: " + e.message, "error");
+      } finally {
+        form.lvPosting = false;
+        form.removeAttribute("aria-busy");
+      }
+    });
+
     const busy = new Map(); // ref -> element
     root.lvBusy = busy;
     // lvFire runs el's lv-<type> event for ev: its modifiers, client

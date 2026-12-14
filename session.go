@@ -311,6 +311,9 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			valid = err == nil && len(shown) == 0
 		case RecoverEvent:
 			err = s.recoverForm(ctx, target, args)
+		case ActionEvent:
+			shown, err = s.actionDone(ctx, target, args)
+			valid = err == nil && len(shown) == 0
 		default:
 			err = s.call(ctx, target, name, args)
 			if fe := s.e.fieldErrors(err); fe != nil {

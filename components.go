@@ -289,7 +289,8 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if err := checkPascalTags(f.name, maskRawText(maskActions(f.src)), islands, r); err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
-		c := &compiler{file: f.name, comps: files2, pages: pages, islands: islands}
+		c := &compiler{file: f.name, comps: files2, pages: pages, islands: islands,
+			route: ctxNames["route"] || fo.funcs["route"] != nil, csrf: ctxNames["csrfToken"] || fo.funcs["csrfToken"] != nil}
 		out, err := c.compile(f.src)
 		out2 := ""
 		if err != nil {
@@ -655,6 +656,9 @@ type compiler struct {
 	blocks   []string // open {{range}}/{{if}}/… at this point of the file
 	inSlot   int      // >0 while compiling slot contents
 	islands  map[string]*islandFile
+	// route and csrf: the set has the functions route and csrfToken,
+	// which an lv-action form uses.
+	route, csrf bool
 }
 
 // inRange reports whether the compiler is inside a {{range}}.
@@ -806,6 +810,9 @@ func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 			} else {
 				out.WriteString(">")
 			}
+			if c.csrf && strings.EqualFold(tag.name, "form") && hasAttr(tag, "lv-action") {
+				out.WriteString(`<input type="hidden" name="_token" value="{{csrfToken}}">`)
+			}
 			i = tag.end
 		default:
 			out.WriteByte(src[i])
@@ -819,7 +826,7 @@ func isLetter(b byte) bool { return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 
 func hasEventAttr(t *tagToken) bool {
 	for _, a := range t.attrs {
-		if isEventAttr(a.name) || strings.HasPrefix(a.name, "bind:") || a.name == "lv-loading" {
+		if isEventAttr(a.name) || strings.HasPrefix(a.name, "bind:") || a.name == "lv-loading" || a.name == "lv-action" {
 			return true
 		}
 	}
@@ -850,6 +857,37 @@ func loadingModified(t *tagToken) bool {
 	return false
 }
 
+func hasAttr(t *tagToken, name string) bool {
+	for _, a := range t.attrs {
+		if a.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// actionAttrs are an lv-action form's: it posts to the named route, also
+// without JavaScript.
+func (c *compiler) actionAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) {
+	name := strings.TrimSpace(a.value)
+	switch {
+	case !strings.EqualFold(t.name, "form"):
+		return nil, fmt.Errorf("%s:%d: lv-action goes on a <form>, not a <%s>", c.file, ln, t.name)
+	case name == "" || strings.ContainsAny(name, "{}\"\x27 "):
+		return nil, fmt.Errorf("%s:%d: lv-action=%q: its value is a route's name, such as \"orders.store\"", c.file, ln, a.value)
+	case !c.route:
+		return nil, fmt.Errorf("%s:%d: lv-action needs a route function (Config.Funcs or ContextFuncs; livelaravel has one)", c.file, ln)
+	}
+	out := []tagAttr{{name: "lv-action", value: name, hasValue: true}}
+	if !hasAttr(t, "action") {
+		out = append(out, tagAttr{name: "action", value: `{{route "` + name + `"}}`, hasValue: true})
+	}
+	if !hasAttr(t, "method") {
+		out = append(out, tagAttr{name: "method", value: "post", hasValue: true})
+	}
+	return out, nil
+}
+
 // compileAttrs replaces a tag's @event attributes with lv-* ones.
 func (c *compiler) compileAttrs(t *tagToken, ln int) ([]tagAttr, error) {
 	var out []tagAttr
@@ -862,6 +900,17 @@ func (c *compiler) compileAttrs(t *tagToken, ln int) ([]tagAttr, error) {
 				out = append(out, tagAttr{name: "hidden"})
 			}
 			continue
+		}
+		if a.name == "lv-action" {
+			act, err := c.actionAttrs(t, a, ln)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, act...)
+			continue
+		}
+		if a.name == "lv-success" && hasAttr(t, "lv-action") {
+			c.handlers = append(c.handlers, handlerUse{name: a.value, file: c.file, line: ln})
 		}
 		if strings.HasPrefix(a.name, "bind:") {
 			b, err := c.bindAttrs(t, a, ln)

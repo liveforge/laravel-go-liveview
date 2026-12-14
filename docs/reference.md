@@ -206,6 +206,25 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - From an island, `live.call("Save", data)` resolves with
   `{ok, errors, error}`.
 
+### Forms that post to a route
+
+A form can post to one of the app's named routes instead, keeping the
+route's `r.Validate` and working without JavaScript:
+
+```html
+<form lv-action="orders.store" lv-success="Saved">
+  <input name="email"> {{error "email"}}
+</form>
+```
+
+- The form gets `action="{{route "orders.store"}}"`, `method="post"` and,
+  when the app has `csrfToken`, a hidden `_token`.
+- With JavaScript, the browser posts it asking for JSON. A 422's errors
+  show through `{{error}}`; a success clears them and runs the
+  `lv-success` handler, or, without one, follows the route's redirect.
+- It needs a `route` function (livelaravel has one). `lv-action` on
+  another tag, or a value that isn't a route's name, fails at load.
+
 ### Rows
 
 A list of rows is a slice in the form, and adding a row is `append`:
