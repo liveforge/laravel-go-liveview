@@ -1011,6 +1011,23 @@ func TestLevels(t *testing.T) {
   its type). `Receive()` also applies a `live.Async`'s result.
   `HTML()` is the page itself; `ErrorPage()` loads the page a failure
   opens over it.
+- `Find(selector)` acts through the element's own wiring, so the test
+  proves the template calls the handler: `Find("#row-3 button").Click()`,
+  `Find("input[name=title]").Fill("Pens")`, `Check()`, `Uncheck()`,
+  `Find("form").Submit()`, plus `Text()` and `Attr(name)`. A click that
+  would do nothing fails the test. `Count(selector)` counts matches.
+- `livetest.State[*Levels](page)` is the page's struct (or a live
+  component's, after `Component`), to assert on Go values.
+- `livetest.Render(t, lv, &Card{Title: "x"})` renders one component
+  with the app's engine, without a page.
+
+Without go.laravel.com, the root `livetest` package drives a plain
+`net/http` handler the same way:
+
+```go
+page := livetest.New(t, mux).Visit("/orders")
+page.Find("#new").Click().AssertSee("New order")
+```
 
 ## The live command
 

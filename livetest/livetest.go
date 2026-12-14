@@ -1,0 +1,516 @@
+// Package livetest tests live pages in memory, through the app's own
+// handler, as a browser would use them:
+//
+//	func TestOrders(t *testing.T) {
+//		page := livetest.New(t, app).Visit("/orders")
+//		page.AssertSee("No orders yet")
+//		page.Find("#new").Click().AssertSee("New order")
+//		page.Find("form input[name=title]").Fill("Pens")
+//		page.Find("form").Submit().AssertValid()
+//		if livetest.State[*Orders](page).Count != 1 {
+//			t.Fatal("not saved")
+//		}
+//	}
+//
+// Every action and assertion returns the page, so calls chain. In a
+// go.laravel.com app, laravel/livetest drives the same pages through
+// webtest, with its sessions and middleware.
+package livetest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	live "github.com/paulmanoni/laravel-go-liveview"
+	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
+	"github.com/paulmanoni/laravel-go-liveview/internal/treeclient"
+)
+
+func init() { testhook.On.Store(true) }
+
+// Doer sends a request through the app and returns the response's
+// status and body. New makes one from an http.Handler; a framework's
+// test client makes one from its own (laravel/livetest does).
+type Doer func(r *http.Request) (status int, body string)
+
+// Client visits live pages of one handler, keeping cookies between
+// requests as a browser does.
+type Client struct {
+	t  testing.TB
+	do Doer
+}
+
+// New is a client of h: a plain net/http handler, such as the mux that
+// mounts the pages and the engine's Runtime.
+func New(t testing.TB, h http.Handler) *Client {
+	jar, _ := cookiejar.New(nil)
+	base, _ := url.Parse("http://example.com/")
+	return &Client{t: t, do: func(r *http.Request) (int, string) {
+		for _, c := range jar.Cookies(base) {
+			r.AddCookie(c)
+		}
+		if r.Header.Get("Origin") == "" && r.Method != http.MethodGet {
+			r.Header.Set("Origin", "http://"+r.Host)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		res := w.Result()
+		jar.SetCookies(base, res.Cookies())
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}}
+}
+
+// Visit loads the live page at path and joins it, as a browser does; a
+// page with Connected has run it when Visit returns.
+func (c *Client) Visit(path string) *Page {
+	c.t.Helper()
+	return Drive(c.t, c.do, path)
+}
+
+// Page is a live page a test drives.
+type Page struct {
+	*state
+	c string // the live component actions go to, "" for the page
+}
+
+type state struct {
+	t      testing.TB
+	do     Doer
+	sid    string
+	prefix string
+	b      *treeclient.Browser
+	ref    int
+	filled map[*node]string // values Fill typed into plain inputs, by element
+	dom    *node            // the parsed page, until the next change
+
+	// Body is the page's first load.
+	Body string
+	// last is the reply to the last action.
+	last msg
+}
+
+// msg is a message from the server.
+type msg struct {
+	T       string              `json:"t"`
+	Ref     int                 `json:"ref"`
+	Trees   json.RawMessage     `json:"trees,omitempty"`
+	JS      []live.Command      `json:"js,omitempty"`
+	Error   string              `json:"error,omitempty"`
+	Status  int                 `json:"status,omitempty"`
+	Page    string              `json:"page,omitempty"`
+	URL     string              `json:"url,omitempty"`
+	Errors  map[string][]string `json:"errors,omitempty"`
+	Valid   bool                `json:"valid,omitempty"`
+	Pending bool                `json:"pending,omitempty"`
+}
+
+var (
+	sessionAttr = regexp.MustCompile(`data-lv-session="([^"]+)"`)
+	scriptSrc   = regexp.MustCompile(`src="([^"]*)/live\.js`)
+)
+
+// Wait is how long Visit waits for a page's Connected, and Receive for
+// a message from the server.
+var Wait = 5 * time.Second
+
+// Drive loads the live page at path through do and joins it.
+func Drive(t testing.TB, do Doer, path string) *Page {
+	t.Helper()
+	status, body := do(httptest.NewRequest("GET", path, nil))
+	if status != http.StatusOK {
+		t.Fatalf("livetest: GET %s: status %d: %s", path, status, clip(body))
+	}
+	m := sessionAttr.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("livetest: %s is not a live page (no data-lv-session)", path)
+	}
+	prefix := "/_live"
+	if s := scriptSrc.FindStringSubmatch(body); s != nil {
+		if u, err := url.Parse(s[1]); err == nil {
+			prefix = u.Path
+		}
+	}
+	p := &Page{state: &state{t: t, do: do, sid: m[1], prefix: prefix, b: treeclient.New(), Body: body}}
+	join := p.send(map[string]any{"t": "join", "s": p.sid})
+	if len(join) == 0 || join[0].T != "render" {
+		t.Fatalf("livetest: joining %s: %+v", path, join)
+	}
+	if join[0].Pending {
+		p.receive(true)
+	}
+	return p
+}
+
+// Component is the live component with DOM id cid (its data-lv-c): the
+// page's actions on it go to the component's handlers.
+func (p *Page) Component(cid string) *Page {
+	p.t.Helper()
+	if !strings.Contains(p.HTML(), `data-lv-c="`+cid+`"`) {
+		p.t.Fatalf("livetest: no live component %q on the page", cid)
+	}
+	return &Page{state: p.state, c: cid}
+}
+
+// State is the struct behind page: the page's, or the live
+// component's when page is one from Component. Read it between actions.
+//
+//	if livetest.State[*Counter](page).Count != 3 { … }
+func State[T any](page *Page) T {
+	page.t.Helper()
+	v, ok := testhook.State(page.sid, page.c)
+	if !ok {
+		page.t.Fatalf("livetest: State: the session or component %q is gone", page.c)
+	}
+	t, ok := v.(T)
+	if !ok {
+		var want T
+		page.t.Fatalf("livetest: State[%T]: the struct is a %T", want, v)
+	}
+	return t
+}
+
+// Call runs handler with args by position, as @click="Delete(.ID)" does.
+func (p *Page) Call(handler string, args ...any) *Page {
+	p.t.Helper()
+	a := map[string]any{}
+	if len(args) > 0 {
+		a["$args"] = args
+	}
+	return p.event(handler, a)
+}
+
+// Submit runs handler with a form's fields, as @submit="Save" does.
+func (p *Page) Submit(handler string, form url.Values) *Page {
+	p.t.Helper()
+	return p.event(handler, formMap(form))
+}
+
+func formMap(form url.Values) map[string]any {
+	a := map[string]any{}
+	for k, vs := range form {
+		if len(vs) == 1 {
+			a[k] = vs[0]
+		} else {
+			a[k] = vs
+		}
+	}
+	return a
+}
+
+// Set writes a bound field, as bind:value does when the user types.
+func (p *Page) Set(field string, value any) *Page {
+	p.t.Helper()
+	return p.event("$set", map[string]any{"field": field, "value": value})
+}
+
+// File is a file Upload sends.
+type File struct {
+	Name    string
+	Content []byte
+}
+
+// Upload sends files to a live.Upload field, as bind:file does when the
+// user picks them.
+func (p *Page) Upload(field string, files ...File) *Page {
+	p.t.Helper()
+	for _, f := range files {
+		q := url.Values{"field": {field}, "c": {p.c}, "name": {f.Name}}
+		r := httptest.NewRequest("POST", p.prefix+"/s/"+url.PathEscape(p.sid)+"/upload?"+q.Encode(), strings.NewReader(string(f.Content)))
+		r.Header.Set("Content-Type", "application/octet-stream")
+		_, body := p.do(r)
+		p.apply(p.decode(body))
+	}
+	return p
+}
+
+// Receive waits for what the server sends outside a reply, such as a
+// message Publish delivered to the page, and applies it.
+func (p *Page) Receive() *Page {
+	p.t.Helper()
+	p.receive(true)
+	return p
+}
+
+// HTML is the page's root as the browser would show it now.
+func (p *Page) HTML() string { return p.b.HTML("c0") }
+
+func (p *Page) event(name string, args map[string]any) *Page {
+	p.t.Helper()
+	p.send(map[string]any{"t": "event", "c": p.c, "name": name, "args": args})
+	return p
+}
+
+func (p *Page) send(m map[string]any) []msg {
+	p.t.Helper()
+	p.ref++
+	m["ref"] = p.ref
+	r := httptest.NewRequest("POST", p.prefix+"/s/"+url.PathEscape(p.sid), strings.NewReader(string(mustJSON(p.t, m))))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json")
+	status, body := p.do(r)
+	if status != http.StatusOK {
+		p.t.Fatalf("livetest: %v: status %d: %s", m["name"], status, clip(body))
+	}
+	msgs := p.decode(body)
+	p.apply(msgs)
+	return msgs
+}
+
+// receive polls once for messages outside a reply.
+func (p *Page) receive(must bool) {
+	p.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), Wait)
+	defer cancel()
+	r := httptest.NewRequest("GET", p.prefix+"/s/"+url.PathEscape(p.sid)+"/poll", nil).WithContext(ctx)
+	_, body := p.do(r)
+	msgs := p.decode(body)
+	if len(msgs) == 0 && must {
+		p.t.Fatalf("livetest: the server sent nothing within %s", Wait)
+	}
+	p.apply(msgs)
+}
+
+func (p *Page) decode(body string) []msg {
+	p.t.Helper()
+	var msgs []msg
+	if strings.TrimSpace(body) == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(body), &msgs); err != nil {
+		p.t.Fatalf("livetest: a reply that isn't the engine's: %v: %s", err, clip(body))
+	}
+	return msgs
+}
+
+func (p *Page) apply(msgs []msg) {
+	p.t.Helper()
+	for _, m := range msgs {
+		if m.T == "reload" {
+			p.t.Fatalf("livetest: the session is gone (the server asked for a reload)")
+		}
+		if len(m.Trees) > 0 {
+			if err := p.b.Apply(m.Trees); err != nil {
+				p.t.Fatalf("livetest: applying a reply: %v", err)
+			}
+			p.dom, p.filled = nil, nil // what the user typed goes with the elements
+		}
+		if m.T == "render" && m.Ref != 0 {
+			continue // the join's: not an action's
+		}
+		p.last = m
+	}
+}
+
+func mustJSON(t testing.TB, v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("livetest: %v", err)
+	}
+	return b
+}
+
+func clip(s string) string {
+	if len(s) > 2000 {
+		return s[:2000] + "…"
+	}
+	return s
+}
+
+// LastError is the last action's error text, "" when it succeeded.
+func (p *Page) LastError() string { return p.last.Error }
+
+// LastStatus is the HTTP status of the last action's error, such as 403.
+func (p *Page) LastStatus() int { return p.last.Status }
+
+// ErrorPagePath is the path of the page the last action's failure shows
+// over the page, "" when it shows none.
+func (p *Page) ErrorPagePath() string { return p.last.Page }
+
+// AssertSee fails unless the page shows text, literally or as
+// html/template escapes it.
+func (p *Page) AssertSee(text string) *Page {
+	p.t.Helper()
+	if !p.contains(text) {
+		p.fail("the page doesn't show %q", text)
+	}
+	return p
+}
+
+// AssertDontSee fails if the page shows text.
+func (p *Page) AssertDontSee(text string) *Page {
+	p.t.Helper()
+	if p.contains(text) {
+		p.fail("the page shows %q", text)
+	}
+	return p
+}
+
+// AssertOK fails if the last action failed.
+func (p *Page) AssertOK() *Page {
+	p.t.Helper()
+	if p.last.Error != "" {
+		p.fail("the action failed: %s", p.last.Error)
+	}
+	return p
+}
+
+// AssertError fails unless the last action failed with text in its
+// message.
+func (p *Page) AssertError(text string) *Page {
+	p.t.Helper()
+	if p.last.Error == "" || !strings.Contains(p.last.Error, text) {
+		p.fail("want the action to fail with %q, got %q", text, p.last.Error)
+	}
+	return p
+}
+
+// AssertStatus fails unless the last action failed with an error of
+// status, such as 403.
+func (p *Page) AssertStatus(status int) *Page {
+	p.t.Helper()
+	if p.last.Status != status {
+		p.fail("want the action to fail with status %d, got %d (%q)", status, p.last.Status, p.last.Error)
+	}
+	return p
+}
+
+// AssertInvalid fails unless the last action's form failed on each of
+// fields (any field, with none).
+func (p *Page) AssertInvalid(fields ...string) *Page {
+	p.t.Helper()
+	if len(p.last.Errors) == 0 {
+		p.fail("want the form to fail on %v; it passed", fields)
+		return p
+	}
+	for _, f := range fields {
+		if len(p.last.Errors[f]) == 0 {
+			p.fail("want the form to fail on %q; it failed on %v", f, keys(p.last.Errors))
+		}
+	}
+	return p
+}
+
+// AssertValid fails if the last action's form failed on any of fields
+// (any field, with none), or the action failed.
+func (p *Page) AssertValid(fields ...string) *Page {
+	p.t.Helper()
+	p.AssertOK()
+	if len(fields) == 0 && len(p.last.Errors) > 0 {
+		p.fail("want the form to pass; it failed: %v", p.last.Errors)
+	}
+	for _, f := range fields {
+		if len(p.last.Errors[f]) > 0 {
+			p.fail("want %q to pass; it failed: %v", f, p.last.Errors[f])
+		}
+	}
+	return p
+}
+
+// AssertRedirect fails unless the last action sent the browser to path,
+// with PushNavigate, PushPatch or a redirect.
+func (p *Page) AssertRedirect(path string) *Page {
+	p.t.Helper()
+	var went []string
+	for _, c := range p.last.JS {
+		if c.Op == "visit" || c.Op == "navigate" || c.Op == "patch" || c.Op == "redirect" {
+			if fmt.Sprint(c.Arg) == path {
+				return p
+			}
+			went = append(went, fmt.Sprint(c.Arg))
+		}
+	}
+	if p.last.URL == path {
+		return p
+	}
+	p.fail("want a redirect to %s; got %v", path, went)
+	return p
+}
+
+// AssertPushed fails unless the last action pushed a command op, such as
+// "show", "focus" or one of the app's own.
+func (p *Page) AssertPushed(op string) *Page {
+	p.t.Helper()
+	var ops []string
+	for _, c := range p.last.JS {
+		if c.Op == op {
+			return p
+		}
+		ops = append(ops, c.Op)
+	}
+	p.fail("want the command %q pushed; got %v", op, ops)
+	return p
+}
+
+// AssertSent fails unless the last action sent want with live.Send: a
+// message of want's type whose JSON is want's. A zero want matches any
+// message of its type.
+func (p *Page) AssertSent(want any) *Page {
+	p.t.Helper()
+	name := reflect.TypeOf(want)
+	for name != nil && name.Kind() == reflect.Pointer {
+		name = name.Elem()
+	}
+	if name == nil || name.Name() == "" {
+		p.t.Fatalf("livetest: AssertSent(%T): want a value of a named type, as live.Send sends", want)
+	}
+	wantJSON := mustJSON(p.t, want)
+	anyData := reflect.ValueOf(want).IsZero()
+	var got []string
+	for _, c := range p.last.JS {
+		if c.Op != "event" {
+			continue
+		}
+		var ev struct {
+			Name string          `json:"name"`
+			Data json.RawMessage `json:"data"`
+		}
+		_ = json.Unmarshal(mustJSON(p.t, c.Arg), &ev)
+		if ev.Name == name.Name() && (anyData || jsonEqual(ev.Data, wantJSON)) {
+			return p
+		}
+		got = append(got, ev.Name+" "+string(ev.Data))
+	}
+	p.fail("want %s %s sent; got %v", name.Name(), wantJSON, got)
+	return p
+}
+
+func jsonEqual(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+func (p *Page) contains(text string) bool {
+	h := p.HTML()
+	return strings.Contains(h, text) || strings.Contains(h, htmlEscape(text))
+}
+
+func htmlEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;").Replace(s)
+}
+
+func (p *Page) fail(format string, args ...any) {
+	p.t.Helper()
+	p.t.Errorf("livetest: "+format+"\n\npage:\n%s", append(args, clip(p.HTML()))...)
+}
+
+func keys(m map[string][]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}

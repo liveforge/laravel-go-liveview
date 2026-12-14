@@ -33,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
 )
 
 // Mounter is implemented by a page that loads its state from the
@@ -883,4 +885,37 @@ func typeLabel(pt reflect.Type) string {
 		return "*" + pt.Elem().String()
 	}
 	return pt.String()
+}
+
+func init() {
+	testhook.Render = func(engine, comp any) (string, error) {
+		e, ok := engine.(*Engine)
+		if !ok || e == nil {
+			return "", fmt.Errorf("livetest: Render takes the app's *live.Engine")
+		}
+		return e.renderComponent(comp)
+	}
+}
+
+// renderComponent renders one component's template with v as it is,
+// for livetest.Render.
+func (e *Engine) renderComponent(v any) (string, error) {
+	t := reflect.TypeOf(v)
+	if t == nil || t.Kind() != reflect.Pointer {
+		return "", fmt.Errorf("livetest: Render(%T): pass a pointer to a component, like &Card{}", v)
+	}
+	ct, err := describe(t.Elem())
+	if err != nil {
+		return "", err
+	}
+	tm, err := e.templates()
+	if err != nil {
+		return "", err
+	}
+	if tm.Lookup("x-"+ct.tag) == nil {
+		return "", fmt.Errorf("livetest: Render: no template for %s (%s.html)", typeName(t.Elem()), strings.ReplaceAll(ct.tag, "-", "_"))
+	}
+	r := &renderPass{ctx: context.Background(), seen: map[string]bool{}, count: map[string]int{}}
+	out, err := e.execute(tm, r, "x-"+ct.tag, v, "", "")
+	return stripMarkers(out), err
 }

@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"unicode"
+
+	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
 )
 
 // verifyTracking renders every tracked update again in full and checks
@@ -138,7 +140,25 @@ func newSession(e *Engine, page any) (*Session, error) {
 	if reflect.TypeOf(page).Kind() != reflect.Pointer {
 		return nil, fmt.Errorf("page %T must be a pointer", page)
 	}
-	return &Session{e: e, id: newID(), page: page, comps: map[string]*liveEntry{}, streams: map[*streamCore]bool{}, byCID: map[string]string{}, sh: newShadow(&e.statics), outSig: make(chan struct{}, 1)}, nil
+	s := &Session{e: e, id: newID(), page: page, comps: map[string]*liveEntry{}, streams: map[*streamCore]bool{}, byCID: map[string]string{}, sh: newShadow(&e.statics), outSig: make(chan struct{}, 1)}
+	if testhook.On.Load() {
+		testhook.Put(s.id, s.state)
+	}
+	return s, nil
+}
+
+// state is the page's struct, or the live component's with DOM id cid,
+// for livetest.State.
+func (s *Session) state(cid string) (any, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cid == "" {
+		return s.page, true
+	}
+	if en := s.comps[s.byCID[cid]]; en != nil {
+		return en.inst.Interface(), true
+	}
+	return nil, false
 }
 
 // ID is the session's id, written into the page's root element.
