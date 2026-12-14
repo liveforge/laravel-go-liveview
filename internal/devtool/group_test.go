@@ -40,7 +40,7 @@ func TestSuperviseStopsTheGroup(t *testing.T) {
 	c := exec.Command("sh", "-c", `sleep 60 & echo $! > `+pidf+`; wait`)
 	stop := make(chan os.Signal, 1)
 	errc := make(chan error, 1)
-	go func() { errc <- supervise(c, stop, func() {}) }()
+	go func() { errc <- supervise(c, stop, func() bool { return true }) }()
 	if !alive(t, pidf) {
 		t.Fatal("server not started")
 	}
@@ -65,7 +65,7 @@ func TestSuperviseSecondSignalKills(t *testing.T) {
 	c := exec.Command("sh", "-c", `trap "" INT; echo $$ > `+pidf+`; while :; do sleep 0.1; done`)
 	stop := make(chan os.Signal, 2)
 	errc := make(chan error, 1)
-	go func() { errc <- supervise(c, stop, func() {}) }()
+	go func() { errc <- supervise(c, stop, func() bool { return true }) }()
 	if !alive(t, pidf) {
 		t.Fatal("not started")
 	}

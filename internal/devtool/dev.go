@@ -1,6 +1,7 @@
 package devtool
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -24,6 +25,52 @@ func dev(o *overlay, args []string) error {
 	if _, err := o.refresh(); err != nil {
 		return err
 	}
+	err := devOnce(o, args)
+	if err != errUpgraded {
+		return err
+	}
+	// The app moved to another liveview (live upgrade): this process is
+	// the old one's code. Start live:dev again, from the new one.
+	argv := Relaunch
+	if len(argv) == 0 {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		argv = append([]string{exe}, os.Args[1:]...)
+	}
+	fmt.Fprintf(os.Stderr, "live: liveview is now %s; restarting %s\n", libVersion(o.root), strings.Join(argv, " "))
+	c := exec.Command(argv[0], argv[1:]...)
+	c.Dir, c.Stdin, c.Stdout, c.Stderr = o.root, os.Stdin, os.Stdout, os.Stderr
+	return c.Run()
+}
+
+// Relaunch is the command line that starts live:dev again after the app
+// moves to another liveview version; empty runs this executable again.
+// The laravel package sets it to laravel live:dev.
+var Relaunch []string
+
+// errUpgraded ends a dev run whose app moved to another liveview.
+var errUpgraded = errors.New("live: liveview upgraded")
+
+// libVersion is the liveview version the module requires, from go.mod.
+func libVersion(root string) string {
+	b, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "require "))
+		if len(f) >= 2 && f[0] == livePath {
+			return f[1]
+		}
+	}
+	return ""
+}
+
+func devOnce(o *overlay, args []string) error {
+	version := libVersion(o.root)
+	upgraded := func() bool { v := libVersion(o.root); return v != "" && v != version }
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
@@ -33,7 +80,10 @@ func dev(o *overlay, args []string) error {
 		c.Env = withOverlay(os.Environ(), o.file())
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
 		last := unwatched(o.root)
-		return supervise(c, stop, func() {
+		return supervise(c, stop, func() bool {
+			if upgraded() {
+				return false
+			}
 			refreshTypes(o.root)
 			changed, err := o.refresh()
 			if err != nil {
@@ -43,6 +93,7 @@ func dev(o *overlay, args []string) error {
 				last = s
 				nudge(o.root)
 			}
+			return true
 		})
 	}
 
@@ -94,6 +145,10 @@ func dev(o *overlay, args []string) error {
 			kill()
 			return nil
 		case <-tick.C:
+			if upgraded() {
+				kill()
+				return errUpgraded
+			}
 			if s := stamp(o.root); s != last {
 				last = s
 				refreshTypes(o.root)
@@ -193,13 +248,36 @@ var stopWait = 10 * time.Second
 // leaving the server they started running). A second press, or c still
 // running after stopWait, kills the group. Whatever c started in its group
 // and left running is stopped too.
-func supervise(c *exec.Cmd, stop <-chan os.Signal, tick func()) error {
+func supervise(c *exec.Cmd, stop <-chan os.Signal, tick func() bool) error {
 	ownGroup(c)
 	if err := c.Start(); err != nil {
 		return err
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
+	// halt stops c's group with s, and a second press or stopWait kills it.
+	halt := func(s os.Signal) {
+		signalGroup(c, s)
+		first := time.Now()
+		deadline := time.After(stopWait)
+		for {
+			select {
+			case <-done:
+				signalGroup(c, syscall.SIGTERM) // what it left behind
+				return
+			case <-stop:
+				// The same Ctrl+C can arrive twice: from the terminal
+				// and passed on by the laravel command that started
+				// this one. Only a later press means "now".
+				if time.Since(first) < time.Second {
+					continue
+				}
+				killGroup(c)
+			case <-deadline:
+				killGroup(c)
+			}
+		}
+	}
 	t := time.NewTicker(300 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -208,34 +286,13 @@ func supervise(c *exec.Cmd, stop <-chan os.Signal, tick func()) error {
 			signalGroup(c, syscall.SIGTERM)
 			return err
 		case s := <-stop:
-			signalGroup(c, s)
-			first := time.Now()
-			deadline := time.After(stopWait)
-		wait:
-			for {
-				select {
-				case <-done:
-					break wait
-				case <-stop:
-					// The same Ctrl+C can arrive twice: from the terminal
-					// and passed on by the laravel command that started
-					// this one. Only a later press means "now".
-					if time.Since(first) < time.Second {
-						continue
-					}
-					killGroup(c)
-					<-done
-					break wait
-				case <-deadline:
-					killGroup(c)
-					<-done
-					break wait
-				}
-			}
-			signalGroup(c, syscall.SIGTERM) // what it left behind
+			halt(s)
 			return nil
 		case <-t.C:
-			tick()
+			if !tick() {
+				halt(os.Interrupt)
+				return errUpgraded
+			}
 		}
 	}
 }

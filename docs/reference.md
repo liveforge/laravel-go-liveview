@@ -1180,8 +1180,9 @@ into your project.
   liveview dependency to one version, the latest when none is given: the
   Go modules (`go get`, with the library in `GOPRIVATE`), the
   `laravel-go-liveview` npm package when `package.json` lists it, and the
-  `live` command itself, which the editor runs. Restart `live:dev` and
-  reload the editor after it.
+  `live` command itself, which the editor runs. A running `live dev`
+  (`laravel live:dev`) sees the new version in `go.mod` and starts again
+  from it; reload the editor after it.
 - `live types` writes TypeScript types for component scripts into
   `.live/types` (gitignored), and `live dev` keeps them current from then
   on. See [Types](#types).

@@ -35,3 +35,15 @@ func TestUnwatchedNudge(t *testing.T) {
 		t.Fatal("left go.mod.live")
 	}
 }
+
+func TestLibVersion(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/app\n\nrequire (\n\tgo.laravel.com v0.3.0\n\t"+livePath+" v0.16.0\n)\n"), 0o644)
+	if v := libVersion(root); v != "v0.16.0" {
+		t.Fatalf("got %q", v)
+	}
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/app\n\nrequire "+livePath+" v0.17.0\n"), 0o644)
+	if v := libVersion(root); v != "v0.17.0" {
+		t.Fatalf("got %q", v)
+	}
+}
