@@ -1350,6 +1350,9 @@ func (p *Users) HandleParams(u *url.URL) { p.Page, _ = strconv.Atoi(u.Query().Ge
   browser's behaviour.
 - While a navigate takes over 150 ms, `<html>` has the `lv-navigating`
   class and a 2px `.lv-progress` bar shows.
+- `lv-prefetch` on a link, or around links, fetches another page while
+  the pointer rests on it (or a finger touches it), so the click shows it
+  at once. A prefetched page is used within 10 seconds.
 
 ### Page transitions
 

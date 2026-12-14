@@ -1811,6 +1811,31 @@
   // names its session: the server may render the new page into it, and
   // the reply is then the change to the trees this root holds (patch),
   // the document having a bare copy of the root in its place.
+  // lv-prefetch on a link, or around links, fetches another page while
+  // the pointer rests on it (or a finger touches it), so the visit that
+  // follows starts with the page in hand. The current page's session
+  // isn't involved: only a visit runs the page.
+  const prefetched = new Map(); // href -> {at, p}
+  const prefetchFor = 10000;
+  function prefetchLink(a) {
+    if (!a.closest("[lv-prefetch]") || !navigable(a)) return;
+    const u = new URL(a.href, location.href);
+    if (u.origin !== location.origin || u.pathname === new URL(here).pathname) return;
+    const hit = prefetched.get(u.href);
+    if (hit && Date.now() - hit.at < prefetchFor) return;
+    prefetched.set(u.href, { at: Date.now(), p: fetchPage(u, null).catch(() => null) });
+  }
+  document.addEventListener("mouseover", (ev) => {
+    const a = ev.target.closest && ev.target.closest("a[href]");
+    if (!a || a.lvPrefetch) return;
+    a.lvPrefetch = setTimeout(() => prefetchLink(a), 65);
+    a.addEventListener("mouseleave", () => { clearTimeout(a.lvPrefetch); a.lvPrefetch = 0; }, { once: true });
+  });
+  document.addEventListener("touchstart", (ev) => {
+    const a = ev.target.closest && ev.target.closest("a[href]");
+    if (a) prefetchLink(a);
+  }, { passive: true });
+
   async function fetchPage(u, held) {
     const headers = { Accept: "application/vnd.live+json, text/html", "X-Live-Navigate": "1" };
     if (layout.text != null) headers["X-Live-Layout"] = layout.key;
@@ -1913,8 +1938,11 @@
     const held = live.length === 1 && live[0].lvJoined() ? live[0] : null;
     const leaving = Promise.all(live.map((r) => transition(r, "leave")));
     let got;
+    const pre = prefetched.get(u.href);
+    prefetched.delete(u.href);
     try {
-      got = await fetchPage(u, held);
+      got = pre && Date.now() - pre.at < prefetchFor ? await pre.p : null;
+      if (!got) got = await fetchPage(u, held);
     } catch (e) {
       got = null;
     }
