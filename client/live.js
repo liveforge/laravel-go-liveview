@@ -193,7 +193,7 @@
       }
       root.lvObs.takeRecords(); // the scripts' own changes: not a patch
       // A failed render is not retried: that would loop.
-      const ok = apply(root, msg);
+      const ok = apply(root, msg, msg.held);
       if (msg.v) root.lvV = msg.v;
       if (!ok && msg.t !== "render") send({ t: "resync" });
       if (msg.url && how) addressed(msg.url, how);
@@ -742,11 +742,13 @@
 
   // apply applies a reply's trees; false means the browser's copy drifted
   // from the server's and the page needs a resync.
-  function apply(root, msg) {
+  // apply takes msg's trees and morphs the page to them; held, the page
+  // shows them already (a join's msg.held), and only the trees are kept.
+  function apply(root, msg, held) {
     let ok = true;
     if (msg.trees) {
       try {
-        ok = applyTrees(root, msg.t === "render", msg.trees);
+        ok = applyTrees(root, msg.t === "render", msg.trees, held);
       } catch (e) {
         console.error("live:", e);
         ok = false;
@@ -898,7 +900,7 @@
   //           a list the browser keeps (across rejoins too): reset,
   //           deletes, then items added at 0 or the end (-1), or in
   //           place of the item with their key
-  function applyTrees(root, full, entries) {
+  function applyTrees(root, full, entries, held) {
     const st = root.lvTrees;
     if (full) {
       st.statics = {};
@@ -916,6 +918,7 @@
       }
       changed.push(e.id);
     }
+    if (held) return true;
     if (full || changed.includes("c0")) {
       morphChildren(root, frag(treeHTML(st, "c0")), root);
       return true;

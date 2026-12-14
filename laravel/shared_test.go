@@ -95,7 +95,9 @@ func TestSharedAndAppHelpers(t *testing.T) {
 		return fmt.Sprint(out[len(out)-1])
 	}
 	post(map[string]any{"t": "join", "s": sid})
-	if r := post(map[string]any{"t": "event", "ref": 1, "name": "Add"}); !strings.Contains(r, "seen 2") || !strings.Contains(r, "visit 2") || !strings.Contains(r, "named") {
+	// The join takes the first render; the event's patch is what changed
+	// from it, so "named" (unchanged) doesn't travel.
+	if r := post(map[string]any{"t": "event", "ref": 1, "name": "Add"}); !strings.Contains(r, "u:map[0:1 1:seen 2 2:visit 2]") {
 		t.Fatalf("event: %s", r)
 	}
 	if body := get(t, client, srv.URL+"/plain"); !strings.Contains(body, "<p>seen 3|visit 3|/plain|named|/plain|cannot</p>") {

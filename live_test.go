@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -295,5 +296,39 @@ func TestReloadNamesTheFailedCheck(t *testing.T) {
 	v.(*pendingSession).expires = time.Now().Add(-time.Second)
 	if got := post(id, "alice"); !strings.Contains(got, `"why":"expired"`) {
 		t.Errorf("expired: %s", got)
+	}
+}
+
+func TestJoinTakesTheFirstRender(t *testing.T) {
+	e := engine(t)
+	rec := httptest.NewRecorder()
+	e.Page(Proto(&counter{Count: 3})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	id := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
+	s := e.borrow(id, httptest.NewRequest("GET", "/", nil))
+	s.mu.Lock()
+	first := s.first
+	s.mu.Unlock()
+	if first == "" {
+		t.Fatal("the first render isn't kept")
+	}
+	join := s.Render()
+	if !join.Held || len(join.Trees) == 0 {
+		t.Fatalf("join: %+v", join)
+	}
+	again := s.Render() // a resync renders anew, with the same trees
+	a, _ := json.Marshal(join.Trees)
+	b, _ := json.Marshal(again.Trees)
+	if again.Held || string(a) != string(b) {
+		t.Fatalf("resync: held %v\n%s\n%s", again.Held, a, b)
+	}
+
+	// An event before the join: the join renders again.
+	rec = httptest.NewRecorder()
+	e.Page(Proto(&counter{Count: 3})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	id = regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
+	s = e.borrow(id, httptest.NewRequest("GET", "/", nil))
+	s.Event(context.Background(), "Noop", nil)
+	if join := s.Render(); join.Held {
+		t.Fatalf("join after an event took the first render: %+v", join)
 	}
 }
