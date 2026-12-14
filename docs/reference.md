@@ -1154,6 +1154,13 @@ into your project.
   `<textarea>` keep their text.
 - `live overlay` prints the overlay file, for
   `GOFLAGS=-overlay=$(live overlay)` in scripts and CI.
+- `live register` (`laravel live:register`) writes the registrations into the packages as
+  `zz_live_register*.go` instead. Commit them: plain `go build` and
+  `go test` then register the components, without the overlay, and later
+  `live` runs keep the files there and current.
+- Each main package of the app gets a registration file that imports every
+  component package, so a package used only from templates needs no
+  blank import.
 - `live clean` removes this project's overlay.
 - `live upgrade [version]` (`laravel live:upgrade` in an app) moves every
   liveview dependency to one version, the latest when none is given: the

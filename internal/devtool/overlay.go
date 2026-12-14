@@ -25,8 +25,9 @@ type overlay struct {
 	root string // module root
 	dir  string // <cache>/live/<hash of root>
 	// inTree writes the registration files into the packages instead,
-	// for a module whose builds don't honour GOFLAGS' overlay: vuka's go
-	// shim builds with an overlay of its own.
+	// for a module whose builds don't honour GOFLAGS' overlay (vuka's go
+	// shim builds with an overlay of its own), or one that chose plain
+	// go commands (live register), whose files then say so.
 	inTree bool
 }
 
@@ -36,7 +37,7 @@ func newOverlay(root string) *overlay {
 		base = os.TempDir()
 	}
 	sum := sha256.Sum256([]byte(root))
-	return &overlay{root: root, dir: filepath.Join(base, "live", hex.EncodeToString(sum[:6])), inTree: usesVuka(root)}
+	return &overlay{root: root, dir: filepath.Join(base, "live", hex.EncodeToString(sum[:6])), inTree: usesVuka(root) || hasInTree(root)}
 }
 
 // usesVuka reports whether the module requires vuka, whose go shim
@@ -123,6 +124,28 @@ func (o *overlay) refresh() (bool, error) {
 		local := hex.EncodeToString(sum[:8]) + ".go"
 		keep[local] = true
 		if writeIfChanged(filepath.Join(o.dir, local), source(u, false)) {
+			changed = true
+		}
+		replace[target] = filepath.Join(o.dir, local)
+	}
+	for target, src := range mainImports(o.root) {
+		if o.inTree {
+			wanted[target] = true
+			if _, err := os.Stat(target); err == nil && !ours(target) {
+				continue
+			}
+			if writeIfChanged(target, src) {
+				changed = true
+			}
+			continue
+		}
+		if _, err := os.Stat(target); err == nil {
+			continue
+		}
+		sum := sha256.Sum256([]byte(target))
+		local := hex.EncodeToString(sum[:8]) + ".go"
+		keep[local] = true
+		if writeIfChanged(filepath.Join(o.dir, local), src) {
 			changed = true
 		}
 		replace[target] = filepath.Join(o.dir, local)

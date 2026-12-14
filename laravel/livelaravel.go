@@ -241,7 +241,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.PageError = pageError
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -479,6 +479,21 @@ func (fmtCommand) Description() string { return "Format the live templates (.htm
 
 func (fmtCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("fmt", c.Args)
+}
+
+// registerCommand is laravel live:register: the components'
+// registrations written into the packages, to commit, so plain go build
+// and go test register them without the overlay.
+type registerCommand struct{}
+
+func (registerCommand) Name() string { return "live:register" }
+
+func (registerCommand) Description() string {
+	return "Write the component registrations into the packages, for plain go build and go test"
+}
+
+func (registerCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("register", c.Args)
 }
 
 // upgradeCommand is laravel live:upgrade [version]: the live modules

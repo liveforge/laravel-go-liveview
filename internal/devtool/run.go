@@ -12,7 +12,7 @@ import (
 )
 
 // Usage is the command line Run accepts.
-const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | clean | upgrade [version] [go args]"
+const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [go args]"
 
 // ErrUsage is returned for an unknown command.
 var ErrUsage = errors.New("usage: " + Usage)
@@ -46,6 +46,16 @@ func Run(cmd string, args []string) error {
 			return err
 		}
 		fmt.Println(ov.file())
+		return nil
+	case "register":
+		// The registration files go into the packages, to commit: plain
+		// go build and go test then register the components, without
+		// the overlay. Later runs keep them there and current.
+		ov.inTree = true
+		if _, err := ov.refresh(); err != nil {
+			return err
+		}
+		fmt.Println("live: wrote zz_live_register*.go into the packages; commit them, and plain go build and go test register the components")
 		return nil
 	case "clean":
 		return os.RemoveAll(ov.dir)
