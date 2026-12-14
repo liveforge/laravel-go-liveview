@@ -125,16 +125,31 @@ func (c *compiler) eventAttrs(a tagAttr, ln int) ([]tagAttr, error) {
 		if handler != "" {
 			return nil, fmt.Errorf("%s:%d: %s: one event per attribute (%s and %s)", c.file, ln, a.name, handler, stmt)
 		}
+		// A handler named by the data: @click="{{.Action}}" or
+		// @click="{{.Action}}(.ID)". The name is checked when the event
+		// comes, not when templates load.
+		dynamic := ""
+		if strings.HasPrefix(stmt, "{{") {
+			end := strings.Index(stmt, "}}")
+			if end < 0 {
+				return nil, fmt.Errorf("%s:%d: %s=%q: unclosed {{", c.file, ln, a.name, a.value)
+			}
+			dynamic, stmt = stmt[:end+2], "Dynamic"+strings.TrimSpace(stmt[end+2:])
+		}
 		name, args, hasParens, err := splitCall(stmt)
 		if err != nil {
 			return nil, fmt.Errorf("%s:%d: %s=%q: %v", c.file, ln, a.name, a.value, err)
 		}
-		handler = name
 		nargs := -1
 		if hasParens {
 			nargs = len(args)
 		}
-		c.handlers = append(c.handlers, handlerUse{name: name, nargs: nargs, file: c.file, line: ln})
+		if dynamic != "" {
+			name = dynamic
+		} else {
+			c.handlers = append(c.handlers, handlerUse{name: name, nargs: nargs, file: c.file, line: ln})
+		}
+		handler = name
 		out = append(out, tagAttr{name: "lv-" + event, value: name, hasValue: true})
 		if hasParens {
 			exprs := make([]string, len(args))

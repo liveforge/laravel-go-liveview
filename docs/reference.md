@@ -119,6 +119,9 @@ func (p *Page) Save(ctx context.Context, f struct{ Title string }) error { … }
   They bind to a struct argument by field name, or by a `live:"key"` tag.
 - A missing handler or a wrong argument count fails when the page is
   registered, with the file, the line and a did-you-mean.
+- The data can name the handler: `@click="{{.Action}}"` or
+  `@click="{{.Action}}(.ID)"`, for a menu built from a list. Such a name
+  is checked when the event comes, not at load.
 
 To bind an input to a field in both directions, use `bind:`. The field
 needs the `live:"client"` tag, because it marks the field as writable
