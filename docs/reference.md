@@ -1593,10 +1593,19 @@ These are measured on a 1,000-row table where one cell changes.
   kept as hashes, and the static markup is kept once per process.
 - **Skipped parts.** Each `if`, `with` and `range`, and each item of a
   range, is skipped on an event when the fields it reads haven't changed.
-  A part that calls a method, a template or one of your functions always
-  runs. Tests, and runs with `LIVE_VERIFY=1`, render in full after each
-  event and fail if a skip was wrong. `Config.NoTracking` turns skipping
-  off.
+  A part that calls a method, a template or one of your functions (unless
+  it is in `Config.PureFuncs`) always runs. A part that draws a component
+  is skipped too, while the props and slot contents it passes stay the
+  same, when the component is pure: stateless, no `Init`, no deferred
+  method, no field besides its props, slots and `Attrs`, and a template
+  that reads only its fields and calls only pure functions and pure
+  components. Tests, and runs with `LIVE_VERIFY=1`, render in full after
+  each event and fail if a skip was wrong. `Config.NoTracking` turns
+  skipping off.
+- **What always runs.** `Engine.Untracked()` lists the parts that can't
+  be skipped, each as `file:line:col: why`, such as `draws <RowMenu>,
+  which has an Init hook` or `calls icon, which isn't pure`. With
+  `Config.Dev` the list is logged at load.
 
 ## Browser and reconnects
 
@@ -1605,7 +1614,8 @@ These are measured on a 1,000-row table where one cell changes.
   element marked `lv-ignore`.
 - When the socket drops, the client joins again with backoff. The server
   keeps the session for `Config.SessionTTL` and sends every tree as it now
-  is. Events made while offline are sent after the client rejoins. If the
+  is. The first join takes the page's first render when nothing changed
+  since, and leaves the page as it is. Events made while offline are sent after the client rejoins. If the
   session is gone, after a server restart for example, the page reloads.
 - What the user typed survives that reload: bound fields come back
   through `bind:`, and each `@submit` form's inputs are filled again

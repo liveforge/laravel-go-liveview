@@ -38,7 +38,7 @@ type lvCall struct {
 
 // prepare escapes the set through the dispatch template and marks the
 // escaped trees.
-func prepare(t *template.Template, tracking bool, pure map[string]bool) error {
+func prepare(t *template.Template, tracking bool, pure map[string]bool, comps map[string]*componentType) (*trackCtx, error) {
 	var names []string
 	for _, tt := range t.Templates() {
 		n := tt.Name()
@@ -62,22 +62,29 @@ func prepare(t *template.Template, tracking bool, pure map[string]bool) error {
 	}
 	b.WriteString(`{{end}}`)
 	if _, err := t.New(dispatch).Parse(b.String()); err != nil {
-		return err
+		return nil, err
 	}
 	// Executing it with no name runs nothing, but escapes everything.
 	if err := t.ExecuteTemplate(io.Discard, dispatch, lvCall{}); err != nil {
-		return err
+		return nil, err
 	}
 	for _, tt := range t.Templates() {
 		if tt.Name() == dispatch || tt.Tree == nil || tt.Tree.Root == nil {
 			continue
 		}
 		markList(tt.Tree.Root, "")
-		if tracking {
-			tracker{pure}.track(tt.Tree.Root)
-		}
 	}
-	return nil
+	if !tracking {
+		return nil, nil
+	}
+	cx := newTrackCtx(t, comps, pure)
+	for _, tt := range t.Templates() {
+		if tt.Name() == dispatch || tt.Tree == nil || tt.Tree.Root == nil {
+			continue
+		}
+		tracker{pure: pure, cx: cx, tree: tt.Tree}.track(tt.Tree.Root)
+	}
+	return cx, nil
 }
 
 func quote(s string) string { return fmt.Sprintf("%q", s) }

@@ -394,8 +394,12 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	}
 	passContext(t, ctxNames)
 	passRender(t)
-	if err := prepare(t, tracking, pure); err != nil {
+	cx, err := prepare(t, tracking, pure, comps)
+	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+	}
+	if cx != nil && fo.untracked != nil {
+		*fo.untracked = cx.report
 	}
 	set.t = t
 	return t, handlers, scripts, broken, nil

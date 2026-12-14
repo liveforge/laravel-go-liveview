@@ -26,12 +26,14 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -248,6 +250,9 @@ type Engine struct {
 
 	mu   sync.RWMutex
 	tmpl *template.Template
+	// untracked are the parts change tracking can't skip (Untracked).
+	untrackedMu sync.Mutex
+	untracked   []string
 	// deferNames are the pages' deferred methods (defer.go), which
 	// the templates read with the context.
 	deferMu    sync.Mutex
@@ -317,13 +322,38 @@ func New(cfg Config) (*Engine, error) {
 	return e, nil
 }
 
+// Untracked lists the template parts that change tracking can't skip,
+// so they draw again on every render, each as "file:line:col: why", such
+// as "calls icon, which isn't pure (Config.PureFuncs)" or "draws
+// <RowMenu>, which has an Init hook". In development (Config.Dev) the
+// engine logs the list whenever it changes.
+func (e *Engine) Untracked() []string {
+	e.untrackedMu.Lock()
+	defer e.untrackedMu.Unlock()
+	return append([]string(nil), e.untracked...)
+}
+
+func (e *Engine) reportUntracked(list []string) {
+	e.untrackedMu.Lock()
+	defer e.untrackedMu.Unlock()
+	if slices.Equal(list, e.untracked) {
+		return
+	}
+	e.untracked = list
+	if e.cfg.Dev && len(list) > 0 {
+		log.Printf("live: %d template parts draw again on every render (change tracking can't skip them):\n  %s", len(list), strings.Join(list, "\n  "))
+	}
+}
+
 func (e *Engine) parse() (*template.Template, error) {
 	fsys, pkgs := templateFS(e.cfg.Templates, e.cfg.Dev)
 	styles := map[string]string{}
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets, styles: styles})
+	var untracked []string
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked})
 	if err != nil {
 		return nil, err
 	}
+	e.reportUntracked(untracked)
 	e.brokenMu.Lock()
 	e.broken = broken
 	e.brokenMu.Unlock()

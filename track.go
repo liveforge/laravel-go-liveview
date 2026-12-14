@@ -2,6 +2,7 @@ package live
 
 import (
 	"encoding/binary"
+	"fmt"
 	"hash/maphash"
 	"html/template"
 	"math"
@@ -83,18 +84,30 @@ var pure = map[string]bool{
 	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true,
 	"print": true, "printf": true, "println": true, "html": true, "js": true, "urlquery": true,
 	"json": true, "list": true, "dict": true, "dump": true, "bind": true, "event": true,
+	// The caller's scope for events in a slot: fixed by where the part
+	// stands, which a kept part's check holds to.
+	"liveScope": true, "liveScopeAttr": true,
 }
 
 // reads walks a part's nodes for what it reads. ok is false when the part
-// can't be tracked.
+// can't be tracked, and why says why.
 type reader struct {
 	reads    []read
 	vars     []string        // outside variables read, by first use
 	declared map[string]bool // variables the part declares
 	ok       bool
+	why      string
 	pure     map[string]bool // the engine's pure functions besides the built-in ones
+	cx       *trackCtx       // the set's components, for a component call; nil: none is tracked
+	lvd      bool            // the template declares $lvd (passRender)
 	ranges   int             // ranges the walk is inside
 	brk      bool            // a break of the range around the part
+}
+
+func (rd *reader) fail(why string) {
+	if rd.ok {
+		rd.ok, rd.why = false, why
+	}
 }
 
 func (rd *reader) use(base byte, name string, path []string) {
@@ -169,11 +182,21 @@ func (rd *reader) node(n parse.Node, dot bool) {
 	case *parse.ChainNode:
 		rd.node(n.Node, dot) // its fields read into that value, hashed whole
 	case *parse.IdentifierNode:
-		if !pure[n.Ident] && !rd.pure[n.Ident] && !strings.HasPrefix(n.Ident, "_html_template_") {
-			rd.ok = false
+		switch {
+		case pure[n.Ident] || rd.pure[n.Ident] || strings.HasPrefix(n.Ident, "_html_template_"):
+		case n.Ident == "slotDot" || n.Ident == "slotArg":
+			rd.fail("") // a slot's own body, tracked inside
+		case n.Ident == "lvDefer":
+			rd.fail("reads a deferred method")
+		case rootFuncs[n.Ident]:
+			rd.fail("uses " + n.Ident)
+		default:
+			rd.fail("calls " + n.Ident + ", which isn't pure (Config.PureFuncs)")
 		}
-	default: // a template call, or anything new
-		rd.ok = false
+	case *parse.TemplateNode:
+		rd.template(n, dot)
+	default: // anything new
+		rd.fail("has a " + fmt.Sprintf("%T", n))
 	}
 }
 
@@ -182,20 +205,66 @@ func (rd *reader) pipe(p *parse.PipeNode, dot bool) {
 		return
 	}
 	for _, c := range p.Cmds {
+		if rd.deferRead(c, dot) {
+			continue
+		}
 		for _, a := range c.Args {
 			rd.node(a, dot)
 		}
 	}
 	for _, v := range p.Decl {
 		if p.IsAssign && !rd.declared[v.Ident[0]] {
-			rd.ok = false // sets a variable outside: a skipped part wouldn't
+			rd.fail("sets " + v.Ident[0] + ", declared outside it") // a skipped part wouldn't
 		}
 		rd.declared[v.Ident[0]] = true
 	}
 }
 
+// deferRead reads passDefer's lvDefer $ x "Name" as the read x.Name it
+// stands for: a field's value is hashed, and a method's, which follow
+// refuses, runs the part.
+func (rd *reader) deferRead(c *parse.CommandNode, dot bool) bool {
+	if len(c.Args) != 4 {
+		return false
+	}
+	id, ok := c.Args[0].(*parse.IdentifierNode)
+	name, ok2 := c.Args[3].(*parse.StringNode)
+	if !ok || !ok2 || id.Ident != "lvDefer" {
+		return false
+	}
+	return rd.readAt(c.Args[2], []string{name.Text}, dot)
+}
+
+// readAt reads path from the value of n: the dot, a field of it or a
+// variable; false for another node.
+func (rd *reader) readAt(n parse.Node, path []string, dot bool) bool {
+	switch n := n.(type) {
+	case *parse.DotNode:
+		if dot {
+			rd.use('.', "", path)
+		}
+	case *parse.FieldNode:
+		if dot {
+			rd.use('.', "", append(append([]string(nil), n.Ident...), path...))
+		}
+	case *parse.VariableNode:
+		full := append(append([]string(nil), n.Ident[1:]...), path...)
+		switch name := n.Ident[0]; {
+		case name == "$":
+			rd.use('$', "", full)
+		case rd.declared[name]:
+			// the part's own variable: what it holds is read already
+		default:
+			rd.use('v', name, full)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
 func (tr tracker) readsOf(nodes []parse.Node, declared []string) (*reader, bool) {
-	rd := &reader{declared: map[string]bool{}, ok: true, pure: tr.pure}
+	rd := &reader{declared: map[string]bool{}, ok: true, pure: tr.pure, cx: tr.cx, lvd: tr.lvd()}
 	for _, d := range declared {
 		rd.declared[d] = true
 	}
@@ -239,8 +308,35 @@ func wrapper(id int, vars []string, body []parse.Node) []parse.Node {
 }
 
 // tracker wraps the parts of an engine's templates; pure is the engine's
-// own pure functions (Config.PureFuncs).
-type tracker struct{ pure map[string]bool }
+// own pure functions (Config.PureFuncs). cx, when set, lets a part call a
+// pure component, and collects why the parts that can't be tracked can't.
+type tracker struct {
+	pure map[string]bool
+	cx   *trackCtx
+	tree *parse.Tree // the template being tracked, for the report
+}
+
+// lvd says the template being tracked declares $lvd.
+func (tr tracker) lvd() bool {
+	if tr.tree == nil || tr.tree.Root == nil {
+		return false
+	}
+	for _, n := range tr.tree.Root.Nodes {
+		if a, ok := n.(*parse.ActionNode); ok && isDeclArg(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// untracked notes a part that runs on every render, and why.
+func (tr tracker) untracked(n parse.Node, why string) {
+	if tr.cx == nil || tr.tree == nil || why == "" {
+		return
+	}
+	loc, _ := tr.tree.ErrorContext(n)
+	tr.cx.report = append(tr.cx.report, loc+": "+why)
+}
 
 // track wraps the parts of a marked list that change tracking can skip.
 // It runs after markList, on lists outside any range body.
@@ -264,6 +360,7 @@ func (tr tracker) track(l *parse.ListNode) {
 				}
 				out = append(out, wrapper(id, rd.vars, []parse.Node{blk})...)
 			} else {
+				tr.untracked(blk, rd.why)
 				tr.trackInner(blk)
 				out = append(out, blk)
 			}
@@ -302,6 +399,9 @@ func (tr tracker) trackItems(r *parse.RangeNode, parent int) {
 	// A kept item doesn't run, so it can't break the range.
 	rd, ok := tr.readsOf(body, nil)
 	if !ok || rd.brk {
+		if !ok {
+			tr.untracked(r, "each item "+rd.why)
+		}
 		tr.track(r.ElseList)
 		return
 	}
