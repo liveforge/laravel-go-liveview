@@ -480,6 +480,10 @@ func (p *Users) Remove(ctx context.Context, id int) error {
   first in the template (`lv-confirm-label` names the button).
 - A dialog rendered with `open` opens: a flag still works where the
   server decides.
+- `live.Flash(ctx, "success", "Saved")` shows a toast after any event,
+  `<div class="lv-toast lv-flash-success">`; no notice field or markup
+  of your own. Handle the `lv:flash` DOM event and call
+  `preventDefault()` to show it your way.
 
 ### Beside the struct
 

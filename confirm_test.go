@@ -19,6 +19,10 @@ func (p *confirmPage) RemoveNow(ctx context.Context, id int) error {
 	p.Gone = append(p.Gone, id)
 	return nil
 }
+func (p *confirmPage) Saved(ctx context.Context) error {
+	Flash(ctx, "success", "Saved")
+	return nil
+}
 func (p *confirmPage) Typo(ctx context.Context) error {
 	return Confirm(ctx, Ask{Text: "?"}, "RemoveNo")
 }
@@ -35,6 +39,9 @@ func TestConfirm(t *testing.T) {
 	// What the browser sends once confirmed.
 	if p := s.Event(context.Background(), "RemoveNow", map[string]any{"$args": []any{7.0}}); p.Error != "" || len(s.Page().(*confirmPage).Gone) != 1 {
 		t.Fatalf("RemoveNow: %+v", p)
+	}
+	if p := s.Event(context.Background(), "Saved", nil); jsonOf(p.JS) != `[{"op":"flash","arg":{"kind":"success","text":"Saved"}}]` {
+		t.Fatalf("Flash: %s", jsonOf(p.JS))
 	}
 	if p := s.Event(context.Background(), "Typo", nil); p.Status != 500 {
 		t.Fatalf("a missing handler: %+v", p)

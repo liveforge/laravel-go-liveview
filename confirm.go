@@ -56,3 +56,18 @@ func Confirm(ctx context.Context, ask Ask, handler string, args ...any) error {
 	s.js = append(s.js, Command{Op: "confirm", Arg: confirmCmd{Ask: ask, C: c, Name: handler, Args: args}})
 	return nil
 }
+
+// Flash shows the visitor a short message after the handler that calls
+// it, such as "Saved": a toast, <div class="lv-toast lv-flash-kind">, gone
+// after a few seconds. kind ("success", "error", "info"…) is yours to
+// style. It works on every event, where a session flash shows only on the
+// next page load. A listener of the lv:flash DOM event (detail: {kind,
+// text}) that calls preventDefault shows it its own way instead.
+//
+//	live.Push(ctx, js.Close("#transfer"))
+//	live.Flash(ctx, "success", "Transferred")
+func Flash(ctx context.Context, kind, text string) {
+	if s, ok := ctx.Value(sessionKey{}).(*Session); ok {
+		s.js = append(s.js, Command{Op: "flash", Arg: map[string]string{"kind": kind, "text": text}})
+	}
+}

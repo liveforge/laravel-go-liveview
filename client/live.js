@@ -800,7 +800,7 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
-  function toast(text) {
+  function toast(text, kind) {
     errorStyles();
     let box = document.querySelector(".lv-toasts");
     if (!box) {
@@ -809,7 +809,7 @@
       document.body.appendChild(box);
     }
     const el = document.createElement("div");
-    el.className = "lv-toast";
+    el.className = "lv-toast" + (kind ? " lv-flash-" + String(kind).replace(/[^\w-]/g, "") : "");
     el.setAttribute("role", "alert");
     const span = document.createElement("span");
     span.textContent = text;
@@ -1609,6 +1609,13 @@
     if (cmd.op === "confirm") {
       const a = cmd.arg || {};
       return void confirmDialog(a).then((ok) => ok && root.lvSend({ t: "event", c: a.c || "", name: a.name, args: { $args: a.args || [] } }));
+    }
+    if (cmd.op === "flash") {
+      const { kind, text } = cmd.arg || {};
+      const ev = new CustomEvent("lv:flash", { detail: { kind, text }, bubbles: true, cancelable: true });
+      root.dispatchEvent(ev);
+      if (!ev.defaultPrevented) toast(text, kind);
+      return;
     }
     // A live:"url" field changed: the address follows, in place.
     if (cmd.op === "url") return history.replaceState(Object.assign({}, history.state, { lv: true }), "", cmd.arg);
