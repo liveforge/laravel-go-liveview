@@ -1520,6 +1520,20 @@ These are measured on a 1,000-row table where one cell changes.
   keeps the session for `Config.SessionTTL` and sends every tree as it now
   is. Events made while offline are sent after the client rejoins. If the
   session is gone, after a server restart for example, the page reloads.
+- What the user typed survives that reload: bound fields come back
+  through `bind:`, and each `@submit` form's inputs are filled again
+  (and checked again where the form has `validate`). Passwords, files
+  and hidden inputs are not kept.
+- State the form implies, such as rows the user added, comes back
+  through a `Recover` method taking the form's type. It is checked when
+  the page is registered, like `Mount`:
+
+  ```go
+  func (p *OrderEdit) Recover(ctx context.Context, f OrderForm) error {
+  	p.Form = f // the rows come back with the values
+  	return nil
+  }
+  ```
 
 ## Transports
 

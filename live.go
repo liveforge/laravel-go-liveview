@@ -811,6 +811,9 @@ func (e *Engine) checkHandlers(page any) error {
 	if err := e.checkDirect(reflect.TypeOf(page)); err != nil {
 		return err
 	}
+	if err := checkRecover(reflect.TypeOf(page)); err != nil {
+		return err
+	}
 	if tt := t.Lookup(name); tt != nil && tt.Tree != nil {
 		return fieldProblem(checkFields(tt.Tree, reflect.TypeOf(page)), e.cfg.Dev)
 	}

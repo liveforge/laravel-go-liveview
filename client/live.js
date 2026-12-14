@@ -107,12 +107,65 @@
     mountIslands(root);
     mountSetups(root);
 
+    // Typed input outlives a lost session: before the reload a gone
+    // session asks for, the root's bound fields and form values are kept
+    // for this address; once the new page joins they go back: bound
+    // fields by $set, each form to the page's Recover (if it has one),
+    // then into the inputs, checked again where the form validates.
+    // Passwords, files and hidden inputs are not kept.
+    const recoverKey = () => "lv-recover:" + location.pathname + location.search + ":" + roots.indexOf(root);
+    const secret = (el) => el.type === "password" || el.type === "file" || el.type === "hidden";
+    const keepInput = () => {
+      const binds = [], forms = [];
+      for (const el of all(root, "[lv-bind]")) {
+        if (secret(el) || (el.type === "radio" && !el.checked)) continue;
+        let value = el.value;
+        if (el.type === "checkbox") value = el.checked;
+        else if (el.tagName === "SELECT" && el.multiple) value = [...el.selectedOptions].map((o) => o.value);
+        binds.push({ c: scope(root, el), field: el.getAttribute("lv-bind"), value });
+      }
+      all(root, "form[lv-submit]").forEach((form, i) => {
+        const data = formArgs(form);
+        for (const el of form.elements) if (el.name && secret(el)) delete data[el.name];
+        forms.push({ i, c: scope(root, form), handler: form.getAttribute("lv-submit"), data });
+      });
+      try { sessionStorage.setItem(recoverKey(), JSON.stringify({ binds, forms, at: Date.now() })); } catch (e) {}
+    };
+    const restoreInput = () => {
+      let saved;
+      try {
+        saved = JSON.parse(sessionStorage.getItem(recoverKey()) || "null");
+        sessionStorage.removeItem(recoverKey());
+      } catch (e) {}
+      if (!saved || Date.now() - saved.at > 10 * 60 * 1000) return;
+      for (const b of saved.binds) send({ t: "event", c: b.c, name: "$set", args: { field: b.field, value: b.value } });
+      const forms = all(root, "form[lv-submit]");
+      for (const f of saved.forms) {
+        const form = forms[f.i];
+        if (!form || form.getAttribute("lv-submit") !== f.handler) continue;
+        const r = send({ t: "event", c: f.c, name: "$recover", args: { handler: f.handler, data: f.data } });
+        root.lvWaiters.set(r, () => {
+          for (const el of form.elements) {
+            if (!el.name || !(el.name in f.data) || secret(el) || el.hasAttribute("lv-bind")) continue;
+            const v = [].concat(f.data[el.name]).map(String);
+            if (el.type === "checkbox" || el.type === "radio") el.checked = v.includes(el.value);
+            else if (el.tagName === "SELECT" && el.multiple) for (const o of el.options) o.selected = v.includes(o.value);
+            else el.value = v[0];
+          }
+          if (form.getAttribute("validate")) send({ t: "event", c: f.c, name: "$validate", args: { handler: f.handler, fields: Object.keys(f.data), data: formArgs(form) } });
+        });
+      }
+    };
+
     // What the event stream brings before the join's reply is read (a
     // Connected's patch can outrun it): applied right after it.
     let early = [];
     const receive = (root.lvReceive = (msg) => {
       if (stopped) return;
-      if (msg.t === "reload") return location.reload();
+      if (msg.t === "reload") {
+        keepInput();
+        return location.reload();
+      }
       // The join's reply is every tree, as the server now has it.
       if (!joined) {
         if (msg.t !== "render") {
@@ -165,7 +218,10 @@
       updateSetups(root, changed);
       mountSetups(root);
       watchViewports(root);
-      if (msg.t === "render") early.splice(0).forEach(receive);
+      if (msg.t === "render") {
+        early.splice(0).forEach(receive);
+        restoreInput();
+      }
     });
 
     const lost = () => {
@@ -1872,7 +1928,7 @@
   function same(a, b) {
     if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return false;
     if (a.nodeType !== 1) return true;
-    if (b.id && a.id !== b.id) return false;
+    if ((a.id || b.id) && a.id !== b.id) return false; // an id pairs only with itself
     // An island or a script's root pairs only with the same one: another
     // element in its place is a new mount, not new props.
     if (a.getAttribute("data-lv-island") !== b.getAttribute("data-lv-island")) return false;

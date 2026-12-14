@@ -265,6 +265,8 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 		case ValidateEvent:
 			shown, err = s.validateField(ctx, target, args)
 			valid = err == nil && len(shown) == 0
+		case RecoverEvent:
+			err = s.recoverForm(ctx, target, args)
 		default:
 			err = s.call(ctx, target, name, args)
 			if fe := s.e.fieldErrors(err); fe != nil {
@@ -640,7 +642,7 @@ func isHandler(mt reflect.Type) bool {
 		(mt.NumOut() == 0 || mt.NumOut() == 1 && mt.Out(0) == errType)
 }
 
-var reservedMethods = map[string]bool{"Mount": true, "Update": true, "Init": true, "Template": true, "Title": true, "Connected": true, "HandleParams": true}
+var reservedMethods = map[string]bool{"Mount": true, "Update": true, "Init": true, "Template": true, "Title": true, "Connected": true, "HandleParams": true, "Recover": true}
 
 // NoHandlerError is an event naming no handler of the page.
 type NoHandlerError struct{ Name, Page string }
