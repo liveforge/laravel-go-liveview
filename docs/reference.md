@@ -536,6 +536,37 @@ live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})
   it was given. A listener on an interface type hears its own server's
   messages only.
 
+### Presence
+
+A `live.Presence[M]` field lists who is on a topic: a page's visitors,
+a document's editors. Each page tracks itself, and every tracking page's
+list stays current.
+
+```go
+type Member struct{ Name string }
+
+type Room struct{ Online live.Presence[Member] }
+
+func (r *Room) Connected(ctx context.Context) error {
+	return r.Online.Track(ctx, "room.1", Member{Name: user(ctx).Name})
+}
+```
+
+```html
+<p>{{.Online.Len}} online: {{range .Online.List}}{{.Name}} {{end}}</p>
+```
+
+- `List` is in the order they came; `Len` is how many.
+- A page leaves when its tab closes (and is back if it rejoins), when
+  it is navigated away from, its live component goes, or its session
+  ends. `Track` again updates the meta.
+- To act on changes, listen on the same topic:
+  `live.Listen(ctx, "room.1", func(ctx context.Context, e live.Joined[Member]) error { … })`,
+  and `live.Left[Member]`.
+- With a `Config.Bus` the list spans every server, and a server that
+  stops answering drops out within a minute. One field tracks one
+  topic.
+
 ## Islands
 
 An island is a client component, written in React or Vue, inside a live

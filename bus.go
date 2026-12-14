@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 )
@@ -53,9 +54,10 @@ var process = newID() // this process, on the bus
 // busState is the hub's link to the bus: one subscription per topic
 // with listeners in this process.
 type busState struct {
-	mu   sync.Mutex
-	bus  Bus
-	subs map[string]context.CancelFunc
+	mu    sync.Mutex
+	bus   Bus
+	subs  map[string]context.CancelFunc
+	ready map[string]chan struct{} // closed once the topic's subscription is up
 }
 
 var linked busState
@@ -67,7 +69,7 @@ func setBus(b Bus) {
 	for _, cancel := range linked.subs {
 		cancel()
 	}
-	linked.bus, linked.subs = b, map[string]context.CancelFunc{}
+	linked.bus, linked.subs, linked.ready = b, map[string]context.CancelFunc{}, map[string]chan struct{}{}
 	linked.mu.Unlock()
 	if b == nil {
 		return
@@ -93,12 +95,32 @@ func currentBus() Bus {
 func subscribe(topic string) {
 	linked.mu.Lock()
 	defer linked.mu.Unlock()
-	if linked.bus == nil || linked.subs[topic] != nil {
+	if linked.bus == nil || linked.subs[topic] != nil || strings.HasPrefix(topic, "$presence-changed:") {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	linked.subs[topic] = cancel
-	go receiveBus(ctx, linked.bus, topic)
+	ready := make(chan struct{})
+	linked.ready[topic] = ready
+	go receiveBus(ctx, linked.bus, topic, ready)
+}
+
+// subscribed runs fn once the topic's subscription is up, so what fn
+// asks of the other processes, it hears answered.
+func subscribed(topic string, fn func()) {
+	linked.mu.Lock()
+	ready := linked.ready[topic]
+	linked.mu.Unlock()
+	if ready == nil {
+		return
+	}
+	go func() {
+		select {
+		case <-ready:
+			fn()
+		case <-time.After(time.Minute):
+		}
+	}()
 }
 
 // unsubscribe stops the topic's subscription once nothing listens.
@@ -108,19 +130,22 @@ func unsubscribe(topic string) {
 	if cancel := linked.subs[topic]; cancel != nil {
 		cancel()
 		delete(linked.subs, topic)
+		delete(linked.ready, topic)
 	}
 }
 
 // receiveBus delivers the topic's messages from other processes,
 // subscribing again with backoff when the subscription fails.
-func receiveBus(ctx context.Context, b Bus, topic string) {
+func receiveBus(ctx context.Context, b Bus, topic string, ready chan struct{}) {
 	wait := 100 * time.Millisecond
+	var once sync.Once
 	for ctx.Err() == nil {
 		ch, err := b.Subscribe(ctx, topic)
 		if err != nil {
 			slog.Warn(fmt.Sprintf("live: subscribing to %q on the bus: %v", topic, err))
 		} else {
 			wait = 100 * time.Millisecond
+			once.Do(func() { close(ready) })
 			for data := range ch {
 				fromBus(ctx, topic, data)
 			}
@@ -152,6 +177,10 @@ func fromBus(ctx context.Context, topic string, data []byte) {
 		v := reflect.New(l.typ)
 		if err := json.Unmarshal(env.Data, v.Interface()); err != nil {
 			slog.Warn(fmt.Sprintf("live: a %s on %q from the bus: %v", env.Type, topic, err))
+			continue
+		}
+		if l.direct != nil {
+			l.direct(v.Elem().Interface())
 			continue
 		}
 		l.s.deliver(ctx, l, v.Elem().Interface())

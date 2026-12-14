@@ -123,7 +123,9 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	// A dropped socket can join the session again within SessionTTL,
 	// from the same owner.
+	s.connection(1)
 	defer func() {
+		s.connection(-1)
 		e.sockets.Delete(s.id)
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.owner(r), expires: time.Now().Add(e.cfg.SessionTTL)})
 	}()

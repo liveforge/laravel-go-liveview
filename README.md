@@ -241,6 +241,10 @@ live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})
 With several servers, `Config.Bus` (`livelaravel.RedisBus(rdb)`) carries
 them everywhere. See [updates from the server](docs/reference.md#updates-from-the-server).
 
+`live.Presence[M]` lists who is on a topic:
+`r.Online.Track(ctx, "room.1", Member{Name: name})`, then
+`{{range .Online.List}}`. See [presence](docs/reference.md#presence).
+
 ## Browser code
 
 A component's `<script setup>` runs for each instance, with `el`, `props`

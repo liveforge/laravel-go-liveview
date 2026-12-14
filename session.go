@@ -80,6 +80,12 @@ type Session struct {
 	pendingStart atomic.Bool
 	painted      bool // the first render is done; s.mu guards it
 
+	// Connections (presence.go): how many are open, and what runs when
+	// the last closes or one opens again.
+	awayMu  sync.Mutex
+	conns   int
+	awayFns map[string]func(away bool)
+
 	outMu  sync.Mutex
 	out    []serverMsg   // messages for the browser outside a reply (SSE, poll)
 	outSig chan struct{} // signalled when out grows

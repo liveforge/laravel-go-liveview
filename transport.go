@@ -193,6 +193,8 @@ func (e *Engine) serveEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = fmt.Fprint(w, ": open\n\n")
 	fl.Flush()
+	s.connection(1)
+	defer s.connection(-1)
 	beat := time.NewTicker(15 * time.Second)
 	defer beat.Stop()
 	for {
