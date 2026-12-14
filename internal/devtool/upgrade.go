@@ -16,7 +16,8 @@ const modPath = "github.com/paulmanoni/laravel-go-liveview"
 // upgrade moves the project to version of the library (latest when
 // empty): the Go modules it requires, the npm package when package.json
 // lists it, and the live command the editor runs. The overlay is
-// removed, so the next run writes it with the new generator.
+// removed, so the next run writes it with the new generator, and
+// live:init adds the setup the new version needs.
 func upgrade(ov *overlay, args []string) error {
 	version := "latest"
 	switch len(args) {
@@ -59,6 +60,11 @@ func upgrade(ov *overlay, args []string) error {
 		return err
 	}
 	_ = os.RemoveAll(ov.dir)
+	// A new version may need setup an older one didn't: live:init adds
+	// only what is missing.
+	if err := initApp(root, gitRef(got), true, os.Stdout); err != nil {
+		return err
+	}
 	fmt.Printf("live: upgraded to %s. Restart laravel live:dev, and reload your editor for the new live lsp.\n", got)
 	return nil
 }

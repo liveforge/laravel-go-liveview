@@ -317,7 +317,8 @@ templates for you, with Vite (`npm run dev`) beside it. `laravel live:build` bui
 `live:dev` after upgrading the library, so the new generator writes the
 registration files. `laravel live:upgrade` upgrades everything at once
 (Go modules, npm package, the `live` command): add a version, like
-`laravel live:upgrade v0.13.0`, or leave it out for the latest.
+`laravel live:upgrade v0.13.0`, or leave it out for the latest. It then runs
+`live:init`, so setup a new version needs is added.
 
 Test a page as `webtest` tests a route
 ([reference](docs/reference.md#testing-live-pages)):
