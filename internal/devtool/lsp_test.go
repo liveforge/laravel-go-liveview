@@ -147,7 +147,7 @@ func start(t *testing.T, root string) *client {
 	init := c.call("initialize", map[string]any{"rootUri": pathURI(root)}, nil)
 	// Every capability advertised is one the server answers: an editor
 	// asks for an advertised one on every keystroke.
-	for _, p := range []string{"codeActionProvider"} {
+	for _, p := range []string{"documentSymbolProvider", "referencesProvider"} {
 		if strings.Contains(string(init), p) {
 			t.Fatalf("advertises %s, which it does not handle: %s", p, init)
 		}
@@ -365,5 +365,41 @@ func TestLSPHelpersAndTemplates(t *testing.T) {
 	}
 	if diags := fmt.Sprint(notes); strings.Contains(diags, "has no field") {
 		t.Errorf("a define's fields were checked: %s", diags)
+	}
+}
+
+func TestLSPCodeActions(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "resources", "views", "live")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "counter.go"), []byte("package live\n\ntype Counter struct{ N int }\n\nfunc (c *Counter) Add(ctx context.Context) error { return nil }\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "card.go"), []byte("package live\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Card struct {\n\tlive.Component\n\tTitle string\n}\n"), 0o644)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(dir, "counter.html"))
+	text := "<button @click=\"Remove(.Row.ID, 2, 'x')\">x</button>\n<button @click=\"Add\">+</button>\n<Card title=\"a\" is-open=\"yes\" class=\"c\"></Card>"
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": text}})
+	act := func(line, col int) string {
+		return string(c.call("textDocument/codeAction", map[string]any{"textDocument": map[string]any{"uri": uri}, "range": rng{position{line, col}, position{line, col}}}, nil))
+	}
+	res := act(0, 18)
+	if !strings.Contains(res, `"title":"Create handler Remove on Counter"`) || !strings.Contains(res, `func (c *Counter) Remove(ctx context.Context, iD any, n int, s string) error`) && !strings.Contains(res, `Remove(ctx context.Context, id any, n int, s string) error`) || !strings.Contains(res, `import \"context\"`) {
+		t.Fatalf("create handler: %s", res)
+	}
+	if res := act(1, 17); strings.Contains(res, "Create handler") {
+		t.Fatalf("Add exists: %s", res)
+	}
+	if res := act(2, 17); !strings.Contains(res, `"title":"Add field IsOpen string to Card"`) || !strings.Contains(res, `"newText":"\tIsOpen string\n"`) || !strings.Contains(res, `"line":5`) {
+		t.Fatalf("add field: %s", res)
+	}
+	if res := act(2, 7); strings.Contains(res, "Add field Title") {
+		t.Fatalf("title is a prop: %s", res)
+	}
+	if res := act(2, 32); strings.Contains(res, "Add field") {
+		t.Fatalf("class falls through: %s", res)
+	}
+	res = string(c.call("textDocument/rename", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{1, 17}, "newName": "Increment"}, nil))
+	if !strings.Contains(res, "counter.go") || strings.Count(res, `"newText":"Increment"`) != 2 || !strings.Contains(res, `"line":4,"character":18`) {
+		t.Fatalf("rename: %s", res)
 	}
 }

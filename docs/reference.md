@@ -1108,6 +1108,12 @@ In VS Code, run **Developer: Install Extension from Location…** and pick
   in `push("…")`, and the names in scope;
 - the load-time errors as you type, plus `range stream` over a field that
   isn't a `live.Stream`, and `range` over one that is.
+- quick fixes: on a handler the struct doesn't have, **Create handler**
+  writes the method (parameters typed from the call's arguments); on an
+  attribute of a component tag that isn't a prop, **Add field** adds it
+  to the component's struct;
+- rename on a handler renames the Go method and its calls in the
+  template together.
 
 Other editors can run `live lsp` as an HTML language server.
 

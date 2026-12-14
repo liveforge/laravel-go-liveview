@@ -130,6 +130,8 @@ func (s *lsp) handle(method string, params json.RawMessage) (any, error) {
 				"completionProvider":    map[string]any{"triggerCharacters": []string{"<", "-", " ", ":", "@", "\"", "'", ".", "(", "/"}},
 				"hoverProvider":         true,
 				"definitionProvider":    true,
+				"codeActionProvider":    true,
+				"renameProvider":        true,
 				"inlayHintProvider":     true,
 				"signatureHelpProvider": map[string]any{"triggerCharacters": []string{"(", ","}},
 			},
@@ -191,6 +193,14 @@ func (s *lsp) handle(method string, params json.RawMessage) (any, error) {
 		var p docPos
 		json.Unmarshal(params, &p)
 		return s.definition(p), nil
+	case "textDocument/codeAction":
+		var p codeActionParams
+		json.Unmarshal(params, &p)
+		return s.codeActions(p), nil
+	case "textDocument/rename":
+		var p renameParams
+		json.Unmarshal(params, &p)
+		return s.rename(p)
 	}
 	if strings.HasPrefix(method, "$/") {
 		return nil, nil
