@@ -41,6 +41,12 @@ type clientMsg struct {
 type serverMsg struct {
 	T   string `json:"t"` // "render" (every tree), "ok" (a patch) or "reload"
 	Ref int    `json:"ref"`
+	// Why names the check a "reload" failed: "unknown" (no such session:
+	// never made, swept, or another server's), "expired" (past
+	// SessionTTL), "owner" (Config.Owner names someone else now, such as
+	// after a login or a new session cookie) or "taken" (a websocket holds
+	// it).
+	Why string `json:"why,omitempty"`
 	Patch
 }
 
@@ -128,7 +134,7 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	s := e.take(join.S, r)
 	if s == nil {
-		_ = wsjson.Write(ctx, c, serverMsg{T: "reload", Ref: join.Ref})
+		_ = wsjson.Write(ctx, c, e.reload(join.S, r, join.Ref))
 		c.Close(websocket.StatusNormalClosure, "session expired")
 		return
 	}

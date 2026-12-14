@@ -106,6 +106,7 @@ type state struct {
 type msg struct {
 	T       string              `json:"t"`
 	Ref     int                 `json:"ref"`
+	Why     string              `json:"why,omitempty"`
 	Trees   json.RawMessage     `json:"trees,omitempty"`
 	JS      []live.Command      `json:"js,omitempty"`
 	Error   string              `json:"error,omitempty"`
@@ -299,7 +300,7 @@ func (p *Page) apply(msgs []msg) {
 	p.t.Helper()
 	for _, m := range msgs {
 		if m.T == "reload" {
-			p.t.Fatalf("livetest: the session is gone (the server asked for a reload)")
+			p.t.Fatalf("livetest: the session is gone (the server asked for a reload): %s", whyGone(m.Why))
 		}
 		if len(m.Trees) > 0 {
 			if err := p.b.Apply(m.Trees); err != nil {
@@ -312,6 +313,21 @@ func (p *Page) apply(msgs []msg) {
 		}
 		p.last = m
 	}
+}
+
+// whyGone explains serverMsg.Why.
+func whyGone(why string) string {
+	switch why {
+	case "owner":
+		return "the owner check failed: Config.Owner names someone else than the page's request (a login, logout or new session cookie in between?)"
+	case "expired":
+		return "the session expired (SessionTTL)"
+	case "taken":
+		return "a websocket holds the session"
+	case "unknown":
+		return "no session has that id (never rendered, swept, or on another server)"
+	}
+	return "no reason given"
 }
 
 func mustJSON(t testing.TB, v any) []byte {

@@ -64,6 +64,35 @@ func (e *Engine) borrow(id string, r *http.Request) *Session {
 	}
 }
 
+// reload tells the browser that session id is gone for r, naming the
+// check that failed.
+func (e *Engine) reload(id string, r *http.Request, ref int) serverMsg {
+	return serverMsg{T: "reload", Ref: ref, Why: e.whyGone(id, r)}
+}
+
+// whyGone names the check a session lookup for r failed: see
+// serverMsg.Why.
+func (e *Engine) whyGone(id string, r *http.Request) string {
+	if v, ok := e.sockets.Load(id); ok {
+		if v.(*pendingSession).owner != e.owner(r) {
+			return "owner"
+		}
+		return "taken"
+	}
+	v, ok := e.pending.Load(id)
+	if !ok {
+		return "unknown"
+	}
+	p := v.(*pendingSession)
+	if p.owner != e.owner(r) {
+		return "owner"
+	}
+	if time.Now().After(p.expires) {
+		return "expired"
+	}
+	return "unknown"
+}
+
 // sameOrigin refuses a request another site's page made: a browser sends
 // Origin on POST and on cross-origin GETs.
 func sameOrigin(r *http.Request) bool {
@@ -87,7 +116,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 	}
 	s := e.borrow(r.PathValue("id"), r)
 	if s == nil {
-		writeMsgs(w, []serverMsg{{T: "reload", Ref: m.Ref}})
+		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, m.Ref)})
 		return
 	}
 	s.hmu.Lock()
@@ -187,7 +216,7 @@ func (e *Engine) serveEvents(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
 	if s == nil {
-		writeEvent(w, serverMsg{T: "reload"})
+		writeEvent(w, e.reload(id, r, 0))
 		fl.Flush()
 		return
 	}
@@ -229,7 +258,7 @@ func (e *Engine) servePoll(w http.ResponseWriter, r *http.Request) {
 	}
 	s := e.borrow(r.PathValue("id"), r)
 	if s == nil {
-		writeMsgs(w, []serverMsg{{T: "reload"}})
+		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
 		return
 	}
 	t := time.NewTimer(25 * time.Second)

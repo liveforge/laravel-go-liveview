@@ -163,6 +163,7 @@
     const receive = (root.lvReceive = (msg) => {
       if (stopped) return;
       if (msg.t === "reload") {
+        if (msg.why) console.warn("live: the session is gone (" + msg.why + "); reloading");
         keepInput();
         return location.reload();
       }

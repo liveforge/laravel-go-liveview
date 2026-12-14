@@ -266,3 +266,34 @@ func TestConnected(t *testing.T) {
 		t.Fatalf("after a rejoin: %+v %v", reply, err)
 	}
 }
+
+func TestReloadNamesTheFailedCheck(t *testing.T) {
+	e, _ := New(Config{Templates: os.DirFS("testdata"), Owner: func(r *http.Request) string { return r.Header.Get("X-Owner") }})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Owner", "alice")
+	e.Page(Proto(&counter{})).ServeHTTP(rec, req)
+	id := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
+	post := func(id, owner string) string {
+		r := httptest.NewRequest("POST", "/_live/s/"+id, strings.NewReader(`{"t":"event","name":"Inc","ref":1}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Owner", owner)
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		e.servePost(w, r)
+		return w.Body.String()
+	}
+	for _, c := range []struct{ id, owner, why string }{
+		{"nope", "alice", `"why":"unknown"`},
+		{id, "mallory", `"why":"owner"`},
+	} {
+		if got := post(c.id, c.owner); !strings.Contains(got, `"t":"reload"`) || !strings.Contains(got, c.why) {
+			t.Errorf("%s/%s: %s, want %s", c.id, c.owner, got, c.why)
+		}
+	}
+	v, _ := e.pending.Load(id)
+	v.(*pendingSession).expires = time.Now().Add(-time.Second)
+	if got := post(id, "alice"); !strings.Contains(got, `"why":"expired"`) {
+		t.Errorf("expired: %s", got)
+	}
+}
