@@ -449,7 +449,8 @@ func bindOut(t *tagToken, tag, prop, addr, expr string, mods []string) []tagAttr
 }
 
 // bindFile compiles bind:file="Photo" on a file input: what the user
-// picks uploads to the live.Upload field Photo.
+// picks uploads to the live.Upload field Photo. On another element it
+// makes a drop zone: files dropped on it upload there.
 func (c *compiler) bindFile(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) {
 	if a.name != "bind:file" {
 		return nil, fmt.Errorf("%s:%d: %s: bind:file takes no modifiers", c.file, ln, a.name)
@@ -460,15 +461,19 @@ func (c *compiler) bindFile(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) {
 			isFile = true
 		}
 	}
-	if strings.ToLower(t.name) != "input" || !isFile {
-		return nil, fmt.Errorf("%s:%d: <%s %s>: bind:file works on <input type=\"file\">", c.file, ln, t.name, a.name)
+	if strings.ToLower(t.name) == "input" && !isFile {
+		return nil, fmt.Errorf("%s:%d: <%s %s>: bind:file works on <input type=\"file\">, or on another element as a drop zone", c.file, ln, t.name, a.name)
+	}
+	attr := "lv-upload"
+	if strings.ToLower(t.name) != "input" {
+		attr = "lv-drop" // a drop zone: files dropped on it upload
 	}
 	field := strings.TrimSpace(a.value)
 	if field == "" || !unicode.IsUpper(rune(field[0])) || strings.ContainsAny(field, ". ()") {
 		return nil, fmt.Errorf("%s:%d: %s=%q: name a live.Upload field of the page, like bind:file=\"Photo\"", c.file, ln, a.name, field)
 	}
 	c.binds = append(c.binds, handlerUse{name: field, nargs: bindFileUse, file: c.file, line: ln})
-	return []tagAttr{{name: "lv-upload", value: field, hasValue: true}}, nil
+	return []tagAttr{{name: attr, value: field, hasValue: true}}, nil
 }
 
 func hasAttrNamed(t *tagToken, name string) bool {

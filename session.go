@@ -71,6 +71,7 @@ type Session struct {
 
 	// Uploads (upload.go): the session's temporary files.
 	upMu  sync.Mutex
+	dir   directs // presigned uploads waiting to finish
 	files map[string]*File
 
 	// Background work (async.go): the Async runs going on, and whether
@@ -195,6 +196,9 @@ func (s *Session) wrap(html string) string {
 	}
 	if s.e.cfg.Dev {
 		tr += ` data-lv-dev` // the browser shows script errors over the page
+	}
+	if s.e.cfg.Presign != nil {
+		tr += ` data-lv-presign` // ask before each upload where it goes
 	}
 	return `<div data-lv-root data-lv-session="` + s.id + `"` + tr + `>` + html + `</div>`
 }

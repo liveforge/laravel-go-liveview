@@ -334,12 +334,38 @@
     // bind:file: each file the user picks uploads as they pick it, its
     // progress on the field's lv-progress elements; the reply is a patch.
     root.lvUploading = new Map(); // field -> uploads running
-    listen("change", async (ev) => {
+    listen("change", (ev) => {
       const el = ev.target.closest("[lv-upload]");
       if (!el || !owns(root, el) || !el.files || !el.files.length) return;
-      const field = el.getAttribute("lv-upload");
       const files = [...el.files];
       el.value = "";
+      uploadFiles(el, el.getAttribute("lv-upload"), files);
+    });
+    // bind:file on any other element: a drop zone. While files are
+    // dragged over it, it has the lv-drag-over class.
+    const dropZone = (ev) => {
+      const el = ev.target.closest && ev.target.closest("[lv-drop]");
+      return el && owns(root, el) && ev.dataTransfer && [...ev.dataTransfer.types].includes("Files") ? el : null;
+    };
+    listen("dragover", (ev) => {
+      const el = dropZone(ev);
+      if (!el) return;
+      ev.preventDefault();
+      el.classList.add("lv-drag-over");
+    });
+    listen("dragleave", (ev) => {
+      const el = dropZone(ev);
+      if (el && !el.contains(ev.relatedTarget)) el.classList.remove("lv-drag-over");
+    });
+    listen("drop", (ev) => {
+      const el = dropZone(ev);
+      if (!el) return;
+      ev.preventDefault();
+      el.classList.remove("lv-drag-over");
+      const files = [...ev.dataTransfer.files];
+      if (files.length) uploadFiles(el, el.getAttribute("lv-drop"), files);
+    });
+    const uploadFiles = async (el, field, files) => {
       root.lvUploading.set(field, (root.lvUploading.get(field) || 0) + 1);
       el.setAttribute("data-loading", "");
       loading(root);
@@ -356,7 +382,7 @@
         else { root.lvUploading.delete(field); el.removeAttribute("data-loading"); }
         loading(root);
       }
-    });
+    };
 
     // validate="blur" (or "input") on a form with @submit checks the fields
     // the user has been through, with the handler's rules, as they go.
@@ -495,7 +521,42 @@
   }
 
   // upload posts one file to a live.Upload field; onProgress gets 0..1.
-  function upload(root, sid, c, field, file, onProgress) {
+  // upload sends one file to a live.Upload field: to the server, or,
+  // for a field tagged upload:"direct", to the URL Config.Presign signs,
+  // then tells the server it's there.
+  async function upload(root, sid, c, field, file, onProgress) {
+    if (root.hasAttribute("data-lv-presign")) {
+      const base = PREFIX + "/s/" + encodeURIComponent(sid);
+      const fail = [{ t: "ok", error: "The upload failed. Try again." }];
+      let ps;
+      try {
+        const q = new URLSearchParams({ c, field, name: file.name, size: file.size, type: file.type });
+        const r = await fetch(base + "/presign?" + q, { method: "POST", credentials: "same-origin" });
+        ps = await r.json();
+      } catch (e) {
+        return fail;
+      }
+      if (Array.isArray(ps)) return ps; // the session is gone
+      if (ps.error) return [{ t: "ok", error: ps.error }];
+      if (!ps.plain) {
+        const ok = await new Promise((resolve) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open(ps.method, ps.url);
+          for (const [k, v] of Object.entries(ps.headers || {})) xhr.setRequestHeader(k, v);
+          xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+          xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
+          xhr.onerror = () => resolve(false);
+          xhr.send(file);
+        });
+        if (!ok) return fail;
+        try {
+          const r = await fetch(base + "/upload?" + new URLSearchParams({ c, field, token: ps.token }), { method: "POST", credentials: "same-origin" });
+          return await r.json();
+        } catch (e) {
+          return fail;
+        }
+      }
+    }
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
       const q = new URLSearchParams({ c, field, name: file.name });

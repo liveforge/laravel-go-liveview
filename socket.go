@@ -85,6 +85,7 @@ func (e *Engine) Runtime() http.Handler {
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/events", e.serveEvents)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/poll", e.servePoll)
 	mux.HandleFunc("POST "+e.cfg.Prefix+"/s/{id}/upload", e.serveUpload)
+	mux.HandleFunc("POST "+e.cfg.Prefix+"/s/{id}/presign", e.servePresign)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/file/{file}", e.serveFile)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/error/{n}", e.serveError)
 	return mux

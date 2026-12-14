@@ -194,6 +194,12 @@ type Config struct {
 	//		}
 	//	}
 	Middleware []func(HandlerFunc) HandlerFunc
+
+	// Presign signs a URL the browser uploads a file to, straight to
+	// storage such as S3, for a live.Upload field tagged
+	// upload:"direct". The field's accept and max rules are checked
+	// first, against what the browser says of the file.
+	Presign func(ctx context.Context, f FileInfo) (Presigned, error)
 }
 
 // LayoutData is what the layout template receives.
@@ -285,6 +291,16 @@ func New(cfg Config) (*Engine, error) {
 	e.layout, e.layoutErr = layoutOf("Config.Layout", cfg.Layout, func(tag string) bool { return t.Lookup("x-"+tag) != nil })
 	if e.layoutErr != nil && (cfg.Layout != "" || !errors.Is(e.layoutErr, errLayouts)) {
 		return nil, e.layoutErr
+	}
+	registry.Lock()
+	for _, ct := range registry.byTag {
+		if err == nil {
+			err = e.checkDirect(ct.typ)
+		}
+	}
+	registry.Unlock()
+	if err != nil {
+		return nil, err
 	}
 	e.tmpl = t
 	go e.sweep()
@@ -790,6 +806,9 @@ func (e *Engine) checkHandlers(page any) error {
 		return err
 	}
 	if err := checkUses(reflect.TypeOf(page), e.handlers[name+".html"]); err != nil {
+		return err
+	}
+	if err := e.checkDirect(reflect.TypeOf(page)); err != nil {
 		return err
 	}
 	if tt := t.Lookup(name); tt != nil && tt.Tree != nil {

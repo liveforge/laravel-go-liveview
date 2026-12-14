@@ -40,6 +40,9 @@ type File struct {
 	// URL shows an image to the page that uploaded it, for a preview:
 	// <img src="{{.Photo.File.URL}}">. Empty for other types.
 	URL string
+	// Key is where a field tagged upload:"direct" stored the file: the
+	// Key of Config.Presign's answer. Empty for other uploads.
+	Key string
 
 	id   string
 	path string
@@ -74,12 +77,17 @@ func (u *Upload) Remove(i int) {
 	u.files = append(u.files[:i:i], u.files[i+1:]...)
 }
 
-// Open reads the file.
-func (f *File) Open() (io.ReadCloser, error) { return os.Open(f.path) }
+// Open reads the file. A direct upload's file is in storage, at Key.
+func (f *File) Open() (io.ReadCloser, error) {
+	if f.path == "" {
+		return nil, fmt.Errorf("live: %s went straight to storage; read it at its Key, %s", f.Name, f.Key)
+	}
+	return os.Open(f.path)
+}
 
 // SaveAs copies the file to path, which keeps it after the session.
 func (f *File) SaveAs(path string) error {
-	src, err := os.Open(f.path)
+	src, err := f.Open()
 	if err != nil {
 		return err
 	}
@@ -96,7 +104,9 @@ func (f *File) SaveAs(path string) error {
 }
 
 func (f *File) remove() {
-	_ = os.Remove(f.path)
+	if f.path != "" {
+		_ = os.Remove(f.path)
+	}
 	if f.s != nil {
 		f.s.upMu.Lock()
 		delete(f.s.files, f.id)
@@ -229,6 +239,10 @@ func (e *Engine) serveUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cid, field := r.URL.Query().Get("c"), r.URL.Query().Get("field")
+	if token := r.URL.Query().Get("token"); token != "" {
+		s.finishDirect(withBase(r.Context(), w, r), w, cid, field, token)
+		return
+	}
 	s.mu.Lock()
 	var target any = s.page
 	if cid != "" {

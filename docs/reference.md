@@ -279,6 +279,38 @@ func (p *Profile) Save(ctx context.Context) error {
   and `--lv-progress` on any element; `lv-loading="Photo"` shows while
   it uploads.
 
+`bind:file` on any other element makes it a drop zone: files dropped on
+it upload to the field. While files are dragged over it, it has the
+`lv-drag-over` class.
+
+```html
+<div class="dropzone" bind:file="Photo">Drop a photo here</div>
+```
+
+To send files straight to storage such as S3, tag the field
+`upload:"direct"` and sign URLs with `Config.Presign`:
+
+```go
+type Profile struct {
+	Photo live.Upload `upload:"direct" accept:"image/*" max:"20MB"`
+}
+
+live.Config{Presign: func(ctx context.Context, f live.FileInfo) (live.Presigned, error) {
+	key := "avatars/" + f.Name
+	url, err := presignPut(ctx, key, f.Type) // your storage client
+	return live.Presigned{URL: url, Key: key, Headers: map[string]string{"Content-Type": f.Type}}, err
+}}
+```
+
+- The browser asks the server, which checks `accept` and `max` against
+  the file's name, type and size and calls `Presign`; then it sends the
+  file to `URL` (`Method`, PUT when empty, with `Headers`) and tells the
+  server it is there. The field's `File().Key` is where it went.
+- The file never reaches the server, so `Open` and `SaveAs` return an
+  error; check the object in storage before you trust it.
+- A field tagged `upload:"direct"` with no `Config.Presign` fails when
+  the page is registered.
+
 ## Components
 
 A component is a Go struct plus a template with the same name. Its
@@ -1052,6 +1084,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `Go` | a goroutine (livelaravel: `laravel.Background`) | runs work the engine starts in the background, such as `Connected` |
 | `Inject` | none (livelaravel: `Services`) | fills a page's or component's dependencies before `Mount`/`Init` and on each callback |
 | `Bus` | this process only | a `live.Bus` that carries `Publish` to the app's other servers (`livelaravel.RedisBus`) |
+| `Presign` | none | signs a storage URL for a `live.Upload` field tagged `upload:"direct"` (see [Uploads](#uploads)) |
 | `Middleware` | none | `func(live.HandlerFunc) live.HandlerFunc` wrappers around every event (see [Middleware](#middleware)) |
 
 ## Event options
