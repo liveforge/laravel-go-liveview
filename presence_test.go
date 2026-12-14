@@ -122,7 +122,7 @@ func TestPresenceAcrossServers(t *testing.T) {
 	}()
 	a, ab := roomSession(t, e, "ann")
 	settle(t, a, ab, "<p>1:ann,</p>")
-	waitSubscribed(t, bus, presenceTopicName("room.1"))
+	waitSubscribers(t, bus, presenceTopicName("room.1"), 2) // the test's and the server's
 
 	typ := typeKey(reflect.TypeFor[presenceMsg[Member]]())
 	send := func(m presenceMsg[Member]) {

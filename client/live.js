@@ -524,16 +524,19 @@
 
   // markInvalid sets aria-invalid on the inputs a form's errors name, and
   // takes it off the ones they no longer do.
+  // items[0].name, items.0.name and items[0][name] are one field.
+  const fieldKey = (n) => n.replace(/\[([^\]]*)\]/g, ".$1").replace(/^\./, "");
   function markInvalid(root, errors) {
+    const failing = new Set(Object.keys(errors).map(fieldKey));
     for (const el of root.querySelectorAll("[data-lv-invalid]")) {
-      if (!(el.name in errors)) {
+      if (!failing.has(fieldKey(el.name))) {
         el.removeAttribute("aria-invalid");
         el.removeAttribute("data-lv-invalid");
       }
     }
-    for (const name of Object.keys(errors)) {
+    for (const name of failing) {
       for (const el of root.querySelectorAll("[name]")) {
-        if (el.name !== name) continue;
+        if (fieldKey(el.name) !== name) continue;
         el.setAttribute("aria-invalid", "true");
         el.setAttribute("data-lv-invalid", "");
       }

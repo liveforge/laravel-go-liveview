@@ -300,7 +300,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			handlers[key] = uses
 		}
 		for _, b := range c.binds {
-			if b.nargs != bindFileUse {
+			if b.nargs != bindFileUse && b.nargs != bindPathUse {
 				b.nargs = bindUse
 			}
 			handlers[key] = append(handlers[key], b)

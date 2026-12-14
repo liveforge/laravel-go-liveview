@@ -64,16 +64,21 @@ func remote(t *testing.T, b Bus, topic string, typ string, data any) {
 
 func waitSubscribed(t *testing.T, b *memoryBus, topic string) {
 	t.Helper()
+	waitSubscribers(t, b, topic, 1)
+}
+
+func waitSubscribers(t *testing.T, b *memoryBus, topic string, want int) {
+	t.Helper()
 	for i := 0; i < 200; i++ {
 		b.mu.Lock()
 		n := len(b.subs[topic])
 		b.mu.Unlock()
-		if n > 0 {
+		if n >= want {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("nobody subscribed to %s", topic)
+	t.Fatalf("fewer than %d subscribed to %s", want, topic)
 }
 
 func TestBus(t *testing.T) {

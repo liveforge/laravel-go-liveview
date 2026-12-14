@@ -3,6 +3,7 @@ package livetest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"slices"
@@ -74,6 +75,26 @@ func (p *Orders) Checkout(ctx context.Context) error {
 	return nil
 }
 
+type BasketItem struct {
+	Name string `json:"name"`
+	Qty  int    `json:"qty"`
+}
+
+func (i *BasketItem) Rules() validation.Rules {
+	return validation.For(i, rule.Field(&i.Name, rule.Required))
+}
+
+type BasketForm struct {
+	Items []BasketItem `json:"items"`
+}
+
+func (p *Orders) Place(ctx context.Context, f BasketForm) error {
+	for _, it := range f.Items {
+		p.Orders = append(p.Orders, fmt.Sprintf("%s x%d", it.Name, it.Qty))
+	}
+	return nil
+}
+
 func app(t *testing.T) *laravel.App {
 	lv := livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata")})
 	a, err := laravel.New(laravel.Options{
@@ -112,6 +133,10 @@ func TestPage(t *testing.T) {
 	page.Upload("Receipt", webtest.FakeFile("", "r.exe", 1)).AssertSee("not an accepted file type")
 
 	page.Call("Count").AssertSent(OrderCount{N: 1}).AssertSent(OrderCount{}).Receive().AssertSee("<b>total=1</b>")
+
+	page.Submit("Place", url.Values{"items[0].name": {""}, "items[1].name": {"ink"}, "items[1].qty": {"2"}}).AssertInvalid("items.0.name")
+	page.Submit("Place", url.Values{"items[0].name": {"pads"}, "items[0].qty": {"x"}}).AssertInvalid("items.0.qty")
+	page.Submit("Place", url.Values{"items[0].name": {"pads"}, "items[0].qty": {"4"}}).AssertValid().AssertSee("<li>pads x4</li>")
 
 	page.Call("Checkout").AssertRedirect("/thanks")
 }

@@ -174,6 +174,45 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - From an island, `live.call("Save", data)` resolves with
   `{ok, errors, error}`.
 
+### Rows
+
+A list of rows is a slice in the form, and adding a row is `append`:
+
+```go
+type OrderForm struct {
+	Items []LineItem `json:"items"`
+}
+
+type Order struct{ Form OrderForm `live:"client"` }
+
+func (p *Order) AddItem(ctx context.Context) error {
+	p.Form.Items = append(p.Form.Items, LineItem{})
+	return nil
+}
+
+func (p *Order) RemoveItem(ctx context.Context, i int) error {
+	p.Form.Items = slices.Delete(p.Form.Items, i, i+1)
+	return nil
+}
+```
+
+```html
+{{range $i, $it := .Form.Items}}
+  <input bind:value="Form.Items[$i].Name"> {{error (printf "items.%d.name" $i)}}
+  <button @click="RemoveItem($i)">Remove</button>
+{{end}}
+<button @click="AddItem">Add a row</button>
+```
+
+- `bind:value` takes a path into a `live:"client"` field, its indexes
+  the template's variables. A path that doesn't fit the struct is an
+  error when templates load, with a did-you-mean; the browser can't
+  write past a slice's end.
+- A submitted form names rows `items[0].name` (or `items.0.name`,
+  `items[0][name]`) and binds them into the slice. A row's struct may
+  have its own `Rules()`; its errors are keyed `items.0.name`, and the
+  input gets `aria-invalid`.
+
 ### Uploads
 
 A `live.Upload` field takes the files an input with `bind:file` picks,

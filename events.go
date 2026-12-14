@@ -283,6 +283,7 @@ func splitCallAny(s string) (string, []string, bool, error) {
 const (
 	bindUse     = -2
 	bindFileUse = -3
+	bindPathUse = -4 // bind:value="Form.Items[$i].Name"
 )
 
 // bindAttrs compiles bind:value="Query" (and bind:checked="Done") on a
@@ -303,6 +304,9 @@ func (c *compiler) bindAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) 
 		return nil, fmt.Errorf("%s:%d: <%s %s>: bind works on input, textarea and select", c.file, ln, t.name, a.name)
 	}
 	field := strings.TrimSpace(a.value)
+	if strings.ContainsAny(field, ".[") {
+		return c.bindPath(t, a, ln, prop, tag, parts)
+	}
 	for i, r := range field {
 		if !(unicode.IsLetter(r) || r == '_' || i > 0 && unicode.IsDigit(r)) {
 			return nil, fmt.Errorf("%s:%d: %s=%q: name a field of the page, like %s=\"Query\"", c.file, ln, a.name, field, a.name)
@@ -311,6 +315,32 @@ func (c *compiler) bindAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) 
 	if field == "" || !unicode.IsUpper(rune(field[0])) {
 		return nil, fmt.Errorf("%s:%d: %s=%q: name an exported field of the page", c.file, ln, a.name, field)
 	}
+	mods, err := c.bindMods(a, ln, parts)
+	if err != nil {
+		return nil, err
+	}
+	c.binds = append(c.binds, handlerUse{name: field, file: c.file, line: ln})
+	return bindOut(t, tag, prop, field, "."+field, mods), nil
+}
+
+// bindPath compiles bind:value="Form.Items[$i].Name": a path into a
+// client field, its indexes the template's variables.
+func (c *compiler) bindPath(t *tagToken, a tagAttr, ln int, prop, tag string, parts []string) ([]tagAttr, error) {
+	path := strings.TrimSpace(a.value)
+	segs, err := parseBindPath(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s:%d: %s=%q: %v", c.file, ln, a.name, path, err)
+	}
+	mods, err := c.bindMods(a, ln, parts)
+	if err != nil {
+		return nil, err
+	}
+	c.binds = append(c.binds, handlerUse{name: path, nargs: bindPathUse, file: c.file, line: ln})
+	addr, expr := bindTemplate(segs)
+	return bindOut(t, tag, prop, addr, expr, mods), nil
+}
+
+func (c *compiler) bindMods(a tagAttr, ln int, parts []string) ([]string, error) {
 	var mods []string
 	for i := 1; i < len(parts); i++ {
 		switch m := parts[i]; m {
@@ -330,21 +360,26 @@ func (c *compiler) bindAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error) 
 			return nil, fmt.Errorf("%s:%d: %s: no modifier %q%s", c.file, ln, a.name, m, didYouMean(m, []string{"lazy", "debounce", "throttle"}))
 		}
 	}
-	c.binds = append(c.binds, handlerUse{name: field, file: c.file, line: ln})
+	return mods, nil
+}
+
+// bindOut is a bound field's attributes: addr is what the browser sends
+// back, expr the template expression of its value.
+func bindOut(t *tagToken, tag, prop, addr, expr string, mods []string) []tagAttr {
 	out := []tagAttr{
-		{name: "lv-bind", value: field, hasValue: true},
-		{name: "lv-bind-value", value: "{{." + field + "}}", hasValue: true},
+		{name: "lv-bind", value: addr, hasValue: true},
+		{name: "lv-bind-value", value: "{{" + expr + "}}", hasValue: true},
 	}
 	if len(mods) > 0 {
 		out = append(out, tagAttr{name: "lv-bind-mods", value: strings.Join(mods, " "), hasValue: true})
 	}
 	switch {
 	case prop == "checked":
-		out = append(out, tagAttr{raw: "{{if ." + field + "}}checked{{end}}"})
+		out = append(out, tagAttr{raw: "{{if " + expr + "}}checked{{end}}"})
 	case tag == "input" && !hasAttrNamed(t, "value") && !isChoice(t):
-		out = append(out, tagAttr{name: "value", value: "{{." + field + "}}", hasValue: true})
+		out = append(out, tagAttr{name: "value", value: "{{" + expr + "}}", hasValue: true})
 	}
-	return out, nil
+	return out
 }
 
 // bindFile compiles bind:file="Photo" on a file input: what the user

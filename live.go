@@ -800,6 +800,12 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 		}
 	}
 	for _, u := range uses {
+		if u.nargs == bindPathUse {
+			if err := checkBindPath(pt.Elem(), u.name); err != nil {
+				return fmt.Errorf("live: %s:%d: bind %q: %v", u.file, u.line, u.name, err)
+			}
+			continue
+		}
 		if u.nargs == bindUse || u.nargs == bindFileUse {
 			f, ok := pt.Elem().FieldByName(u.name)
 			if !ok || len(f.Index) != 1 {

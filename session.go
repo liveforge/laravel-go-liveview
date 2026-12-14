@@ -653,6 +653,7 @@ func bindStruct(t reflect.Type, args map[string]any, lenient bool) (reflect.Valu
 	}
 	v := reflect.New(base).Elem()
 	var bad map[string][]string
+	args = expandKeys(args)
 	for i := 0; i < base.NumField(); i++ {
 		f := base.Field(i)
 		if !f.IsExported() {
@@ -675,6 +676,12 @@ func bindStruct(t reflect.Type, args map[string]any, lenient bool) (reflect.Valu
 		}
 		if str, isStr := raw.(string); lenient && isStr && strings.TrimSpace(str) == "" && f.Type.Kind() != reflect.String {
 			continue
+		}
+		if nestable(f.Type) {
+			if fv, ok := bindNested(f.Type, raw, key, lenient, &bad); ok {
+				v.Field(i).Set(fv)
+				continue
+			}
 		}
 		fv, err := convert(f.Type, raw)
 		if err != nil {
