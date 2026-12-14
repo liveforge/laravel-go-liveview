@@ -379,6 +379,7 @@ func componentOf(t reflect.Type) *componentType {
 var (
 	propsUse = regexp.MustCompile(`\bprops\s*\.\s*([A-Za-z_$][\w$]*)`)
 	pushUse  = regexp.MustCompile(`\b(?:push|call)\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
+	onUse    = regexp.MustCompile(`(?:^|[^\w$.])on\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
 	vueHook  = regexp.MustCompile(`\b(onMounted|onBeforeMount|onUpdated|onBeforeUpdate|onUnmounted|onBeforeUnmount|onDestroyed)\s*\(`)
 )
 
@@ -425,6 +426,11 @@ func (cs *componentScript) check(ct *componentType, uses *[]handlerUse) error {
 			continue
 		}
 		return fmt.Errorf("%s:%d: %s: %s", file, cs.setupLine+strings.Count(body[:m[0]], "\n"), name, vueHooks[name])
+	}
+	for _, m := range onUse.FindAllStringSubmatchIndex(body, -1) {
+		if msg := checkOn(ct.typ.PkgPath(), body[m[2]:m[3]]); msg != "" {
+			return fmt.Errorf("%s:%d: %s", file, cs.setupLine+strings.Count(body[:m[2]], "\n"), msg)
+		}
 	}
 	for _, m := range pushUse.FindAllStringSubmatchIndex(body, -1) {
 		*uses = append(*uses, handlerUse{name: body[m[2]:m[3]], nargs: -1, file: file, line: cs.setupLine + strings.Count(body[:m[0]], "\n")})

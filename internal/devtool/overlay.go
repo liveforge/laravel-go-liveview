@@ -65,6 +65,9 @@ type unit struct {
 	types    []string
 	html     bool   // its folder's templates are registered here (live.Files)
 	public   string // public/'s embed.FS variable, registered here (live.Public)
+	// sends are the type names the module's live.Send calls send, when
+	// the scan read every one (live.Sends): nil when it couldn't.
+	sends []string
 }
 
 // refresh rescans the module and brings the overlay up to date. It
@@ -74,6 +77,12 @@ func (o *overlay) refresh() (bool, error) {
 	units, err := scan(o.root)
 	if err != nil {
 		return false, err
+	}
+	if si := sends(o.root); si.complete {
+		names := append([]string{}, si.sorted()...)
+		for i := range units {
+			units[i].sends = names
+		}
 	}
 	if err := os.MkdirAll(o.dir, 0o755); err != nil {
 		return false, err
@@ -152,6 +161,13 @@ func source(u unit, inTree bool) []byte {
 	}
 	for _, t := range u.types {
 		fmt.Fprintf(&b, "\t_ = _live.Register[%s]()\n", t)
+	}
+	if u.sends != nil {
+		var q []string
+		for _, n := range u.sends {
+			q = append(q, strconv.Quote(n))
+		}
+		fmt.Fprintf(&b, "\t_ = _live.Sends(%s) // what the module's live.Send calls send, for on(\"Name\") in <script setup>\n", strings.Join(q, ", "))
 	}
 	b.WriteString(")\n")
 	return b.Bytes()

@@ -29,6 +29,7 @@ type lsp struct {
 
 	comps map[string]*compInfo
 	types map[string]*typeInfo
+	sent  sendInfo
 	stamp string
 }
 
@@ -214,7 +215,7 @@ func (s *lsp) components() map[string]*compInfo {
 		s.root = moduleOf(".")
 	}
 	if st := stamp(s.root, ".go"); st != s.stamp || s.comps == nil {
-		s.stamp, s.comps, s.types = st, index(s.root), typesIndex(s.root)
+		s.stamp, s.comps, s.types, s.sent = st, index(s.root), typesIndex(s.root), sends(s.root)
 	}
 	return s.comps
 }

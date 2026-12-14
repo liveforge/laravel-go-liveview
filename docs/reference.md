@@ -594,6 +594,11 @@ func (p *Sales) Zoom(ctx context.Context, days int) error {
 - `Send` works in an event handler, `Connected` and a listener. It
   fails outside a live session, for a value of an unnamed type (a map),
   and for one `encoding/json` can't encode.
+- Built with the `live` command, a `<script setup>`'s `on("ChartPonts")`
+  fails when its template loads, and in the editor: no `live.Send` in
+  the module sends a `ChartPonts` (did you mean ChartPoints?). The check
+  is skipped when some `Send`'s type can't be read from the source (an
+  interface value or a function's result).
 
 ### With Vite
 
@@ -645,6 +650,10 @@ export default (({ el, props, onUpdate }) => {
 type it with a `/** @type {import("../../.live/types/sparkline").Setup} */`
 comment. The template still checks the file's `props.x` reads when it
 loads.
+
+`.live/types/sends.d.ts` types `on()`: each name a `live.Send` sends,
+with its Go type's JSON. `on("ChartPoints", (m) => m.points)` knows
+`m.points` is a `number[]`, and a name nothing sends is an error.
 
 ## Streams
 
