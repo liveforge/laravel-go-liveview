@@ -562,10 +562,12 @@ func (f *Feed) Remove(ctx context.Context, id int) error {
 
 - Each item needs an `id` on its first element. `Delete` takes that id.
   Appending an item whose id the browser already holds replaces it in place.
-- The methods are `Append`, `Prepend`, `Delete(id)`, `Reset(items...)` and
-  `Limit(n)`. With a limit, the browser keeps at most n items and drops
+- The methods are `Append`, `Prepend`, `Insert(i, items...)`, `Delete(id)`,
+  `Reset(items...)` and `Limit(n)`. With a limit, the browser keeps at most n items and drops
   them from the far end.
 - After a reconnect, the browser keeps the items it has.
+- Infinite scroll: `<ul @viewport.bottom="More">` calls `More` when the
+  last item shows; `More` appends the next page.
 
 ## Updates from the server
 

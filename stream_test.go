@@ -29,6 +29,8 @@ func (p *chatPage) Do(ctx context.Context, op string) error {
 		p.Msgs.Delete("m2")
 	case "edit":
 		p.Msgs.Append(msg{3, "C"})
+	case "insert":
+		p.Msgs.Insert(1, msg{8, "h"})
 	case "count":
 		p.N++
 	case "limit":
@@ -43,7 +45,7 @@ func (p *chatPage) Do(ctx context.Context, op string) error {
 func streamHTML(ids ...int) string {
 	var b strings.Builder
 	for _, id := range ids {
-		fmt.Fprintf(&b, "<li id=\"m%d\">%s</li>", id, map[int]string{0: "z", 1: "a", 2: "b", 3: "c", 4: "d", 5: "e", 6: "f", 7: "g", 9: "y", -3: "C"}[id])
+		fmt.Fprintf(&b, "<li id=\"m%d\">%s</li>", id, map[int]string{0: "z", 1: "a", 2: "b", 3: "c", 4: "d", 5: "e", 6: "f", 7: "g", 8: "h", 9: "y", -3: "C"}[id])
 	}
 	return b.String()
 }
@@ -86,6 +88,7 @@ func TestStream(t *testing.T) {
 		{"prepend", streamHTML(0, 9, 1, 2, 3, 4, 5), 1},
 		{"delete", streamHTML(0, 9, 1, 3, 4, 5), 1},
 		{"edit", strings.Replace(streamHTML(0, 9, 1, 3, 4, 5), `"m3">c`, `"m3">C`, 1), 1},
+		{"insert", strings.Replace(streamHTML(0, 8, 9, 1, 3, 4, 5), `"m3">c`, `"m3">C`, 1), 1},
 		{"limit", streamHTML(4, 5, 6), 1},
 		{"reset", streamHTML(7), 1},
 	}

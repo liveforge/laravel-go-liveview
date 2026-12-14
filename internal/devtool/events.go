@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-var domEvents = []string{"click", "dblclick", "submit", "change", "input", "keydown", "keyup", "focus", "blur", "mouseenter", "mouseleave"}
+var domEvents = []string{"click", "dblclick", "submit", "change", "input", "keydown", "keyup", "focus", "blur", "mouseenter", "mouseleave", "viewport.bottom", "viewport.top", "window:keydown", "window:keyup", "window:resize", "window:scroll", "document:visibilitychange", "document:keydown"}
 
-var eventMods = []string{"prevent", "stop", "self", "once", "debounce.300ms", "throttle.300ms", "enter", "escape", "space", "tab", "up", "down", "left", "right", "delete", "backspace"}
+var eventMods = []string{"outside", "prevent", "stop", "self", "once", "debounce.300ms", "throttle.300ms", "enter", "escape", "space", "tab", "up", "down", "left", "right", "delete", "backspace"}
 
 var jsCommands = []struct{ name, snippet, doc string }{
 	{"js.show", "js.show('$1')", "Show the elements matching a selector."},

@@ -153,6 +153,7 @@
       releaseParked();
       updateSetups(root, changed);
       mountSetups(root);
+      watchViewports(root);
       if (msg.t === "render") early.splice(0).forEach(receive);
     });
 
@@ -366,61 +367,119 @@
 
     const busy = new Map(); // ref -> element
     root.lvBusy = busy;
+    // lvFire runs el's lv-<type> event for ev: its modifiers, client
+    // commands and handler. Window, document, outside-click and viewport
+    // events come here too.
+    root.lvFire = (el, type, ev) => {
+      const mods = (el.getAttribute("lv-" + type + "-mods") || "").split(" ").filter(Boolean);
+      if (ev && mods.includes("self") && ev.target !== el) return;
+      if (ev && ev.key !== undefined) {
+        const keys = mods.filter((m) => KEYS[m] || m.length === 1).map((m) => KEYS[m] || m);
+        if (keys.length && !keys.some((k) => k.toLowerCase() === ev.key.toLowerCase())) return;
+      }
+      if (ev && (type === "submit" || type === "click" || mods.includes("prevent"))) ev.preventDefault();
+      if (ev && mods.includes("stop")) ev.stopPropagation();
+      if (mods.includes("once")) {
+        if (el.lvOnce && el.lvOnce[type]) return;
+        (el.lvOnce = el.lvOnce || {})[type] = true;
+      }
+      const fire = () => {
+        const js = el.getAttribute("lv-" + type + "-js");
+        if (js) JSON.parse(js).forEach((cmd) => run(root, cmd));
+        const name = el.getAttribute("lv-" + type);
+        if (!name) return;
+        let args;
+        const pos = el.getAttribute("lv-" + type + "-args");
+        if (pos !== null) args = { $args: JSON.parse(pos) };
+        else {
+          args = values(el);
+          if (type === "submit") Object.assign(args, formArgs(el));
+          else if ((type === "change" || type === "input" || type === "keydown" || type === "keyup" || type === "focus" || type === "blur") && "value" in el && el.tagName !== "BUTTON") {
+            args[el.name || "value"] = el.type === "checkbox" ? el.checked : el.value;
+          }
+        }
+        const msg = { t: "event", c: scope(root, el), name, args };
+        send(msg);
+        busy.set(msg.ref, el);
+        el.lvEvents = (el.lvEvents || new Map()).set(msg.ref, name);
+        el.setAttribute("aria-busy", "true");
+        el.setAttribute("data-loading", "");
+        el.classList.add("lv-busy");
+        loading(root);
+      };
+      const timed = mods.find((m) => m.startsWith("debounce:") || m.startsWith("throttle:"));
+      if (!timed) return fire();
+      const [kind, ms] = timed.split(":");
+      const t = timers.get(el) || {};
+      timers.set(el, t);
+      if (kind === "debounce") {
+        clearTimeout(t[type]);
+        t[type] = setTimeout(fire, +ms);
+      } else if (!t[type] || Date.now() - t[type] >= +ms) {
+        t[type] = Date.now();
+        fire();
+      }
+    };
     for (const [domType, type] of Object.entries(EVENTS)) {
       root.addEventListener(domType, (ev) => {
         const el = ev.target.closest("[lv-" + type + "]");
         if (!el || !root.contains(el)) return;
         // mouseover/out fire for children too; act on entering and leaving el only
         if ((domType === "mouseover" || domType === "mouseout") && el.contains(ev.relatedTarget)) return;
-        const mods = (el.getAttribute("lv-" + type + "-mods") || "").split(" ").filter(Boolean);
-        if (mods.includes("self") && ev.target !== el) return;
-        if (ev.key !== undefined) {
-          const keys = mods.filter((m) => KEYS[m] || m.length === 1).map((m) => KEYS[m] || m);
-          if (keys.length && !keys.some((k) => k.toLowerCase() === ev.key.toLowerCase())) return;
-        }
-        if (type === "submit" || type === "click" || mods.includes("prevent")) ev.preventDefault();
-        if (mods.includes("stop")) ev.stopPropagation();
-        if (mods.includes("once")) {
-          if (el.lvOnce && el.lvOnce[type]) return;
-          (el.lvOnce = el.lvOnce || {})[type] = true;
-        }
-        const fire = () => {
-          const js = el.getAttribute("lv-" + type + "-js");
-          if (js) JSON.parse(js).forEach((cmd) => run(root, cmd));
-          const name = el.getAttribute("lv-" + type);
-          if (!name) return;
-          let args;
-          const pos = el.getAttribute("lv-" + type + "-args");
-          if (pos !== null) args = { $args: JSON.parse(pos) };
-          else {
-            args = values(el);
-            if (type === "submit") Object.assign(args, formArgs(el));
-            else if (type !== "click" && type !== "dblclick" && type !== "mouseenter" && type !== "mouseleave" && "value" in el && el.tagName !== "BUTTON") {
-              args[el.name || "value"] = el.type === "checkbox" ? el.checked : el.value;
-            }
-          }
-          const msg = { t: "event", c: scope(root, el), name, args };
-          send(msg);
-          busy.set(msg.ref, el);
-          el.lvEvents = (el.lvEvents || new Map()).set(msg.ref, name);
-          el.setAttribute("aria-busy", "true");
-          el.setAttribute("data-loading", "");
-          el.classList.add("lv-busy");
-          loading(root);
-        };
-        const timed = mods.find((m) => m.startsWith("debounce:") || m.startsWith("throttle:"));
-        if (!timed) return fire();
-        const [kind, ms] = timed.split(":");
-        const t = timers.get(el) || {};
-        timers.set(el, t);
-        if (kind === "debounce") {
-          clearTimeout(t[type]);
-          t[type] = setTimeout(fire, +ms);
-        } else if (!t[type] || Date.now() - t[type] >= +ms) {
-          t[type] = Date.now();
-          fire();
-        }
+        root.lvFire(el, type, ev);
       });
+    }
+  }
+
+  // Events outside an element: @click.outside, @window:keydown,
+  // @document:visibilitychange. One listener each for the whole page.
+  const globalEvents = { window: ["keydown", "keyup", "resize", "scroll", "focus", "blur", "online", "offline"], document: ["visibilitychange", "keydown", "keyup", "click"] };
+  for (const [where, types] of Object.entries(globalEvents)) {
+    const target = where === "window" ? window : document;
+    for (const t of types) {
+      target.addEventListener(t, (ev) => {
+        for (const root of roots) {
+          for (const el of root.querySelectorAll("[lv-" + where + "-" + t + "]")) root.lvFire && root.lvFire(el, where + "-" + t, ev);
+        }
+      }, { passive: t === "scroll" });
+    }
+  }
+  document.addEventListener("click", (ev) => {
+    for (const root of roots) {
+      for (const el of root.querySelectorAll("[lv-click-outside]")) {
+        // A click inside, or on what the click removed, isn't outside.
+        if (el.contains(ev.target) || !ev.target.isConnected) continue;
+        root.lvFire && root.lvFire(el, "click-outside", null);
+      }
+    }
+  }, true);
+
+  // @viewport.bottom and @viewport.top: the event fires when the
+  // element's last (first) child scrolls into view, once per child, as
+  // a stream grows. Watched again after each patch.
+  const viewportSeen = new WeakMap(); // container -> {bottom, top}: the child last fired for
+  const viewportIO = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      const { container, edge } = e.target.lvViewport || {};
+      if (!container) continue;
+      const seen = viewportSeen.get(container) || {};
+      if (seen[edge] === e.target) continue;
+      seen[edge] = e.target;
+      viewportSeen.set(container, seen);
+      const root = container.closest("[data-lv-root]");
+      if (root && root.lvFire) root.lvFire(container, "viewport-" + edge, null);
+    }
+  }) : null;
+  function watchViewports(root) {
+    if (!viewportIO) return;
+    for (const edge of ["bottom", "top"]) {
+      for (const c of root.querySelectorAll("[lv-viewport-" + edge + "]")) {
+        const child = edge === "bottom" ? c.lastElementChild : c.firstElementChild;
+        if (!child || child.lvViewport) continue;
+        child.lvViewport = { container: c, edge };
+        viewportIO.observe(child);
+      }
     }
   }
 
@@ -777,10 +836,11 @@
       const item = decode(st, f);
       const i = key ? s.keys.indexOf(key) : -1;
       if (i >= 0) s.items[i] = item;
-      else if (at === 0) {
-        s.keys.unshift(key);
-        s.items.unshift(item);
-        front = true;
+      else if (at >= 0) {
+        const j = Math.min(at, s.items.length);
+        s.keys.splice(j, 0, key);
+        s.items.splice(j, 0, item);
+        front = j === 0;
       } else {
         s.keys.push(key);
         s.items.push(item);

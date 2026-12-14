@@ -24,7 +24,7 @@ type Stream[T any] struct{ c *streamCore }
 type streamCore struct {
 	id     int64
 	items  []any
-	at     []int // per item: -1 appended, 0 prepended
+	at     []int // per item: -1 appended, else the index it goes in at (0 prepended)
 	del    []string
 	reset  bool
 	maxLen int // the browser keeps at most this many items; 0 for all
@@ -55,6 +55,16 @@ func (s *Stream[T]) Prepend(items ...T) {
 	for i := len(items) - 1; i >= 0; i-- {
 		c.items = append(c.items, items[i])
 		c.at = append(c.at, 0)
+	}
+}
+
+// Insert adds items at index i of what the browser holds, the first item
+// at i; an i past the end appends. Insert(0, …) is Prepend's order kept.
+func (s *Stream[T]) Insert(i int, items ...T) {
+	c := s.core()
+	for j, it := range items {
+		c.items = append(c.items, it)
+		c.at = append(c.at, max(i, 0)+j)
 	}
 }
 

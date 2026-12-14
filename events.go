@@ -3,6 +3,8 @@ package live
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -63,18 +65,16 @@ func isEventAttr(name string) bool {
 func (c *compiler) eventAttrs(a tagAttr, ln int) ([]tagAttr, error) {
 	spec := strings.TrimPrefix(strings.TrimPrefix(a.name, "@"), "lv:")
 	parts := strings.Split(spec, ".")
-	event := parts[0]
-	if !domEvents[event] {
-		names := make([]string, 0, len(domEvents))
-		for n := range domEvents {
-			names = append(names, n)
-		}
-		return nil, fmt.Errorf("%s:%d: %s: no event %q%s", c.file, ln, a.name, event, didYouMean(event, names))
+	event, err := c.eventName(a, ln, parts)
+	if err != nil {
+		return nil, err
 	}
 	var mods []string
 	for i := 1; i < len(parts); i++ {
 		m := parts[i]
 		switch m {
+		case "outside", "bottom", "top":
+			continue // part of the event's name
 		case "debounce", "throttle":
 			ms := "300"
 			if i+1 < len(parts) && !knownMod(parts[i+1]) {
@@ -155,6 +155,59 @@ func (c *compiler) eventAttrs(a tagAttr, ln int) ([]tagAttr, error) {
 		return nil, fmt.Errorf("%s:%d: %s: name a handler, like %s=\"Save\"", c.file, ln, a.name, a.name)
 	}
 	return out, nil
+}
+
+// Events outside the element: on the window or the document.
+var globalEvents = map[string]map[string]bool{
+	"window":   {"keydown": true, "keyup": true, "resize": true, "scroll": true, "focus": true, "blur": true, "online": true, "offline": true},
+	"document": {"visibilitychange": true, "keydown": true, "keyup": true, "click": true},
+}
+
+// eventName is the lv-* name of an @event: click, click-outside
+// (@click.outside), window-keydown (@window:keydown), viewport-bottom
+// (@viewport.bottom).
+func (c *compiler) eventName(a tagAttr, ln int, parts []string) (string, error) {
+	event := parts[0]
+	has := func(m string) bool { return slices.Contains(parts[1:], m) }
+	if where, name, ok := strings.Cut(event, ":"); ok {
+		evs, known := globalEvents[where]
+		if !known {
+			return "", fmt.Errorf("%s:%d: %s: @window: or @document:, not @%s:", c.file, ln, a.name, where)
+		}
+		if !evs[name] {
+			names := make([]string, 0, len(evs))
+			for n := range evs {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			return "", fmt.Errorf("%s:%d: %s: no %s event %q%s", c.file, ln, a.name, where, name, didYouMean(name, names))
+		}
+		return where + "-" + name, nil
+	}
+	if event == "viewport" {
+		switch {
+		case has("bottom"):
+			return "viewport-bottom", nil
+		case has("top"):
+			return "viewport-top", nil
+		}
+		return "", fmt.Errorf("%s:%d: %s: say which end: @viewport.bottom or @viewport.top", c.file, ln, a.name)
+	}
+	if !domEvents[event] {
+		names := make([]string, 0, len(domEvents)+3)
+		for n := range domEvents {
+			names = append(names, n)
+		}
+		names = append(names, "viewport", "window:", "document:")
+		return "", fmt.Errorf("%s:%d: %s: no event %q%s", c.file, ln, a.name, event, didYouMean(event, names))
+	}
+	if has("outside") {
+		if event != "click" {
+			return "", fmt.Errorf("%s:%d: %s: .outside works on @click", c.file, ln, a.name)
+		}
+		return "click-outside", nil
+	}
+	return event, nil
 }
 
 // splitCall splits "Move(.ID, 1)" into Move and its arguments.

@@ -171,10 +171,11 @@ func (b *Browser) stream(v map[string]any) cstreamRef {
 		switch {
 		case i >= 0:
 			s.items[i] = f
-		case at == 0:
-			s.keys = append([]string{key}, s.keys...)
-			s.items = append([]*cframe{f}, s.items...)
-			front = true
+		case at >= 0:
+			at = min(at, len(s.items))
+			s.keys = slices.Insert(s.keys, at, key)
+			s.items = slices.Insert(s.items, at, f)
+			front = at == 0
 		default:
 			s.keys = append(s.keys, key)
 			s.items = append(s.items, f)

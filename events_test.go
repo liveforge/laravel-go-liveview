@@ -86,6 +86,28 @@ func TestEventAttrs(t *testing.T) {
 	}
 }
 
+func TestEventsOutside(t *testing.T) {
+	e, err := engineWith(t, map[string]string{"todo.html": `<div @click.outside="Save" @window:keydown.escape="Save"></div>
+<ul @viewport.bottom="Save"></ul><p @document:visibilitychange="Save"></p>`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.render(&todo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`lv-click-outside="Save"`,
+		`lv-window-keydown="Save" lv-window-keydown-mods="escape"`,
+		`<ul lv-viewport-bottom="Save">`,
+		`<p lv-document-visibilitychange="Save">`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing\n  %s\nin\n  %s", want, got)
+		}
+	}
+}
+
 func TestEventErrors(t *testing.T) {
 	cases := map[string]string{
 		`<button @clik="Save">`:               `todo.html:1: @clik: no event "clik" (did you mean click?)`,
@@ -94,6 +116,10 @@ func TestEventErrors(t *testing.T) {
 		`<button @click="Save(">`:             `unclosed (`,
 		`<input @input.debounce.fast="Save">`: `is not a duration`,
 		`<input @keydown.entr="Save">`:        `no modifier "entr" (did you mean enter?)`,
+		`<div @window:keydwn="Save">`:         `no window event "keydwn" (did you mean keydown?)`,
+		`<div @body:click="Save">`:            `@window: or @document:, not @body:`,
+		`<div @viewport="Save">`:              `say which end: @viewport.bottom or @viewport.top`,
+		`<div @input.outside="Save">`:         `.outside works on @click`,
 	}
 	for src, want := range cases {
 		_, err := engineWith(t, map[string]string{"todo.html": src})
