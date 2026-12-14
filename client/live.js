@@ -163,8 +163,19 @@
     const receive = (root.lvReceive = (msg) => {
       if (stopped) return;
       if (msg.t === "reload") {
-        if (msg.why) console.warn("live: the session is gone (" + msg.why + "); reloading");
         keepInput();
+        // A session the server lost (a restart, a deploy, a long sleep)
+        // mounts again in place: the page is fetched and its root
+        // swapped, keeping the scroll and what was typed. Anything else
+        // (another user, a dropped connection) loads the page again.
+        if ((msg.why === "unknown" || msg.why === "expired") && !root.lvRemounting && Date.now() - remounted > 10000) {
+          root.lvRemounting = true;
+          remounted = Date.now();
+          stopped = true;
+          if (msg.why) console.warn("live: the session is gone (" + msg.why + "); mounting the page again");
+          return visit(new URL(location.href), { remount: true });
+        }
+        if (msg.why) console.warn("live: the session is gone (" + msg.why + "); reloading");
         return location.reload();
       }
       // The join's reply is every tree, as the server now has it.
@@ -1889,6 +1900,7 @@
   // follows starts with the page in hand. The current page's session
   // isn't involved: only a visit runs the page.
   const prefetched = new Map(); // href -> {at, p}
+  let remounted = 0; // when a lost session last mounted its page again
   const prefetchFor = 10000;
   function prefetchLink(a) {
     if (!a.closest("[lv-prefetch]") || !navigable(a)) return;
@@ -2008,8 +2020,8 @@
   async function visit(u, how) {
     progress(true);
     const live = roots.filter((r) => r.isConnected);
-    const held = live.length === 1 && live[0].lvJoined() ? live[0] : null;
-    const leaving = Promise.all(live.map((r) => transition(r, "leave")));
+    const held = !how.remount && live.length === 1 && live[0].lvJoined() ? live[0] : null;
+    const leaving = how.remount ? Promise.resolve() : Promise.all(live.map((r) => transition(r, "leave")));
     let got;
     const pre = prefetched.get(u.href);
     prefetched.delete(u.href);
@@ -2076,6 +2088,13 @@
     bodyServer = new WeakSet([...document.body.childNodes].filter((n) => !added.has(n)));
     layout = next || { key: "", text: null };
     here = final.href;
+    if (how.remount) {
+      if (final.href !== location.href) history.replaceState({ lv: true }, "", final.href);
+      progress(false);
+      boot();
+      releaseParked();
+      return;
+    }
     if (!how.pop) {
       if (how.replace) history.replaceState({ lv: true }, "", final.href);
       else history.pushState({ lv: true }, "", final.href);

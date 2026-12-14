@@ -1727,8 +1727,11 @@ These are measured on a 1,000-row table where one cell changes.
   keeps the session for `Config.SessionTTL` and sends every tree as it now
   is. The first join takes the page's first render when nothing changed
   since, and leaves the page as it is. Events made while offline are sent after the client rejoins. If the
-  session is gone, after a server restart for example, the page reloads.
-- What the user typed survives that reload: bound fields come back
+  session is gone, after a deploy or a long sleep for example, the page
+  mounts again in place: it is fetched and its root swapped, without a
+  reload, so the scroll position and `live:"url"` fields stay. When the
+  page's owner changed, or its scripts and styles did, it reloads.
+- What the user typed survives that: bound fields come back
   through `bind:`, and each `@submit` form's inputs are filled again
   (and checked again where the form has `validate`). Passwords, files
   and hidden inputs are not kept.
