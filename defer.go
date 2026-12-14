@@ -251,7 +251,7 @@ func callDeferred(ctx context.Context, recv reflect.Value, name string) (val any
 	}()
 	out := recv.MethodByName(name).Call([]reflect.Value{reflect.ValueOf(&ctx).Elem()})
 	if e := out[1].Interface(); e != nil {
-		return nil, fmt.Errorf("%s: %w", name, e.(error))
+		return nil, fmt.Errorf("%s: %w", name, returnedBy(e.(error), recv, name))
 	}
 	return out[0].Interface(), nil
 }
@@ -260,14 +260,14 @@ func callDeferred(ctx context.Context, recv reflect.Value, name string) (val any
 // .name reads it.
 func fieldOf(v reflect.Value, name string) (any, error) {
 	if v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface {
-		if m := addressable(v).MethodByName(name); m.IsValid() {
-			return callField(m, name)
+		if a := addressable(v); a.MethodByName(name).IsValid() {
+			return callField(a, name)
 		}
 	}
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.Kind() == reflect.Pointer {
-			if m := v.MethodByName(name); m.IsValid() {
-				return callField(m, name)
+			if v.MethodByName(name).IsValid() {
+				return callField(v, name)
 			}
 		}
 		if v.IsNil() {
@@ -275,8 +275,8 @@ func fieldOf(v reflect.Value, name string) (any, error) {
 		}
 		v = v.Elem()
 	}
-	if m := v.MethodByName(name); m.IsValid() {
-		return callField(m, name)
+	if v.MethodByName(name).IsValid() {
+		return callField(v, name)
 	}
 	switch v.Kind() {
 	case reflect.Struct:
@@ -299,7 +299,9 @@ func fieldOf(v reflect.Value, name string) (any, error) {
 	return nil, fmt.Errorf("can't evaluate field %s in type %s", name, v.Type())
 }
 
-func callField(m reflect.Value, name string) (any, error) {
+// callField calls recv's method name, which takes no arguments.
+func callField(recv reflect.Value, name string) (any, error) {
+	m := recv.MethodByName(name)
 	mt := m.Type()
 	if mt.NumIn() != 0 {
 		return nil, fmt.Errorf("%s takes %d arguments", name, mt.NumIn())
@@ -310,7 +312,7 @@ func callField(m reflect.Value, name string) (any, error) {
 		return out[0].Interface(), nil
 	case len(out) == 2 && mt.Out(1) == errType:
 		if e := out[1].Interface(); e != nil {
-			return nil, e.(error)
+			return nil, returnedBy(e.(error), recv, name)
 		}
 		return out[0].Interface(), nil
 	}

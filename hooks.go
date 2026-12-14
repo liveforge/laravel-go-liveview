@@ -152,7 +152,7 @@ func callHook(v reflect.Value, name string, ctx context.Context, r *http.Request
 	}
 	out := m.Call(args)
 	if len(out) == 1 && mt.Out(0) == errorType && !out[0].IsNil() {
-		return out[0].Interface().(error)
+		return returnedBy(out[0].Interface().(error), v, name)
 	}
 	return nil
 }

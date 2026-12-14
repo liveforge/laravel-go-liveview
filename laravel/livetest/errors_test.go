@@ -36,6 +36,12 @@ type toLogin struct{}
 func (toLogin) Error() string                        { return "sign in first" }
 func (toLogin) Respond(r *web.Request) *web.Response { return web.Redirect("/login") }
 
+type Broken struct{}
+
+func (p *Broken) Mount(ctx context.Context, r *http.Request) error {
+	return errors.New("converting NULL to string is unsupported")
+}
+
 type Missing struct{}
 
 func (p *Missing) Mount(ctx context.Context, r *http.Request) error {
@@ -52,6 +58,7 @@ func recordsApp(t *testing.T, debug bool, logs *bytes.Buffer) *laravel.App {
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			livelaravel.Live("/records", &Records{})
 			livelaravel.Live("/missing", &Missing{})
+			livelaravel.Live("/broken", &Broken{})
 		}},
 	})
 	if err != nil {
@@ -70,7 +77,9 @@ func TestErrorsInDebug(t *testing.T) {
 	if n := strings.Count(logs.String(), "disk on fire"); n != 1 {
 		t.Errorf("want the error logged once, by the app's logger; logged %d times:\n%s", n, logs.String())
 	}
-	page.ErrorPage().AssertInternalServerError().AssertSee("disk on fire")
+	// The debug page points to the app's method, not livelaravel's code.
+	page.ErrorPage().AssertInternalServerError().AssertSee("disk on fire").
+		AssertSee("(*Records).Boom").AssertSee("errors_test.go").AssertDontSee("livelaravel/errors.go")
 	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 {
 		t.Errorf("the error page logged the error again:\n%s", logs.String())
 	}
@@ -84,6 +93,9 @@ func TestErrorsInDebug(t *testing.T) {
 	page.Call("Away").AssertRedirect("/login")
 
 	client.Get("/missing").AssertNotFound()
+	client.Get("/broken").AssertInternalServerError().
+		AssertSee("converting NULL to string is unsupported").
+		AssertSee("(*Broken).Mount").AssertSee("errors_test.go").AssertDontSee("livelaravel.go")
 }
 
 func TestErrorsInProduction(t *testing.T) {

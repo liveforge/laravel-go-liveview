@@ -86,9 +86,13 @@ func (e *Engine) serveError(w http.ResponseWriter, r *http.Request) {
 	page := struct {
 		Status int
 		Text   string
+		At     string
 		Causes []string
 		Stack  string
 	}{Status: statusOf(err), Text: err.Error()}
+	if f, ok := Frame(err); ok {
+		page.At = f.File + ":" + strconv.Itoa(f.Line)
+	}
 	prev := page.Text
 	for c := errors.Unwrap(err); c != nil; c = errors.Unwrap(c) {
 		if m := c.Error(); m != prev {
@@ -109,5 +113,5 @@ func (e *Engine) serveError(w http.ResponseWriter, r *http.Request) {
 var errorPage = template.Must(template.New("error").Parse(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{{.Status}} {{.Text}}</title>
 <style>body{margin:0;padding:2rem;font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#111;background:#fff}h1{font-size:1.25rem;margin:0 0 1rem;color:#b91c1c}li{margin:.25rem 0}pre{background:#f4f4f5;padding:1rem;overflow:auto;font:12px/1.5 ui-monospace,monospace}</style>
-</head><body><h1>{{.Text}}</h1>{{with .Causes}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{with .Stack}}<pre>{{.}}</pre>{{end}}</body></html>
+</head><body><h1>{{.Text}}</h1>{{with .At}}<p><code>{{.}}</code></p>{{end}}{{with .Causes}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{with .Stack}}<pre>{{.}}</pre>{{end}}</body></html>
 `))

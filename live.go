@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -700,6 +701,7 @@ func (e *Engine) report(err error) {
 type panicError struct {
 	err   error
 	stack []byte
+	pcs   []uintptr // from the frame that panicked
 }
 
 func (p *panicError) Error() string { return p.err.Error() }
@@ -709,8 +711,30 @@ func (p *panicError) Unwrap() error { return p.err }
 // page (livelaravel's debug page shows it).
 func (p *panicError) PanicStack() []byte { return p.stack }
 
+// Callers is the stack from the frame that panicked, as
+// runtime.Callers fills it.
+func (p *panicError) Callers() []uintptr { return p.pcs }
+
 func recovered(format string, a ...any) error {
-	return &panicError{err: fmt.Errorf(format, a...), stack: panicStack(debug.Stack())}
+	return &panicError{err: fmt.Errorf(format, a...), stack: panicStack(debug.Stack()), pcs: panicCallers()}
+}
+
+// panicCallers is the stack of a deferred call that recovers, from
+// past the deepest runtime.gopanic: the runtime's frames for a fault,
+// such as runtime.sigpanic, then the frame that panicked.
+func panicCallers() []uintptr {
+	pcs := make([]uintptr, 64)
+	pcs = pcs[:runtime.Callers(3, pcs)] // past Callers, panicCallers, recovered
+	at := -1
+	for i, pc := range pcs {
+		if f := runtime.FuncForPC(pc - 1); f != nil && f.Name() == "runtime.gopanic" {
+			at = i + 1
+		}
+	}
+	if at < 0 {
+		return nil
+	}
+	return pcs[at:]
 }
 
 // panicStack is stack from the frame that panicked: the goroutine line,
