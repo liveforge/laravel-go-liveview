@@ -214,7 +214,7 @@ func (cx *trackCtx) slotReads(name string) ([]slotRead, string) {
 		case *parse.TextNode:
 			continue
 		case *parse.ActionNode:
-			if isDeclArg(n) {
+			if isDeclArg(n) || isSlotVar(n) {
 				continue
 			}
 		case *parse.RangeNode:
@@ -255,6 +255,16 @@ func isDeclArg(n *parse.ActionNode) bool {
 	}
 	id, ok := p.Cmds[0].Args[0].(*parse.IdentifierNode)
 	return ok && id.Ident == "lvArg"
+}
+
+// isSlotVar is slotPrelude's {{$v := slotVar $ "v"}}.
+func isSlotVar(n *parse.ActionNode) bool {
+	p := n.Pipe
+	if p == nil || len(p.Decl) != 1 || len(p.Cmds) != 1 || len(p.Cmds[0].Args) != 3 {
+		return false
+	}
+	id, ok := p.Cmds[0].Args[0].(*parse.IdentifierNode)
+	return ok && id.Ident == "slotVar"
 }
 
 func isSlotDot(p *parse.PipeNode) bool {

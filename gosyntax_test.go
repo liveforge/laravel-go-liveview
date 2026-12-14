@@ -1,0 +1,210 @@
+package live
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+type gsRow struct {
+	ID    int
+	Name  string
+	Price float64
+	Tags  []string
+}
+
+func (r gsRow) Label(prefix string) string { return prefix + r.Name }
+
+type gsPage struct {
+	Title  string
+	Mode   string
+	Rows   []gsRow
+	Scores map[string]int
+	Note   *string
+	N      int
+	Open   State[bool]
+}
+
+func (p *gsPage) Template() string { return "gs" }
+func (p *gsPage) Double(n int) int { return 2 * n }
+func (p *gsPage) Bump(context.Context) error {
+	p.N++
+	p.Rows[0].Name = "uno"
+	p.Open.Set(!p.Open.Get())
+	return nil
+}
+func (p *gsPage) Pick(_ context.Context, id int) error {
+	p.Mode = "picked"
+	p.N = id
+	return nil
+}
+
+type GsCard struct {
+	Component
+	Title    string
+	Count    int
+	Children Node
+	Footer   Node
+}
+
+var _ = Register[GsCard]()
+
+func TestTranslateGo(t *testing.T) {
+	root := reflect.TypeOf(gsPage{})
+	funcs := map[string]bool{"route": true, "printf": true, "len": true, "icon": true}
+	for _, c := range []struct{ in, want string }{
+		// The template language is left as it is.
+		{`{{.Title}}{{ .Title }}{{icon "x" ""}}{{eq .A 1}}{{len .Rows}}{{$x := 1}}{{$x}}{{/* a }} */}}`, `{{.Title}}{{ .Title }}{{icon "x" ""}}{{eq .A 1}}{{len .Rows}}{{$x := 1}}{{$x}}{{/* a }} */}}`},
+		{`<a :href=".URL" :x='options "a"' @click="Act(.ID, $x, 'js')">`, `<a :href=".URL" :x='options "a"' @click="Act(.ID, $x, 'js')">`},
+		// Bare names are the data's; lowercase ones are functions.
+		{`{{ Title }}`, `{{$.Title}}`},
+		{`{{- Title -}}`, `{{- $.Title -}}`},
+		{`{{ Mode == "add" && N > 1 || !Open }}`, `{{or (and (eq $.Mode "add") (gt $.N 1)) (not $.Open)}}`},
+		{`{{ a && b && c }}`, `{{and (a) (b) (c)}}`},
+		{`{{ route("posts.show", "post", N) }}`, `{{route "posts.show" "post" $.N}}`},
+		// Function calls, as Go writes them.
+		{`{{ icon("view", "size-4") }}{{ printf("%d/%s", N, Title) }}{{ user() }}{{ user().Name }}`, `{{icon "view" "size-4"}}{{printf "%d/%s" $.N $.Title}}{{user}}{{(user).Name}}`},
+		{`{{ printf("%s", route("a", "id", Double(len(Rows)))) }}`, `{{printf "%s" (route "a" "id" ($.Double (len $.Rows)))}}`},
+		{`{{ for _, r := range Rows }}{{ r.Label(printf("%d:", r.ID)) }}{{ end }}`, `{{range $r := $.Rows}}{{$r.Label (printf "%d:" $r.ID)}}{{ end }}`},
+		{`{{ Double(2) }}`, `{{$.Double 2}}`},
+		{`{{ Double(N + 1) * 2 }}`, `{{lvMul ($.Double (lvAdd $.N 1)) 2}}`},
+		{`{{ -N }}{{ Title + "!" }}{{ N % 3 }}`, `{{lvNeg $.N}}{{lvAdd $.Title "!"}}{{lvMod $.N 3}}`},
+		{`{{ Scores["a"] }}{{ Rows[0].Name }}{{ Title[1:3] }}{{ len(Rows) }}`, `{{index $.Scores "a"}}{{(index $.Rows 0).Name}}{{slice $.Title 1 3}}{{len $.Rows}}`},
+		{`{{ Title | printf("%q") }}`, `{{$.Title | printf "%q"}}`},
+		{`{{ Note != nil ? *Note : "none" }}`, `{{if ne $.Note nil}}{{$.Note}}{{else}}{{"none"}}{{end}}`},
+		{`<b :x='N > 1 ? "big" : "small"'>`, `<b :x='lvIf (gt $.N 1) "big" "small"'>`},
+		// Statements.
+		{`{{ if Mode == "add" }}a{{ else if Open }}b{{ else }}c{{ end }}`, `{{if eq $.Mode "add"}}a{{else if $.Open}}b{{ else }}c{{ end }}`},
+		{`{{ for _, r := range Rows }}{{ r.Name }}{{ r.Label(Title) }}{{ end }}`, `{{range $r := $.Rows}}{{$r.Name}}{{$r.Label $.Title}}{{ end }}`},
+		{`{{ for i := range Rows }}{{ i }}{{ end }}{{ for i := range 3 }}{{ i }}{{ end }}`, `{{range $i, $_ := $.Rows}}{{$i}}{{ end }}{{range $i := 3}}{{$i}}{{ end }}`},
+		{`{{ for k, v := range Scores }}{{ k }}{{ v }}{{ end }}{{ for range Rows }}x{{ end }}`, `{{range $k, $v := $.Scores}}{{$k}}{{$v}}{{ end }}{{range $.Rows}}x{{ end }}`},
+		{`{{ for _, r := range Rows }}<i @click="Pick(r.ID)" :n="r.Name">{{ end }}`, `{{range $r := $.Rows}}<i @click="Pick($r.ID)" :n="$r.Name">{{ end }}`},
+		{`{{ with n := Note }}{{ n }}{{ end }}{{ x := N }}{{ x = x + 1 }}{{ x }}`, `{{with $n := $.Note}}{{$n}}{{ end }}{{$x := $.N}}{{$x = lvAdd $x 1}}{{$x}}`},
+		// A variable the template language declared is read by name too.
+		{`{{range $i, $r := .Rows}}{{ r.Name }}{{end}}`, `{{range $i, $r := .Rows}}{{$r.Name}}{{end}}`},
+		// Scripts and styles are text.
+		{`<script>if (a<b) { x = ":y" }</script><p :t="Title">`, `<script>if (a<b) { x = ":y" }</script><p :t="$.Title">`},
+	} {
+		got, err := translateGo("t.html", c.in, root, funcs)
+		if err != nil {
+			t.Errorf("%s: %v", c.in, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.in, got, c.want)
+		}
+	}
+	for in, want := range map[string]string{
+		"<p>\n{{ func() {} }}":    "t.html:2: {{func() {}}}: a function literal isn't supported in a template",
+		"{{ x = 1 }}":             "t.html:1: {{x = 1}}: x isn't a variable declared with :=",
+		"{{ for i := 0; i < 3 }}": "t.html:1: {{for i := 0; i < 3}}: a template loop is for k, v := range x",
+		"{{ Title | Mode }}":      "Mode isn't a template function",
+	} {
+		_, err := translateGo("t.html", in, root, funcs)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want %s", in, err, want)
+		}
+	}
+}
+
+var gsFiles = fstest.MapFS{
+	"components/gs_card.html": {Data: []byte(`<section><h3>{{ Title }} ({{ Count * 10 }})</h3>{{ Children }}{{ if Footer != nil }}<footer>{{ Footer }}</footer>{{ end }}</section>`)},
+	"gs.html": {Data: []byte(`<script setup>import GsCard from "./components/gs_card"</script>
+<main>
+<h1>{{ Title }}{{ Mode == "" ? "" : " · " + Mode }}</h1>
+<p>{{ Note != nil ? *Note : "no note" }} {{ len(Rows) }} {{ Double(N) + 1 }} {{ Scores["a"] }}</p>
+{{ for i, r := range Rows }}
+  <GsCard :title="r.Name" :count="i + 1">
+    {{ r.Label(Title + ":") }} {{ printf("%.2f", r.Price) }}{{ for _, t := range r.Tags }}#{{ t }}{{ end }}
+    <slot:footer>{{ i % 2 == 0 ? "even" : "odd" }}</slot:footer>
+  </GsCard>
+  <button @click="Pick(r.ID)">{{ r.Name }}</button>
+{{ end }}
+{{ if Open }}<em>open</em>{{ else }}<em>shut</em>{{ end }}
+<button @click="Bump">{{ N }}</button>
+</main>`)},
+}
+
+func TestGoSyntaxRenders(t *testing.T) {
+	e, err := New(Config{Templates: gsFiles})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := &gsPage{Title: "T", Scores: map[string]int{"a": 7},
+		Rows: []gsRow{{ID: 1, Name: "one", Price: 2, Tags: []string{"x", "y"}}, {ID: 2, Name: "two", Price: 3.5}}}
+	s, _ := newSession(e, page)
+	out, err := s.renderRoot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Render()
+	check := func(out string, wants ...string) {
+		t.Helper()
+		got := stripMarkers(out)
+		for _, want := range wants {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %s in\n%s", want, got)
+			}
+		}
+	}
+	check(out,
+		`<h1>T</h1>`,
+		`<p>no note 2 1 7</p>`,
+		`<h3>one (10)</h3>`, `T:one 2.00#x#y`, `<footer>even</footer>`,
+		`<h3>two (20)</h3>`, `T:two 3.50`, `<footer>odd</footer>`,
+		`<button lv-click="Pick" lv-click-args="[2]">two</button>`,
+		`<em>shut</em>`,
+	)
+	// Events update it as they do the template language's (each update is
+	// checked against a full render).
+	for _, ev := range []struct {
+		name string
+		args map[string]any
+	}{{"Bump", nil}, {"Pick", map[string]any{"$args": []any{float64(2)}}}} {
+		if p := s.Event(context.Background(), ev.name, ev.args); p.Error != "" {
+			t.Fatal(p.Error)
+		}
+	}
+	out, err = s.renderRoot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(out, `<h1>T · picked</h1>`, `<h3>uno (10)</h3>`, `<em>open</em>`, `<p>no note 2 5 7</p>`)
+}
+
+func TestGoSyntaxFieldTyposStopTheLoad(t *testing.T) {
+	files := fstest.MapFS{
+		"components/gs_card.html": {Data: []byte(`<section>{{ Titel }}</section>`)},
+	}
+	_, err := New(Config{Templates: files, Dev: true})
+	if err == nil || !strings.Contains(err.Error(), "Titel") || !strings.Contains(err.Error(), "Title") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A component's children and slots read the variables around its tag,
+// in the template language too.
+func TestSlotsReadTheCallersVariables(t *testing.T) {
+	files := fstest.MapFS{
+		"components/gs_card.html": gsFiles["components/gs_card.html"],
+		"gs.html": {Data: []byte(`<script setup>import GsCard from "./components/gs_card"</script><main>` +
+			`{{range $i, $r := .Rows}}<GsCard :title="$r.Name">{{$r.Name}}{{range $t := $r.Tags}}#{{$t}}{{end}}<slot:footer>{{$i}}/{{.ID}}/{{$.Title}}</slot:footer></GsCard>{{end}}</main>`)},
+	}
+	e, err := New(Config{Templates: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &gsPage{Title: "T", Rows: []gsRow{{ID: 5, Name: "one", Tags: []string{"x"}}, {ID: 6, Name: "two"}}})
+	out, err := s.renderRoot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := stripMarkers(out)
+	for _, want := range []string{`<h3>one (0)</h3>one#x<footer>0/5/T</footer>`, `<h3>two (0)</h3>two<footer>1/6/T</footer>`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in\n%s", want, got)
+		}
+	}
+}

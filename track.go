@@ -91,6 +91,8 @@ var pure = map[string]bool{
 	"lvProps": true,
 	// Whether a component with a show State is drawn: its argument's value.
 	"lvShown": true,
+	// Go syntax's operators.
+	"lvAdd": true, "lvSub": true, "lvMul": true, "lvDiv": true, "lvMod": true, "lvNeg": true, "lvIf": true,
 }
 
 // reads walks a part's nodes for what it reads. ok is false when the part
@@ -188,7 +190,7 @@ func (rd *reader) node(n parse.Node, dot bool) {
 	case *parse.IdentifierNode:
 		switch {
 		case pure[n.Ident] || rd.pure[n.Ident] || strings.HasPrefix(n.Ident, "_html_template_"):
-		case n.Ident == "slotDot" || n.Ident == "slotArg":
+		case n.Ident == "slotDot" || n.Ident == "slotArg" || n.Ident == "slotVar":
 			rd.fail("") // a slot's own body, tracked inside
 		case n.Ident == "lvDefer":
 			rd.fail("reads a deferred method")

@@ -80,7 +80,25 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	if fo.context != nil {
 		t = t.Funcs(fo.context(context.Background()))
 	}
-	t = t.Funcs(fo.funcs)
+	t = t.Funcs(fo.funcs).Funcs(goSyntaxFuncs)
+	// The function names, for Go syntax to tell a call from a field.
+	goFuncs := map[string]bool{"dump": true}
+	for _, m := range []map[string]any{builtinFuncs, skipFuncs, partialFuncs, set.funcs(), fo.pure, fo.funcs, goSyntaxFuncs} {
+		for n := range m {
+			goFuncs[n] = true
+		}
+	}
+	if fo.islandAssets != nil {
+		for n := range islandFuncs(fo.islandAssets) {
+			goFuncs[n] = true
+		}
+	}
+	for n := range ctxNames {
+		goFuncs[n] = true
+	}
+	for _, n := range templateBuiltins {
+		goFuncs[n] = true
+	}
 
 	type file struct {
 		name, src, tag string
@@ -291,7 +309,23 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		c := &compiler{file: f.name, comps: files2, pages: pages, islands: islands,
 			route: ctxNames["route"] || fo.funcs["route"] != nil, csrf: ctxNames["csrfToken"] || fo.funcs["csrfToken"] != nil}
-		out, err := c.compile(f.src)
+		var root reflect.Type
+		if f.tag != "" && files2[f.tag] != nil {
+			root = files2[f.tag].ct.typ
+		}
+		src, err := translateGo(f.name, f.src, root, goFuncs)
+		if err != nil {
+			if err := fail(fmt.Errorf("live: %w", err)); err != nil {
+				return nil, nil, nil, nil, err
+			}
+			continue
+		}
+		if f.defs != "" {
+			if f.defs, err = translateGo(f.name, f.defs, nil, goFuncs); err != nil {
+				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+			}
+		}
+		out, err := c.compile(src)
 		out2 := ""
 		if err != nil {
 			if err := fail(fmt.Errorf("live: %s", spellTags(err.Error(), f.names))); err != nil {
@@ -954,6 +988,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		return "", fmt.Errorf("%s:%d: <%s>: no component %q%s", c.file, ln, tag.name, name, hint)
 	}
 	ct := cf.ct
+	// The variables its slots read from around the tag ({{range $r := …}}
+	// <Card>{{$r.Name}}</Card>), which the call hands them.
+	vars := freeVars(children, len(ct.argSlots) > 0)
 
 	// Named slots are <x-slot:name> children; the rest is the default slot.
 	slots := map[string]string{}
@@ -978,7 +1015,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			if err != nil {
 				return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, line(file, childOffset+i), st.name, err)
 			}
-			entry, err := c.argSlotEntry(file, ct, slot, as, st, children[st.end:close], childOffset+st.end, line(file, childOffset+i))
+			entry, err := c.argSlotEntry(file, ct, slot, as, st, children[st.end:close], childOffset+st.end, line(file, childOffset+i), vars)
 			if err != nil {
 				return "", err
 			}
@@ -1016,7 +1053,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		if err != nil {
 			return "", err
 		}
-		slots[slot] = c.define(body)
+		slots[slot] = c.define(body, vars)
 		i = after
 	}
 	if body := def.String(); strings.TrimSpace(body) != "" {
@@ -1029,7 +1066,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		if err != nil {
 			return "", err
 		}
-		slots[""] = c.define(compiled)
+		slots[""] = c.define(compiled, vars)
 	}
 
 	var on []string // "$on:event" "Handler" pairs: events the component emits
@@ -1133,6 +1170,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	}
 	args = append(args, argSlots...)
 	args = append(args, on...)
+	for _, v := range vars {
+		args = append(args, strconv.Quote("$var:"+v), "$"+v)
+	}
 	c.n++
 	site := fmt.Sprintf("%s:%d", c.file, c.n)
 	call := `{{template "x-` + name + `" (xnew $ . "` + name + `" ` + strconv.Quote(site) + ` ` + strings.Join(args, " ") + `)}}`
@@ -1153,7 +1193,7 @@ func cmpOr(a, b string) string {
 // argSlotEntry compiles one <slot:col label="ID" as="$o">…</slot:col>
 // of a slot that takes a value: its content defined as a template that
 // binds the value to as, and its attributes as the row's fields.
-func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as *argSlot, st *tagToken, body string, offset, ln int) (string, error) {
+func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as *argSlot, st *tagToken, body string, offset, ln int, vars []string) (string, error) {
 	name := "$it"
 	var kv []string
 	for _, a := range st.attrs {
@@ -1188,15 +1228,60 @@ func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as 
 	}
 	c.n++
 	tmpl := fmt.Sprintf("slot:%s:%d", c.file, c.n)
-	fmt.Fprintf(&c.slots, "{{define %q}}{{%s := slotArg $}}{{range slotDot $}}%s{{end}}{{end}}", tmpl, name, compiled)
+	fmt.Fprintf(&c.slots, "{{define %q}}{{%s := slotArg $}}%s{{range slotDot $}}%s{{end}}{{end}}", tmpl, name, slotPrelude(vars), compiled)
 	return "(lvSlotEntry " + strconv.Quote(tmpl) + " " + strings.Join(kv, " ") + ")", nil
 }
 
-func (c *compiler) define(body string) string {
+func (c *compiler) define(body string, vars []string) string {
 	c.n++
 	name := fmt.Sprintf("slot:%s:%d", c.file, c.n)
-	fmt.Fprintf(&c.slots, "{{define %q}}{{range slotDot $}}%s{{end}}{{end}}", name, body)
+	fmt.Fprintf(&c.slots, "{{define %q}}%s{{range slotDot $}}%s{{end}}{{end}}", name, slotPrelude(vars), body)
 	return name
+}
+
+// slotPrelude declares in a slot's template the caller's variables it
+// reads, which the tag's call passed (slotVar).
+func slotPrelude(vars []string) string {
+	var b strings.Builder
+	for _, v := range vars {
+		fmt.Fprintf(&b, "{{$%s := slotVar $ %q}}", v, v)
+	}
+	return b.String()
+}
+
+var (
+	slotActions = regexp.MustCompile(`(?s)\{\{.*?\}\}|\s[:@][\w:.-]*=(?:"[^"]*"|'[^']*')`)
+	slotStrings = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`")
+	slotVarUse  = regexp.MustCompile(`\$([A-Za-z_]\w*)`)
+	slotVarDecl = regexp.MustCompile(`\$([A-Za-z_]\w*)\s*(?:,\s*\$([A-Za-z_]\w*)\s*)?:=|\bas=["']\$([A-Za-z_]\w*)`)
+)
+
+// freeVars are the variables a tag's children read but don't declare,
+// in its actions and its tags' :prop and @event values. $it, a value
+// slot's own, is left out where the component has one.
+func freeVars(children string, argSlots bool) []string {
+	declared := map[string]bool{"lvd": true}
+	if argSlots {
+		declared["it"] = true
+	}
+	for _, m := range slotVarDecl.FindAllStringSubmatch(children, -1) {
+		for _, v := range m[1:] {
+			declared[v] = v != "" || declared[v]
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, part := range slotActions.FindAllString(children, -1) {
+		part = slotStrings.ReplaceAllString(part, `""`)
+		for _, m := range slotVarUse.FindAllStringSubmatch(part, -1) {
+			if v := m[1]; !declared[v] && !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // slotClose is where a slot tag's content ends and what follows its

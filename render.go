@@ -124,7 +124,26 @@ func (s *templateSet) funcs() template.FuncMap {
 			if len(f.r.dots) == 0 {
 				return nil, fmt.Errorf("live: a slot rendered outside its component")
 			}
-			return []any{f.r.dots[len(f.r.dots)-1]}, nil
+			dot := f.r.dots[len(f.r.dots)-1]
+			if sc, ok := dot.(slotScope); ok {
+				dot = sc.dot
+			}
+			return []any{dot}, nil
+		},
+		// slotVar is a variable of the caller's that a slot reads.
+		"slotVar": func(root any, name string) (any, error) {
+			f, err := frameOf(root)
+			if err != nil {
+				return nil, err
+			}
+			if len(f.r.dots) > 0 {
+				if sc, ok := f.r.dots[len(f.r.dots)-1].(slotScope); ok {
+					if v, ok := sc.vars[name]; ok {
+						return v, nil
+					}
+				}
+			}
+			return nil, fmt.Errorf("live: a slot reads $%s, which its caller didn't pass", name)
 		},
 		// liveScope is the caller's scope for events in slot contents
 		// that land inside a live component; nil when they don't.
@@ -233,6 +252,33 @@ func (s *templateSet) funcs() template.FuncMap {
 
 // xnew makes the component for one use of its tag: a fresh instance for
 // a stateless component, the session's instance for a live one.
+// slotScope is a caller's dot with the variables its slots read.
+type slotScope struct {
+	dot  any
+	vars map[string]any
+}
+
+// withSlotVars takes the "$var:name" pairs out of a call's arguments,
+// into the dot its slots render with.
+func withSlotVars(dot any, kv []any) (any, []any) {
+	var vars map[string]any
+	rest := kv[:0:0]
+	for i := 0; i+1 < len(kv); i += 2 {
+		if k, _ := kv[i].(string); strings.HasPrefix(k, "$var:") {
+			if vars == nil {
+				vars = map[string]any{}
+			}
+			vars[strings.TrimPrefix(k, "$var:")] = kv[i+1]
+			continue
+		}
+		rest = append(rest, kv[i], kv[i+1])
+	}
+	if vars == nil {
+		return dot, kv
+	}
+	return slotScope{dot: dot, vars: vars}, rest
+}
+
 func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, error) {
 	ct := s.comps[tag]
 	if ct == nil {
@@ -243,6 +289,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		return nil, err
 	}
 	r := f.r
+	dot, kv = withSlotVars(dot, kv)
 	if ct == suspenseCT {
 		return s.suspend(f, root, dot, kv)
 	}
