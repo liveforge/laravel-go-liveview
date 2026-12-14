@@ -66,8 +66,13 @@ func (d *Desk) Add(ctx context.Context) error {
 
 func deskApp(t *testing.T, transport string) *httptest.Server {
 	t.Helper()
-	lv := livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata"), Transport: transport}).
-		Services(func(ctx context.Context) any { return laravel.ServicesOf[*deskServices](ctx) })
+	return deskAppOf(t, livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata"), Transport: transport}))
+}
+
+// deskAppOf boots the desk app around lv, which may have served another.
+func deskAppOf(t *testing.T, lv *livelaravel.Package) *httptest.Server {
+	t.Helper()
+	lv = lv.Services(func(ctx context.Context) any { return laravel.ServicesOf[*deskServices](ctx) })
 	a, err := laravel.New(laravel.Options{
 		Config:   laraveltest.Config(),
 		Env:      config.NewEnv(nil),
@@ -160,6 +165,51 @@ func TestMessagesRunThroughTheRoute(t *testing.T) {
 			}
 			deny.Store(false)
 		})
+	}
+}
+
+// A package that served one app sends the next one's messages through
+// that next app, its session store included, as a test suite booting an
+// app per test does: the page's owner is the same at render and event.
+func TestMessagesRunThroughTheAppThatRenderedThePage(t *testing.T) {
+	deny.Store(false)
+	lv := livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata"), Transport: "http"})
+	for i := range 2 {
+		srv := deskAppOf(t, lv)
+		jar, _ := cookiejar.New(nil)
+		client := &http.Client{Jar: jar}
+		page := get(t, client, srv.URL+"/desks/7")
+		m := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(page)
+		if m == nil {
+			t.Fatalf("app %d page: %s", i, page)
+		}
+		post := func(msg map[string]any) map[string]any {
+			b, _ := jsonOf(msg)
+			req, _ := http.NewRequest("POST", srv.URL+"/_live/s/"+m[1], strings.NewReader(b))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", srv.URL)
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			var out []map[string]any
+			if err := decode(res.Body, &out); err != nil || res.StatusCode != 200 || len(out) == 0 {
+				t.Fatalf("app %d post: %d %v", i, res.StatusCode, err)
+			}
+			return out[len(out)-1]
+		}
+		post(map[string]any{"t": "join", "s": m[1]})
+		for ref := 1; ref <= 2; ref++ {
+			if r := post(map[string]any{"t": "event", "ref": ref, "name": "Add"}); r["t"] == "reload" || r["error"] != nil {
+				t.Fatalf("app %d event %d: %v", i, ref, r)
+			}
+		}
+		if s := get(t, client, srv.URL+"/session"); s != "added 2" {
+			t.Fatalf("app %d session after the events: %q", i, s)
+		}
+		srv.Close()
 	}
 }
 
