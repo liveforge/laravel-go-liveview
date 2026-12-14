@@ -994,6 +994,7 @@
       st.trees = {};
     }
     const changed = [];
+    const prev = new Map(); // id -> its tree before a diff
     for (const e of entries) {
       if (e.html != null) st.trees[e.id] = { html: e.html };
       else if (e.full || full || !e.tree.u) st.trees[e.id] = decode(st, e.tree); // a whole frame: another template
@@ -1001,25 +1002,97 @@
         const old = st.trees[e.id];
         if (!old || !old.d) return false;
         st.trees[e.id] = change(st, old, e.tree);
+        prev.set(e.id, old);
       }
       changed.push(e.id);
     }
     if (held) return true;
-    if (full || changed.includes("c0")) {
+    // A diff that changed only some loop items morphs those items alone,
+    // found by their id: the rest of the instance isn't parsed again.
+    const inPlace = (id) => {
+      const old = prev.get(id);
+      const pairs = old && changedItems(old, st.trees[id]);
+      if (!pairs || !pairs.length || pairs.length > 64) return false;
+      const steps = [];
+      for (const [o, n] of pairs) {
+        const step = itemStep(root, st, o, n);
+        if (!step) return false;
+        steps.push(step);
+      }
+      for (const [el, next] of steps) morph(el, next, root);
+      return true;
+    };
+    if (full) {
       morphChildren(root, frag(treeHTML(st, "c0")), root);
       return true;
+    }
+    if (changed.includes("c0")) {
+      if (!inPlace("c0")) {
+        morphChildren(root, frag(treeHTML(st, "c0")), root);
+        return true;
+      }
     }
     // Parents come first; a parent's morph already brought its children.
     const done = new Set();
     for (const id of changed) {
+      if (id === "c0") continue;
       const el = one(root, '[data-lv-c="' + id + '"]');
       if (!el || done.has(el)) continue;
+      if (inPlace(id)) continue;
       const next = frag(treeHTML(st, id)).firstElementChild;
       if (!next) return false;
       morph(el, next, root);
       for (const c of el.querySelectorAll("[data-lv-c]")) done.add(c);
     }
     return true;
+  }
+
+  // changedItems pairs the loop items a diff changed, old with new, when
+  // nothing else changed; null when something did. change() keeps the
+  // frames it didn't touch, so identity tells.
+  function changedItems(o, n) {
+    if (o === n) return [];
+    if (!o || !n || !o.d || !n.d || o.t !== n.t || o.d.length !== n.d.length) return null;
+    const out = [];
+    for (let i = 0; i < n.d.length; i++) {
+      const a = o.d[i], b = n.d[i];
+      if (a === b) continue;
+      if (a && b && a.c && b.c) {
+        if (a.c.length !== b.c.length) return null;
+        for (let j = 0; j < b.c.length; j++) {
+          if (a.c[j] === b.c[j]) continue;
+          const sub = changedItems(a.c[j], b.c[j]);
+          if (sub) out.push(...sub);
+          else out.push([a.c[j], b.c[j]]);
+        }
+      } else if (a && b && a.d && b.d) {
+        const sub = changedItems(a, b);
+        if (!sub) return null;
+        out.push(...sub);
+      } else return null;
+    }
+    return out;
+  }
+
+  // itemStep is the element an item drew and the one it draws now, when
+  // the item is one element with an id, alone in the document, and the
+  // text around it is the same; else null.
+  function itemStep(root, st, o, n) {
+    const oh = nodeHTML(st, o), nh = nodeHTML(st, n);
+    const a = oh.indexOf("<"), b = nh.indexOf("<");
+    if (a < 0 || b < 0 || oh.slice(0, a) !== nh.slice(0, b) || oh.slice(oh.lastIndexOf(">") + 1) !== nh.slice(nh.lastIndexOf(">") + 1)) return null;
+    const m = /^<[\w-]+[^>]*?\sid="([^"]+)"/.exec(oh.slice(a));
+    const f = frag(nh);
+    const next = f.firstElementChild;
+    if (!m || !next || f.childElementCount !== 1 || next.id !== m[1].replace(/&#34;/g, '"').replace(/&amp;/g, "&")) return null;
+    if (document.querySelectorAll("#" + CSS.escape(next.id)).length !== 1) return null;
+    const el = one(root, "#" + CSS.escape(next.id));
+    if (!el || el.tagName !== next.tagName) return null;
+    return [el, next];
+  }
+
+  function nodeHTML(st, n) {
+    return treeHTML(st, null, n);
   }
 
   function decode(st, v) {
@@ -1148,7 +1221,7 @@
     return out;
   }
 
-  function treeHTML(st, id) {
+  function treeHTML(st, id, node) {
     const parts = [];
     const write = (n) => {
       if (typeof n === "string") parts.push(n);
@@ -1167,7 +1240,7 @@
         parts.push(n.s[n.d.length]);
       }
     };
-    const t = st.trees[id];
+    const t = node || st.trees[id];
     if (!t) throw new Error("live: unknown instance " + id);
     write(t);
     return parts.join("");

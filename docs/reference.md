@@ -1718,7 +1718,9 @@ These are measured on a 1,000-row table where one cell changes.
 
 ## Browser and reconnects
 
-- The browser morphs only the components whose trees changed. Don't
+- The browser morphs only the components whose trees changed. When a
+  patch changes only some items of a loop, and each item is one element
+  with an `id`, the browser morphs those elements alone. Don't
   change the DOM inside a live page from other JavaScript, except under an
   element marked `lv-ignore`.
 - When the socket drops, the client joins again with backoff. The server
