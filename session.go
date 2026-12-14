@@ -199,12 +199,21 @@ func (s *Session) wrap(html string) string {
 	return `<div data-lv-root data-lv-session="` + s.id + `"` + tr + `>` + html + `</div>`
 }
 
-// Push queues a client command from inside an event handler.
-func Push(ctx context.Context, cmd Command) {
+// Push queues browser commands from inside an event handler; they run
+// before the patch. Package js builds them: Push(ctx, js.Show("#m")).
+func Push(ctx context.Context, cmds ...JS) {
 	if s, ok := ctx.Value(sessionKey{}).(*Session); ok {
-		s.js = append(s.js, cmd)
+		for _, c := range cmds {
+			s.js = append(s.js, c.JS()...)
+		}
 	}
 }
+
+// JS is what Push sends: a Command, or a js.Cmd from package js.
+type JS interface{ JS() []Command }
+
+// JS makes a Command a JS.
+func (c Command) JS() []Command { return []Command{c} }
 
 // Event runs the page's handler name with args, renders the page again
 // and returns what changed. Calls run one at a time.

@@ -38,18 +38,31 @@ var (
 	}()
 )
 
-// suspenseTags spell the built-in's tags and slots as the compiler
-// reads them: <Suspense> is <x-suspense>, <slot:name> is <x-slot:name>.
-var suspenseTags = regexp.MustCompile(`<(/?)(Suspense\b|slot:)`)
+// suspenseTags spell the built-ins' tags as the compiler reads them:
+// <Suspense> is <x-suspense>, <slot:name> is <x-slot:name>; <Teleport>
+// and <FocusTrap> are elements the browser script runs.
+var suspenseTags = regexp.MustCompile(`<(/?)(Suspense\b|Teleport\b|FocusTrap\b|slot:)`)
+
+var builtinTags = map[string]string{"Suspense": "x-suspense", "Teleport": "lv-teleport", "FocusTrap": "lv-focus-trap", "slot:": "x-slot:"}
 
 func expandSuspense(src string) string {
 	return suspenseTags.ReplaceAllStringFunc(src, func(m string) string {
 		sm := suspenseTags.FindStringSubmatch(m)
-		if sm[2] == "slot:" {
-			return "<" + sm[1] + "x-slot:"
-		}
-		return "<" + sm[1] + "x-suspense"
+		return "<" + sm[1] + builtinTags[sm[2]]
 	})
+}
+
+var teleportTag = regexp.MustCompile(`<Teleport\b[^>]*>`)
+var teleportTo = regexp.MustCompile(`\bto\s*=\s*("[^"]+"|'[^']+')`)
+
+// checkBuiltins finds a <Teleport> without a target.
+func checkBuiltins(file, src string) error {
+	for _, loc := range teleportTag.FindAllStringIndex(src, -1) {
+		if !teleportTo.MatchString(src[loc[0]:loc[1]]) {
+			return fmt.Errorf("%s:%d: <Teleport> needs a target: <Teleport to=\"body\">", file, 1+strings.Count(src[:loc[0]], "\n"))
+		}
+	}
+	return nil
 }
 
 // fallbackDelay is how long a fallback stays invisible: content that

@@ -36,11 +36,17 @@ var domEvents = map[string]bool{
 	"mouseenter": true, "mouseleave": true,
 }
 
-var jsOps = map[string]string{
-	"show": "show", "hide": "hide", "toggle": "toggle", "focus": "focus",
-	"addClass": "add_class", "removeClass": "remove_class",
-	"dispatch": "dispatch", "navigate": "navigate",
-	"text": "text", "set": "set_attr",
+// jsOps are the template's js.* commands: the op, and the arguments
+// they take: "t" a target selector, "t?" an optional transition after
+// it, "a" one more string, "aa" two more. The names match package js's,
+// lowercased.
+var jsOps = map[string]struct{ op, args string }{
+	"show": {"show", "t?"}, "hide": {"hide", "t?"}, "toggle": {"toggle", "t?"},
+	"focus": {"focus", "t"}, "focusFirst": {"focus_first", "t"},
+	"addClass": {"add_class", "ta"}, "removeClass": {"remove_class", "ta"}, "toggleClass": {"toggle_class", "ta"},
+	"dispatch": {"dispatch", "ta"}, "text": {"text", "ta"},
+	"set": {"set_attr", "taa"}, "setAttr": {"set_attr", "taa"}, "removeAttr": {"remove_attr", "ta"}, "toggleAttr": {"toggle_attr", "ta"},
+	"navigate": {"navigate", "a"}, "patch": {"patch", "a"},
 }
 
 var keyMods = map[string]bool{
@@ -284,12 +290,13 @@ func parseJS(s string) (Command, error) {
 	if err != nil {
 		return Command{}, err
 	}
-	op, ok := jsOps[name]
+	spec, ok := jsOps[name]
 	if !ok {
 		names := make([]string, 0, len(jsOps))
 		for n := range jsOps {
 			names = append(names, n)
 		}
+		sort.Strings(names)
 		return Command{}, fmt.Errorf("no command js.%s%s", name, didYouMean(name, names))
 	}
 	var args []string
@@ -301,18 +308,24 @@ func parseJS(s string) (Command, error) {
 		}
 		args = append(args, v)
 	}
-	cmd := Command{Op: op}
+	cmd := Command{Op: spec.op}
 	switch {
-	case op == "navigate" && len(args) == 1:
-		cmd.Arg = args[0]
-	case (op == "add_class" || op == "remove_class" || op == "dispatch" || op == "text") && len(args) == 2:
-		cmd.Target, cmd.Arg = args[0], args[1]
-	case op == "set_attr" && len(args) == 3:
-		cmd.Target, cmd.Arg = args[0], []string{args[1], args[2]}
-	case len(args) == 1 && op != "navigate" && op != "add_class" && op != "remove_class" && op != "dispatch" && op != "text" && op != "set_attr":
+	case spec.args == "t?" && (len(args) == 1 || len(args) == 2):
 		cmd.Target = args[0]
+		if len(args) == 2 {
+			cmd.Arg = args[1] // the transition
+		}
+	case spec.args == "t" && len(args) == 1:
+		cmd.Target = args[0]
+	case spec.args == "a" && len(args) == 1:
+		cmd.Arg = args[0]
+	case spec.args == "ta" && len(args) == 2:
+		cmd.Target, cmd.Arg = args[0], args[1]
+	case spec.args == "taa" && len(args) == 3:
+		cmd.Target, cmd.Arg = args[0], []string{args[1], args[2]}
 	default:
-		return Command{}, fmt.Errorf("js.%s: wrong number of arguments", name)
+		want := map[string]string{"t?": "a selector, and a transition if you like", "t": "a selector", "a": "a URL", "ta": "a selector and a value", "taa": "a selector, a name and a value"}[spec.args]
+		return Command{}, fmt.Errorf("js.%s takes %s", name, want)
 	}
 	return cmd, nil
 }

@@ -345,6 +345,33 @@ type Col struct {
 - A lone `Slot[T]` field is a slot of its own name, written once.
   `Given` reports whether the caller wrote it.
 
+### Teleport and FocusTrap
+
+Both are built in, like `<Suspense>`. `<Teleport to="body">` moves its
+children to the end of the element `to` names, out of any parent's
+`overflow` or `z-index`; `<FocusTrap>` keeps Tab inside its children
+while they show:
+
+```html
+{{if .Editing}}
+<Teleport to="body">
+  <FocusTrap>
+    <div role="dialog" class="modal" @click.outside="Close" @window:keydown.escape="Close">
+      <input bind:value="Name">
+      <button @click="Save">Save</button>
+    </div>
+  </FocusTrap>
+</Teleport>
+{{end}}
+```
+
+- Events, `bind:` and forms inside a teleport go to the component that
+  wrote them, as if in place; patches reach it there.
+- A `<FocusTrap>` focuses its `[autofocus]` element, or its first
+  focusable one, when it shows, and gives focus back when it goes.
+- `<Teleport>` without `to` is a load-time error. Before the browser
+  script runs, the children show in place.
+
 ### Beside the struct
 
 Put each template beside the Go file that declares its struct, in any
@@ -1009,19 +1036,48 @@ Other editors can run `live lsp` as an HTML language server.
 - Events: `click`, `dblclick`, `submit`, `change`, `input`, `keydown`,
   `keyup`, `focus`, `blur`, `mouseenter`, `mouseleave`. `lv:click` is an
   alias of `@click`.
-- Client commands: `js.show`, `js.hide`, `js.toggle`, `js.focus` (each
-  takes a selector), `js.addClass` / `js.removeClass` (a selector and a
-  class), `js.dispatch` (a selector and an event), `js.navigate` (a URL),
-  `js.text` (a selector and text) and `js.set` (a selector, an attribute
-  and its value). They change the page at once; the server's patch then
-  sets it as the server has it.
+- Client commands: `js.show`, `js.hide`, `js.toggle` (a selector, and a
+  [transition](#element-transitions) name if you like), `js.focus`,
+  `js.focusFirst` (a selector), `js.addClass` / `js.removeClass` /
+  `js.toggleClass` (a selector and a class), `js.setAttr` (or `js.set`; a
+  selector, an attribute and its value), `js.removeAttr` /
+  `js.toggleAttr` (a selector and an attribute), `js.dispatch` (a
+  selector and an event), `js.text` (a selector and text), `js.navigate`
+  and `js.patch` (a URL). They change the page at once; the server's
+  patch then sets it as the server has it.
   You can chain several, then a handler:
   `@click="js.hide('#menu'); Save"`.
-- `live.Push(ctx, live.Command{...})` runs the same commands from a handler.
-  `live.PushPatch(ctx, url)` and `live.PushNavigate(ctx, url)` move like an
-  `lv-navigate` link (see [Navigation](#navigation)).
+- From a handler, package `js` has the same commands, typed:
+
+  ```go
+  live.Push(ctx, js.Show("#modal").Transition("fade"), js.Focus("#name"))
+  ```
+
+  `js.Navigate(url)` and `js.Patch(url)` move like an `lv-navigate` link
+  (see [Navigation](#navigation)), as `live.PushNavigate` and
+  `live.PushPatch` do. A `js.Cmd` also marshals inside a
+  [`live.Send`](#sending-to-browser-code) message. `live.Command` still works.
 - While an event is in flight, its element has `aria-busy="true"`,
   `data-loading` and the `lv-busy` class.
+
+### Element transitions
+
+`lv-enter="fade"` plays the `fade` transition when a patch adds the
+element; `lv-leave="fade"` plays it before a patch removes it. The
+classes are the ones [page transitions](#page-transitions) use:
+
+```html
+<li id="row-{{.ID}}" lv-enter="fade" lv-leave="fade">{{.Name}}</li>
+
+<style>
+  .fade-enter-active, .fade-leave-active { transition: opacity .3s }
+  .fade-enter-from, .fade-leave-to { opacity: 0 }
+</style>
+```
+
+- The first paint plays no enter transition; patches do.
+- `js.show('#m', 'fade')` and `js.Show("#m").Transition("fade")` play
+  the same classes.
 
 ### Loading states
 

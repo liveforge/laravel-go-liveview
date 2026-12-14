@@ -11,14 +11,19 @@ var domEvents = []string{"click", "dblclick", "submit", "change", "input", "keyd
 var eventMods = []string{"outside", "prevent", "stop", "self", "once", "debounce.300ms", "throttle.300ms", "enter", "escape", "space", "tab", "up", "down", "left", "right", "delete", "backspace"}
 
 var jsCommands = []struct{ name, snippet, doc string }{
-	{"js.show", "js.show('$1')", "Show the elements matching a selector."},
+	{"js.show", "js.show('$1')", "Show the elements matching a selector; a second argument names a transition."},
 	{"js.hide", "js.hide('$1')", "Hide the elements matching a selector."},
 	{"js.toggle", "js.toggle('$1')", "Toggle the elements matching a selector."},
 	{"js.focus", "js.focus('$1')", "Focus the element matching a selector."},
 	{"js.addClass", "js.addClass('$1', '$2')", "Add a class to the elements matching a selector."},
 	{"js.removeClass", "js.removeClass('$1', '$2')", "Remove a class from the elements matching a selector."},
 	{"js.dispatch", "js.dispatch('$1', '$2')", "Dispatch a DOM event on the elements matching a selector."},
+	{"js.toggleClass", "js.toggleClass('$1', '$2')", "Toggle a class on the elements matching a selector."},
+	{"js.removeAttr", "js.removeAttr('$1', '$2')", "Remove an attribute from the elements matching a selector."},
+	{"js.toggleAttr", "js.toggleAttr('$1', '$2')", "Toggle an attribute on the elements matching a selector."},
+	{"js.focusFirst", "js.focusFirst('$1')", "Focus the first focusable element inside a selector."},
 	{"js.navigate", "js.navigate('$1')", "Go to a URL."},
+	{"js.patch", "js.patch('$1')", "Change the address on the same page; Params runs again."},
 	{"js.text", "js.text('$1', '$2')", "Set the text of the elements matching a selector, before the server answers."},
 	{"js.set", "js.set('$1', '$2', '$3')", "Set an attribute on the elements matching a selector, before the server answers."},
 }

@@ -178,6 +178,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
+		if err := checkBuiltins(p, text); err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+		}
 		text = expandSuspense(text)
 		if script != nil && script.setupSrc != "" {
 			// Read for the load-time checks; the module imports it.
@@ -245,6 +248,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			continue
 		}
 		text, _, names, err := extractScripts(p, "", string(src), r)
+		if err == nil {
+			err = checkBuiltins(p, text)
+		}
 		text = expandSuspense(text)
 		if err != nil && copies[p] {
 			broken[pageName(p)] = fmt.Errorf("live: %w", err) // said when used as a page

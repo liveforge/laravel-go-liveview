@@ -84,6 +84,13 @@
       return msg.ref;
     };
     root.lvSend = send;
+    // The page's delegated listeners, added to each <Teleport> outlet too.
+    root.lvListeners = [];
+    const listen = (t, fn) => {
+      root.addEventListener(t, fn);
+      root.lvListeners.push([t, fn]);
+      for (const o of outlets) if (o.lvRoot === root) o.addEventListener(t, fn);
+    };
     root.lvJoined = () => joined;
     root.lvIslands = new Map();
     root.lvSetups = new Map();
@@ -95,6 +102,8 @@
     root.lvObs.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
     root.lvTrees = { statics: {}, strs: {}, trees: {}, streams: {} };
     roots.push(root);
+    teleport(root);
+    trapFocus(root);
     mountIslands(root);
     mountSetups(root);
 
@@ -149,6 +158,8 @@
       const changed = root.lvObs.takeRecords();
       syncBinds(root);
       settle(root, msg.ref);
+      teleport(root);
+      trapFocus(root);
       mountIslands(root);
       releaseParked();
       updateSetups(root, changed);
@@ -291,9 +302,9 @@
 
     // bind:value / bind:checked: write the field back as the user types.
     for (const domType of ["input", "change"]) {
-      root.addEventListener(domType, (ev) => {
+      listen(domType, (ev) => {
         const el = ev.target.closest("[lv-bind]");
-        if (!el || !root.contains(el)) return;
+        if (!el || !owns(root, el)) return;
         const mods = (el.getAttribute("lv-bind-mods") || "").split(" ").filter(Boolean);
         const onChange = mods.includes("lazy") || el.type === "checkbox" || el.type === "radio" || el.tagName === "SELECT";
         if ((domType === "change") !== onChange) return;
@@ -323,9 +334,9 @@
     // bind:file: each file the user picks uploads as they pick it, its
     // progress on the field's lv-progress elements; the reply is a patch.
     root.lvUploading = new Map(); // field -> uploads running
-    root.addEventListener("change", async (ev) => {
+    listen("change", async (ev) => {
       const el = ev.target.closest("[lv-upload]");
-      if (!el || !root.contains(el) || !el.files || !el.files.length) return;
+      if (!el || !owns(root, el) || !el.files || !el.files.length) return;
       const field = el.getAttribute("lv-upload");
       const files = [...el.files];
       el.value = "";
@@ -352,7 +363,7 @@
     const validateTimers = new WeakMap();
     const validate = (ev, on) => {
       const form = ev.target.form;
-      if (!form || !root.contains(form) || !ev.target.name) return;
+      if (!form || !owns(root, form) || !ev.target.name) return;
       const mode = form.getAttribute("validate");
       const handler = form.getAttribute("lv-submit");
       if (!handler || (mode !== on && !(mode === "input" && on === "blur"))) return;
@@ -362,8 +373,8 @@
       clearTimeout(validateTimers.get(form));
       validateTimers.set(form, setTimeout(go, 300));
     };
-    root.addEventListener("focusout", (ev) => validate(ev, "blur"));
-    root.addEventListener("input", (ev) => validate(ev, "input"));
+    listen("focusout", (ev) => validate(ev, "blur"));
+    listen("input", (ev) => validate(ev, "input"));
 
     const busy = new Map(); // ref -> element
     root.lvBusy = busy;
@@ -421,9 +432,9 @@
       }
     };
     for (const [domType, type] of Object.entries(EVENTS)) {
-      root.addEventListener(domType, (ev) => {
+      listen(domType, (ev) => {
         const el = ev.target.closest("[lv-" + type + "]");
-        if (!el || !root.contains(el)) return;
+        if (!el || !owns(root, el)) return;
         // mouseover/out fire for children too; act on entering and leaving el only
         if ((domType === "mouseover" || domType === "mouseout") && el.contains(ev.relatedTarget)) return;
         root.lvFire(el, type, ev);
@@ -439,14 +450,14 @@
     for (const t of types) {
       target.addEventListener(t, (ev) => {
         for (const root of roots) {
-          for (const el of root.querySelectorAll("[lv-" + where + "-" + t + "]")) root.lvFire && root.lvFire(el, where + "-" + t, ev);
+          for (const el of all(root, "[lv-" + where + "-" + t + "]")) root.lvFire && root.lvFire(el, where + "-" + t, ev);
         }
       }, { passive: t === "scroll" });
     }
   }
   document.addEventListener("click", (ev) => {
     for (const root of roots) {
-      for (const el of root.querySelectorAll("[lv-click-outside]")) {
+      for (const el of all(root, "[lv-click-outside]")) {
         // A click inside, or on what the click removed, isn't outside.
         if (el.contains(ev.target) || !ev.target.isConnected) continue;
         root.lvFire && root.lvFire(el, "click-outside", null);
@@ -467,14 +478,14 @@
       if (seen[edge] === e.target) continue;
       seen[edge] = e.target;
       viewportSeen.set(container, seen);
-      const root = container.closest("[data-lv-root]");
+      const root = rootOf(container);
       if (root && root.lvFire) root.lvFire(container, "viewport-" + edge, null);
     }
   }) : null;
   function watchViewports(root) {
     if (!viewportIO) return;
     for (const edge of ["bottom", "top"]) {
-      for (const c of root.querySelectorAll("[lv-viewport-" + edge + "]")) {
+      for (const c of all(root, "[lv-viewport-" + edge + "]")) {
         const child = edge === "bottom" ? c.lastElementChild : c.firstElementChild;
         if (!child || child.lvViewport) continue;
         child.lvViewport = { container: c, edge };
@@ -504,7 +515,7 @@
   // field's lv-progress elements: a <progress>'s value, else a --lv-progress
   // style property and data-progress.
   function progress(root, field, share) {
-    for (const el of root.querySelectorAll("[lv-progress]")) {
+    for (const el of all(root, "[lv-progress]")) {
       if (el.getAttribute("lv-progress") !== field) continue;
       const pct = share === null ? null : Math.round(share * 100);
       if (el.tagName === "PROGRESS") {
@@ -525,7 +536,7 @@
   // syncBinds sets bound fields to the server's value, except the one
   // the user is typing in.
   function syncBinds(root) {
-    for (const el of root.querySelectorAll("[lv-bind]")) {
+    for (const el of all(root, "[lv-bind]")) {
       if (el === document.activeElement && el.type !== "checkbox" && el.type !== "radio") continue;
       const v = el.getAttribute("lv-bind-value");
       if (el.type === "checkbox") el.checked = v === "true";
@@ -559,7 +570,7 @@
     const running = new Set();
     for (const el of root.lvBusy.values()) for (const n of (el.lvEvents || new Map()).values()) running.add(n);
     for (const f of (root.lvUploading || new Map()).keys()) running.add(f);
-    for (const el of root.querySelectorAll("[lv-loading]")) {
+    for (const el of all(root, "[lv-loading]")) {
       const names = el.getAttribute("lv-loading").split(/[\s,]+/).filter(Boolean);
       const on = names.length ? names.some((n) => running.has(n)) : running.size > 0;
       if (el.lvLoading === on) continue;
@@ -587,14 +598,14 @@
   const fieldKey = (n) => n.replace(/\[([^\]]*)\]/g, ".$1").replace(/^\./, "");
   function markInvalid(root, errors) {
     const failing = new Set(Object.keys(errors).map(fieldKey));
-    for (const el of root.querySelectorAll("[data-lv-invalid]")) {
+    for (const el of all(root, "[data-lv-invalid]")) {
       if (!failing.has(fieldKey(el.name))) {
         el.removeAttribute("aria-invalid");
         el.removeAttribute("data-lv-invalid");
       }
     }
     for (const name of failing) {
-      for (const el of root.querySelectorAll("[name]")) {
+      for (const el of all(root, "[name]")) {
         if (fieldKey(el.name) !== name) continue;
         el.setAttribute("aria-invalid", "true");
         el.setAttribute("data-lv-invalid", "");
@@ -794,7 +805,7 @@
     // Parents come first; a parent's morph already brought its children.
     const done = new Set();
     for (const id of changed) {
-      const el = root.querySelector('[data-lv-c="' + id + '"]');
+      const el = one(root, '[data-lv-c="' + id + '"]');
       if (!el || done.has(el)) continue;
       const next = frag(treeHTML(st, id)).firstElementChild;
       if (!next) return false;
@@ -1050,14 +1061,14 @@
   function mountIslands(root) {
     const gone = [];
     for (const [el, inst] of root.lvIslands) {
-      if (!root.contains(el)) {
+      if (!owns(root, el)) {
         root.lvIslands.delete(el);
         if (inst.pending) inst.gone = true;
         else gone.push({ name: el.getAttribute("data-lv-island"), el, inst });
       }
     }
     const count = {};
-    for (const el of root.querySelectorAll("[data-lv-island]")) {
+    for (const el of all(root, "[data-lv-island]")) {
       const name = el.getAttribute("data-lv-island");
       count[name] = (count[name] || 0) + 1;
       if (root.lvIslands.has(el)) continue;
@@ -1101,12 +1112,12 @@
   function mountSetups(root) {
     if (!root.lvSetups) return;
     for (const [el, inst] of root.lvSetups) {
-      if (root.contains(el)) continue;
+      if (owns(root, el)) continue;
       inst.gone = true;
       root.lvSetups.delete(el);
       call(inst, "destroy");
     }
-    for (const el of root.querySelectorAll("[data-lv-setup]")) {
+    for (const el of all(root, "[data-lv-setup]")) {
       if (root.lvSetups.has(el)) continue;
       const tag = el.getAttribute("data-lv-setup");
       const load = loaders.get(tag);
@@ -1171,7 +1182,7 @@
     }
     for (const el of hit) {
       const inst = root.lvSetups.get(el);
-      if (!inst || !inst.ready || !root.contains(el)) continue;
+      if (!inst || !inst.ready || !owns(root, el)) continue;
       const props = parse(el, "data-lv-props");
       for (const k of Object.keys(inst.props)) if (!(k in props)) delete inst.props[k];
       Object.assign(inst.props, props);
@@ -1251,11 +1262,69 @@
     return t.content;
   }
 
+  // <Teleport to="body">: the server writes <lv-teleport to="body">; its
+  // children move to an outlet at the end of the target, where patches
+  // keep them (morph sends them there) and the page's listeners hear them.
+  const outlets = new Set();
+  function teleport(root) {
+    for (const o of [...outlets]) {
+      if (o.lvSource.isConnected && o.lvRoot.isConnected) continue;
+      outlets.delete(o);
+      o.remove();
+    }
+    for (const el of all(root, "lv-teleport")) {
+      if (el.lvOutlet) continue;
+      const to = el.getAttribute("to");
+      const target = document.querySelector(to);
+      if (!target) {
+        console.error("live: <Teleport to=\"" + to + "\">: no element matches");
+        continue;
+      }
+      const o = document.createElement("div");
+      o.setAttribute("data-lv-teleported", "");
+      o.style.display = "contents";
+      o.lvSource = el;
+      o.lvRoot = root;
+      el.lvOutlet = o;
+      o.append(...el.childNodes);
+      target.appendChild(o);
+      outlets.add(o);
+      for (const [t, fn] of root.lvListeners || []) o.addEventListener(t, fn);
+    }
+  }
+  // owns, all and one are contains and querySelector(All) over a live
+  // root and what it teleported.
+  function owns(root, el) {
+    if (root.contains(el)) return true;
+    for (const o of outlets) if (o.lvRoot === root && o.contains(el)) return true;
+    return false;
+  }
+  function all(root, sel) {
+    const found = [...root.querySelectorAll(sel)];
+    for (const o of outlets) if (o.lvRoot === root) found.push(...o.querySelectorAll(sel));
+    return found;
+  }
+  function one(root, sel) {
+    const el = root.querySelector(sel);
+    if (el) return el;
+    for (const o of outlets) {
+      const f = o.lvRoot === root && o.querySelector(sel);
+      if (f) return f;
+    }
+    return null;
+  }
+  function rootOf(el) {
+    const o = el.closest("[data-lv-teleported]");
+    return o && o.lvRoot ? o.lvRoot : el.closest("[data-lv-root]");
+  }
+
   // scope is the live component an element's events go to: the nearest
   // data-lv-c, or the caller's scope on slot contents; "" is the page.
   function scope(root, el) {
-    const s = el.closest("[lv-scope],[data-lv-c]");
-    if (!s || !root.contains(s)) return "";
+    const sel = "[lv-scope],[data-lv-c],[data-lv-teleported]";
+    let s = el.closest(sel);
+    while (s && s.lvSource) s = s.lvSource.closest(sel); // teleported: scoped where it was written
+    if (!s || !owns(root, s)) return "";
     return s.hasAttribute("lv-scope") ? s.getAttribute("lv-scope") : s.getAttribute("data-lv-c");
   }
 
@@ -1263,10 +1332,10 @@
   // sending component, or the whole root) and to Live.on's listeners.
   function heard(root, cmd) {
     const { name, data } = cmd.arg || {};
-    const within = cmd.target ? root.querySelector(cmd.target) : root;
+    const within = cmd.target ? one(root, cmd.target) : root;
     if (within && root.lvSetups) {
       for (const inst of root.lvSetups.values()) {
-        if (!inst.ready || inst.gone || !within.contains(inst.el)) continue;
+        if (!inst.ready || inst.gone || !(within === root ? owns(root, inst.el) : within.contains(inst.el))) continue;
         for (const fn of inst.heard.get(name) || []) {
           try { fn(data); } catch (e) { scriptError(root, inst.el.getAttribute("data-lv-setup") + " on(" + JSON.stringify(name) + ")", e); }
         }
@@ -1277,19 +1346,117 @@
     }
   }
 
+  // show shows or hides el, playing transition name if given.
+  function show(el, on, name) {
+    if (!name) return void (el.hidden = !on);
+    if (on) {
+      el.hidden = false;
+      play(el, name, "enter");
+    } else play(el, name, "leave", () => { el.hidden = true; });
+  }
+
+  // play plays CSS transition name on el, Vue's way: name-enter-from
+  // and name-enter-active, then name-enter-to for the transition's length
+  // (name-leave-* on the way out); done runs at the end.
+  function play(el, name, phase, done) {
+    const c = (s) => name + "-" + phase + "-" + s;
+    const on = [c("from"), c("active")];
+    el.lvTx = on;
+    el.classList.add(...on);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.classList.remove(c("from"));
+      el.classList.add(c("to"));
+      el.lvTx = [c("active"), c("to")];
+      const cs = getComputedStyle(el);
+      const ms = (v) => Math.max(0, ...v.split(",").map((x) => (parseFloat(x) || 0) * (x.trim().endsWith("ms") ? 1 : 1000)));
+      const total = Math.max(ms(cs.transitionDuration) + ms(cs.transitionDelay), ms(cs.animationDuration) + ms(cs.animationDelay));
+      setTimeout(() => {
+        el.classList.remove(c("active"), c("to"));
+        el.lvTx = null;
+        if (done) done();
+      }, total);
+    }));
+  }
+
+  // lv-enter="fade": an element a patch adds plays fade's enter
+  // transition; lv-leave="fade": one a patch removes plays its leave
+  // transition first.
+  function entered(node) {
+    if (node.nodeType !== 1) return;
+    const els = node.matches("[lv-enter]") ? [node] : [];
+    els.push(...node.querySelectorAll("[lv-enter]"));
+    for (const el of els) play(el, el.getAttribute("lv-enter"), "enter");
+  }
+  function leave(parent, node) {
+    if (node.nodeType === 1 && node.hasAttribute("lv-leave")) {
+      if (node.lvLeaving) return;
+      node.lvLeaving = true;
+      return play(node, node.getAttribute("lv-leave"), "leave", () => node.remove());
+    }
+    parent.removeChild(node);
+  }
+
+  // <FocusTrap>: while it is on the page, Tab stays inside it. It
+  // focuses its first focusable element (or [autofocus]) when it shows,
+  // and gives focus back to where it was when it goes.
+  const traps = [];
+  const FOCUSABLE = "a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex='-1']),[contenteditable=true]";
+  function focusables(el) {
+    return [...el.querySelectorAll(FOCUSABLE)].filter((f) => !f.closest("[hidden]") && f.getClientRects().length);
+  }
+  function trapFocus(root) {
+    for (let i = traps.length - 1; i >= 0; i--) {
+      const t = traps[i];
+      if (t.el.isConnected) continue;
+      traps.splice(i, 1);
+      if (t.back && t.back.isConnected && i === traps.length) t.back.focus();
+    }
+    for (const el of all(root, "lv-focus-trap")) {
+      if (traps.some((t) => t.el === el)) continue;
+      el.style.display = "contents";
+      traps.push({ el, back: document.activeElement });
+      const first = el.querySelector("[autofocus]") || focusables(el)[0];
+      if (first) first.focus();
+    }
+  }
+  document.addEventListener("keydown", (ev) => {
+    const t = traps[traps.length - 1];
+    if (ev.key !== "Tab" || !t || !t.el.isConnected) return;
+    const fs = focusables(t.el);
+    if (!fs.length) return ev.preventDefault();
+    const i = fs.indexOf(document.activeElement);
+    if (ev.shiftKey && i <= 0) {
+      ev.preventDefault();
+      fs[fs.length - 1].focus();
+    } else if (!ev.shiftKey && (i === -1 || i === fs.length - 1)) {
+      ev.preventDefault();
+      fs[0].focus();
+    }
+  });
+  document.addEventListener("focusin", (ev) => {
+    const t = traps[traps.length - 1];
+    if (!t || !t.el.isConnected || t.el.contains(ev.target)) return;
+    const f = focusables(t.el)[0];
+    if (f) f.focus();
+  });
+
   function run(root, cmd) {
     if (cmd.op === "event") return heard(root, cmd);
-    const targets = cmd.target ? root.querySelectorAll(cmd.target) : [root];
+    const targets = cmd.target ? all(root, cmd.target) : [root];
     for (const el of targets) {
       switch (cmd.op) {
-        case "show": el.hidden = false; break;
-        case "hide": el.hidden = true; break;
-        case "toggle": el.hidden = !el.hidden; break;
+        case "show": show(el, true, cmd.arg); break;
+        case "hide": show(el, false, cmd.arg); break;
+        case "toggle": show(el, el.hidden, cmd.arg); break;
         case "focus": el.focus(); break;
+        case "focus_first": { const f = focusables(el)[0]; if (f) f.focus(); break; }
         case "add_class": el.classList.add(cmd.arg); break;
         case "remove_class": el.classList.remove(cmd.arg); break;
+        case "toggle_class": el.classList.toggle(cmd.arg); break;
         case "text": el.textContent = cmd.arg; break;
         case "set_attr": el.setAttribute(cmd.arg[0], cmd.arg[1]); break;
+        case "remove_attr": el.removeAttribute(cmd.arg); break;
+        case "toggle_attr": el.toggleAttribute(cmd.arg); break;
         case "dispatch": el.dispatchEvent(new CustomEvent(cmd.arg, { bubbles: true })); break;
         case "navigate": location.assign(cmd.arg); return;
         case "patch": go(cmd.arg, {}); return;
@@ -1611,9 +1778,11 @@
   // place where it can so focus, selection and listeners survive.
   function morphChildren(from, to, root) {
     const keyed = new Map();
-    for (const c of from.children) if (c.id) keyed.set(c.id, c);
+    for (const c of from.children) if (c.id && !c.lvLeaving) keyed.set(c.id, c);
     let cur = from.firstChild;
+    const live = () => { while (cur && cur.lvLeaving) cur = cur.nextSibling; };
     for (const want of Array.from(to.childNodes)) {
+      live();
       let match = null;
       if (want.nodeType === 1 && want.id && keyed.has(want.id)) match = keyed.get(want.id);
       else if (cur && same(cur, want)) match = cur;
@@ -1623,13 +1792,18 @@
         cur = match.nextSibling;
       } else {
         from.insertBefore(want, cur);
+        if (root.lvTrees) entered(want); // a patch, not a page visit
       }
     }
     while (cur) {
       const next = cur.nextSibling;
+      if (cur.lvLeaving) {
+        cur = next;
+        continue;
+      }
       // What scripts added to <body> (a dialog an island teleported there)
       // stays: its owner removes it when it unmounts.
-      if (!(from === document.body && root.lvBody && !root.lvBody.has(cur))) from.removeChild(cur);
+      if (!(from === document.body && root.lvBody && !root.lvBody.has(cur))) leave(from, cur);
       cur = next;
     }
   }
@@ -1652,6 +1826,11 @@
       return;
     }
     if (from === root.lvKeep) return; // a live root the layout keeps
+    if (from.lvOutlet) {
+      // <Teleport>: the children live in the outlet.
+      for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+      return morphChildren(from.lvOutlet, to, root);
+    }
     const island = root.lvIslands.get(from);
     const server = from.lvServerAttrs; // a script's or island's root: what the server last sent
     if (from.hasAttribute("lv-ignore") && !island && !server) return;
@@ -1665,6 +1844,7 @@
       for (const a of Array.from(from.attributes)) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
       for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
     }
+    if (from.lvTx) from.classList.add(...from.lvTx); // a transition playing
     // An island owns its children: it hears new props, nothing more. So
     // does a script's root marked lv-ignore.
     if (from.hasAttribute("lv-ignore")) {
