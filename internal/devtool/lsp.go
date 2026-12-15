@@ -254,9 +254,17 @@ func (s *lsp) publish(uri, text string) {
 		ds = append(ds, s.diagnoseImports(uri, text)...)
 		ds = append(ds, s.diagnoseSetup(uri, text)...)
 		ds = append(ds, s.diagnoseRanges(uri, text)...)
+		errs, warns := s.diagnoseComponentEvents(text)
+		ds = append(ds, errs...)
 		for _, d := range append(ds, s.diagnoseFields(uri, text)...) {
 			diags = append(diags, map[string]any{
 				"range": rng{offsetPos(text, d.at), offsetPos(text, d.to)}, "severity": 1,
+				"source": "live", "message": d.msg,
+			})
+		}
+		for _, d := range warns {
+			diags = append(diags, map[string]any{
+				"range": rng{offsetPos(text, d.at), offsetPos(text, d.to)}, "severity": 2,
 				"source": "live", "message": d.msg,
 			})
 		}
@@ -510,6 +518,12 @@ func (s *lsp) hover(p docPos) any {
 		}
 	}
 	if text := s.docs[p.TextDocument.URI]; text != "" {
+		if c, e, at, to := s.componentEventAt(text, posOffset(text, p.Position)); e != nil {
+			return map[string]any{
+				"contents": map[string]any{"kind": "markdown", "value": emitHover(c, e)},
+				"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+			}
+		}
 		if c, slot, row, attr, at, to := s.slotAttrAt(text, posOffset(text, p.Position)); row != nil {
 			return map[string]any{
 				"contents": map[string]any{"kind": "markdown", "value": slotHover(c, slot, row, attr)},
@@ -582,6 +596,10 @@ func (s *lsp) definition(p docPos) any {
 		return map[string]any{"uri": pathURI(m.File), "range": rng{pos, pos}}
 	}
 	if text := s.docs[p.TextDocument.URI]; text != "" {
+		if _, e, _, _ := s.componentEventAt(text, posOffset(text, p.Position)); e != nil {
+			pos := position{e.Line - 1, e.Col - 1}
+			return map[string]any{"uri": pathURI(e.File), "range": rng{pos, pos}}
+		}
 		if _, _, _, attr, _, _ := s.slotAttrAt(text, posOffset(text, p.Position)); attr != nil {
 			pos := position{attr.Line - 1, attr.Col - 1}
 			return map[string]any{"uri": pathURI(attr.File), "range": rng{pos, pos}}
