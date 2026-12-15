@@ -12,7 +12,7 @@ import (
 )
 
 // Usage is the command line Run accepts.
-const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] | init | install [--dry-run] [--version v] | doctor | version [go args]"
+const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [liveui@version] | init | install [--dry-run] [--version v] | doctor | add <component>... [--dry-run] [--force] [--list] | version [go args]"
 
 // ErrUsage is returned for an unknown command.
 var ErrUsage = errors.New("usage: " + Usage)
@@ -78,6 +78,8 @@ func Run(cmd string, args []string) error {
 		return goCommand(ov, root, cmd, args)
 	case "doctor":
 		return doctor(root, os.Stdout)
+	case "add":
+		return add(root, args, os.Stdout)
 	case "init":
 		out, err := quiet(root, directEnv(), "go", "list", "-m", "-f", "{{.Version}}", modPath)
 		if err != nil || strings.TrimSpace(out) == "" {

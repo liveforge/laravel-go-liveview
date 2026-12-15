@@ -44,7 +44,7 @@ func doctor(root string, w io.Writer) error {
 		ok("go.mod: %s and %s/laravel %s", modPath, modPath, want)
 	}
 
-	switch ref, has := npmRef(root); {
+	switch ref, has := npmRef(root, "laravel-go-liveview"); {
 	case !has:
 		bad("package.json lacks laravel-go-liveview → live install")
 	case ref != gitRef(want):
@@ -65,6 +65,40 @@ func doctor(root string, w io.Writer) error {
 		bad("the live command is %s, go.mod has %s → laravel live:upgrade %s", cli, want, want)
 	default:
 		ok("the live command is %s", cli)
+	}
+
+	// Component kits: the Go module and the npm package at one version,
+	// and what live add copied.
+	for _, k := range kitsOf(root) {
+		kv := required(root, k)
+		if kv != "" {
+			d := npmKitDir(root, k)
+			name := ""
+			if d != "" {
+				name = kitNPM(d).name
+			}
+			switch ref, has := npmRef(root, name); {
+			case name == "":
+				ok("%s %s (go.mod; no npm package installed, so no scripts or styles from it)", k, kv)
+			case !has:
+				ok("%s %s", k, kv)
+			case ref != gitRef(kv):
+				bad("package.json: %s at %s, go.mod has %s at %s → laravel live:upgrade %s@%s", name, ref, k, kv, kitTagName(k), kv)
+			default:
+				ok("%s %s, and %s at %s", k, kv, name, ref)
+			}
+		}
+		for _, c := range copiedPackages(root) {
+			if c.mod != k || internalPkg(c.rel) {
+				continue
+			}
+			rel, _ := filepath.Rel(root, c.dir)
+			if kv != "" && kitChanged(root, k, c.rel, c.version, kv) {
+				fmt.Fprintf(w, "  • %s: copied from %s %s at %s; the kit has changed it by %s (live add %s --force --dry-run shows how)\n", rel, k, c.rel, c.version, kv, c.rel)
+			} else {
+				fmt.Fprintf(w, "  • %s: copied from %s %s at %s\n", rel, k, c.rel, c.version)
+			}
+		}
 	}
 
 	// The setup, by a dry run of live install's steps.
@@ -93,8 +127,8 @@ func doctor(root string, w io.Writer) error {
 	return finish()
 }
 
-// npmRef is the git ref package.json installs laravel-go-liveview at.
-func npmRef(root string) (ref string, has bool) {
+// npmRef is the git ref package.json installs the package name at.
+func npmRef(root, name string) (ref string, has bool) {
 	b, err := os.ReadFile(filepath.Join(root, "package.json"))
 	if err != nil {
 		return "", false
@@ -103,9 +137,9 @@ func npmRef(root string) (ref string, has bool) {
 	if json.Unmarshal(b, &pkg) != nil {
 		return "", false
 	}
-	spec, has := pkg.DevDependencies["laravel-go-liveview"]
+	spec, has := pkg.DevDependencies[name]
 	if !has {
-		spec, has = pkg.Dependencies["laravel-go-liveview"]
+		spec, has = pkg.Dependencies[name]
 	}
 	if i := strings.LastIndexByte(spec, '#'); i >= 0 {
 		return spec[i+1:], has

@@ -241,7 +241,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.PageError = pageError
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, addCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -504,7 +504,7 @@ type upgradeCommand struct{}
 func (upgradeCommand) Name() string { return "live:upgrade" }
 
 func (upgradeCommand) Description() string {
-	return "Upgrade every liveview dependency (Go modules, npm package, live command) to one version, then run live:init"
+	return "Upgrade every liveview dependency (Go modules, npm package, live command) to one version, with component kits such as liveui (liveui@version pins one), then run live:init"
 }
 
 func (upgradeCommand) Arguments() []laravel.Argument {
@@ -543,6 +543,20 @@ func (installCommand) Description() string {
 
 func (installCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("install", append([]string{}, c.Args...))
+}
+
+// addCommand is laravel live:add: copies a component kit's components
+// into the app, to change as its own.
+type addCommand struct{}
+
+func (addCommand) Name() string { return "live:add" }
+
+func (addCommand) Description() string {
+	return "Copy components from a kit (liveui by default) into the app: live:add dialog menu, --list, --dry-run, --force"
+}
+
+func (addCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("add", c.Args)
 }
 
 // doctorCommand is laravel live:doctor: the setup checked, nothing
