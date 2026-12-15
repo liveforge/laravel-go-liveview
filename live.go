@@ -432,6 +432,9 @@ var builtinFuncs = template.FuncMap{
 	"stream":   streamItems,
 	"lvStream": lvStream,
 	"lvBroken": func(msg string) (string, error) { return "", errors.New(msg) },
+	"lvBind":   lvBind,
+	"lvClass":  lvClass,
+	"lvSpread": lvSpread,
 }
 
 // dict makes a map of names and values, to pass several to a

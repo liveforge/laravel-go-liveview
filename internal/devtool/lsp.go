@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"github.com/paulmanoni/laravel-go-liveview/internal/tmplcheck"
 	"io"
 	"net/url"
 	"os"
@@ -142,14 +143,15 @@ func (s *lsp) handle(method string, params json.RawMessage) (any, error) {
 		s.root = moduleOf(uriPath(p.RootURI))
 		return map[string]any{
 			"capabilities": map[string]any{
-				"textDocumentSync":      1, // full
-				"completionProvider":    map[string]any{"triggerCharacters": []string{"<", "-", " ", ":", "@", "\"", "'", ".", "(", "/"}},
-				"hoverProvider":         true,
-				"definitionProvider":    true,
-				"codeActionProvider":    true,
-				"renameProvider":        true,
-				"inlayHintProvider":     true,
-				"signatureHelpProvider": map[string]any{"triggerCharacters": []string{"(", ","}},
+				"textDocumentSync":           1, // full
+				"completionProvider":         map[string]any{"triggerCharacters": []string{"<", "-", " ", ":", "@", "\"", "'", ".", "(", "/"}},
+				"hoverProvider":              true,
+				"definitionProvider":         true,
+				"codeActionProvider":         true,
+				"renameProvider":             true,
+				"inlayHintProvider":          true,
+				"signatureHelpProvider":      map[string]any{"triggerCharacters": []string{"(", ","}},
+				"documentFormattingProvider": true,
 			},
 			"serverInfo": map[string]any{"name": "live"},
 		}, nil
@@ -217,6 +219,12 @@ func (s *lsp) handle(method string, params json.RawMessage) (any, error) {
 		var p renameParams
 		json.Unmarshal(params, &p)
 		return s.rename(p)
+	case "textDocument/formatting":
+		var p struct {
+			TextDocument struct{ URI string } `json:"textDocument"`
+		}
+		json.Unmarshal(params, &p)
+		return s.format(p.TextDocument.URI), nil
 	}
 	if strings.HasPrefix(method, "$/") {
 		return nil, nil
@@ -266,6 +274,12 @@ func (s *lsp) publish(uri, text string) {
 			diags = append(diags, map[string]any{
 				"range": rng{offsetPos(text, d.at), offsetPos(text, d.to)}, "severity": 2,
 				"source": "live", "message": d.msg,
+			})
+		}
+		for _, p := range tmplcheck.PaddedStrings(text) {
+			diags = append(diags, map[string]any{
+				"range": rng{offsetPos(text, p.At), offsetPos(text, p.To)}, "severity": 2,
+				"source": "live", "message": p.Message(),
 			})
 		}
 	}

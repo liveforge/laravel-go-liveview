@@ -197,6 +197,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
+		if fo.dev {
+			warnPadded(p, string(src))
+		}
 		text, script, names, err := extractScripts(p, tag, string(src), r)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
@@ -245,6 +248,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		// Go syntax first: injectRoot moves the root tag's attributes into
 		// a template-language action, where it would no longer be read.
 		goSrc, err := translateGo(f.name, f.src, cf.ct.typ, goFuncs, fo.dev)
+		if err == nil {
+			goSrc, err = bindAttrs(f.name, goSrc)
+		}
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
@@ -274,6 +280,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		src, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return nil, nil, nil, nil, err
+		}
+		if fo.dev {
+			warnPadded(p, string(src))
 		}
 		// Beside Go files, a page is the template of one of their
 		// structs (counter.html of Counter); another .html there is not
@@ -324,6 +333,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		src, err := f.src, error(nil)
 		if !translated[f.name] {
 			src, err = translateGo(f.name, f.src, root, goFuncs, fo.dev)
+			if err == nil {
+				src, err = bindAttrs(f.name, src)
+			}
 		}
 		if err != nil {
 			if err := fail(fmt.Errorf("live: %w", err)); err != nil {
@@ -332,7 +344,10 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			continue
 		}
 		if f.defs != "" {
-			if f.defs, err = translateGo(f.name, f.defs, nil, goFuncs, fo.dev); err != nil {
+			if f.defs, err = translateGo(f.name, f.defs, nil, goFuncs, fo.dev); err == nil {
+				f.defs, err = bindAttrs(f.name, f.defs)
+			}
+			if err != nil {
 				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 			}
 		}

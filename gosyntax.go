@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -55,7 +56,7 @@ var templateBuiltins = []string{"and", "or", "not", "len", "index", "slice", "pr
 // is the type of the template's data (a component's struct), or nil when
 // it isn't known (a page's); funcs are the template functions.
 func translateGo(file, src string, root reflect.Type, funcs map[string]bool, strict bool) (string, error) {
-	if !strings.Contains(src, "{{") && !strings.ContainsAny(src, ":@") {
+	if !strings.Contains(src, "{{") && !strings.ContainsAny(src, ":@") && !strings.Contains(src, "v-bind") {
 		return src, nil
 	}
 	g := &goSyntax{file: file, src: src, funcs: funcs, strict: strict, scopes: []goScope{{vars: map[string]reflect.Type{}, root: root}}}
@@ -210,6 +211,9 @@ func (g *goSyntax) tag(i int) (int, string, error) {
 			if err != nil {
 				return 0, "", err
 			}
+			if (strings.HasPrefix(attr, ":") || attr == "v-bind") && strings.IndexByte(out, q) >= 0 && !strings.Contains(out, "{{") {
+				out = rawStrings(out)
+			}
 			g.out.WriteByte(q)
 			g.out.WriteString(out)
 			g.out.WriteByte(q)
@@ -267,7 +271,11 @@ func (g *goSyntax) attr(at int, name, val string) (string, error) {
 		return b.String(), nil
 	}
 	switch {
-	case strings.HasPrefix(name, ":") && !strings.HasPrefix(name, "::"):
+	case strings.HasPrefix(name, ":") && !strings.HasPrefix(name, "::") || name == "v-bind":
+		// In a "…" value, 'text' is a string, as in a Vue template.
+		if goVal := singleQuoted(val); goVal != val && g.isGo(goVal) {
+			val = goVal
+		}
 		if !g.isGo(val) {
 			return val, nil
 		}
@@ -643,8 +651,17 @@ func (g *goSyntax) isGo(s string) bool {
 	if spacedSelector(s) {
 		return false
 	}
-	_, err := parser.ParseExpr(s)
+	_, err := parser.ParseExpr(mapLiteral(s))
 	return err == nil
+}
+
+// mapLiteral reads a bare {k: v, …} as Go's map[string]any{…}: a
+// template's map literal, as :class takes.
+func mapLiteral(s string) string {
+	if t := strings.TrimSpace(s); strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}") {
+		return "map[string]any" + t
+	}
+	return s
 }
 
 // spacedSelector says s has a .Name after a space, outside quotes: the
@@ -739,7 +756,7 @@ func (g *goSyntax) exprString(at int, s string, arg bool) (string, error) {
 		}
 		return s, nil
 	}
-	e, err := parser.ParseExpr(s)
+	e, err := parser.ParseExpr(mapLiteral(s))
 	if err != nil {
 		return "", g.errorf(at, "%s: %v", s, err)
 	}
@@ -859,8 +876,33 @@ func (g *goSyntax) expr(e ast.Expr) (string, bool, error) {
 		return "", false, fmt.Errorf("the %s operator isn't supported in a template", e.Op)
 	case *ast.BinaryExpr:
 		return g.binary(e)
+	case *ast.CompositeLit:
+		if m, ok := e.Type.(*ast.MapType); ok && types.ExprString(m) == "map[string]any" {
+			return g.mapLit(e)
+		}
 	}
 	return "", false, fmt.Errorf("%s isn't supported in a template; compute it in Go, in a method", nodeKind(e))
+}
+
+// mapLit translates {k: v, …} into dict k v ….
+func (g *goSyntax) mapLit(e *ast.CompositeLit) (string, bool, error) {
+	parts := []string{"dict"}
+	for _, el := range e.Elts {
+		kv, ok := el.(*ast.KeyValueExpr)
+		if !ok {
+			return "", false, fmt.Errorf("a map literal holds key: value pairs")
+		}
+		k, err := g.operand(kv.Key)
+		if err != nil {
+			return "", false, err
+		}
+		v, err := g.operand(kv.Value)
+		if err != nil {
+			return "", false, err
+		}
+		parts = append(parts, k, v)
+	}
+	return strings.Join(parts, " "), false, nil
 }
 
 func nodeKind(e ast.Expr) string {
@@ -1238,4 +1280,66 @@ func lvIf(c, a, b any) any {
 var goSyntaxFuncs = map[string]any{
 	"lvAdd": lvArith("+"), "lvSub": lvArith("-"), "lvMul": lvArith("*"), "lvDiv": lvArith("/"), "lvMod": lvArith("%"),
 	"lvNeg": lvNeg, "lvIf": lvIf,
+}
+
+// singleQuoted turns the 'text' strings of a Go expression into "text":
+// a :prop value in double quotes can't hold a double-quoted string.
+func singleQuoted(s string) string {
+	if !strings.Contains(s, "'") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '"', '`':
+			end := strings.IndexByte(s[i+1:], c)
+			if end < 0 {
+				return s
+			}
+			b.WriteString(s[i : i+end+2])
+			i += end + 1
+		case '\'':
+			end := strings.IndexByte(s[i+1:], '\'')
+			if end < 0 {
+				return s
+			}
+			b.WriteString(strconv.Quote(s[i+1 : i+1+end]))
+			i += end + 1
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// rawStrings writes the "…" strings of a template expression as `…`,
+// so it fits in a double-quoted attribute.
+func rawStrings(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '"' {
+			b.WriteByte(s[i])
+			continue
+		}
+		j := i + 1
+		for j < len(s) && s[j] != '"' {
+			if s[j] == '\\' {
+				j++
+			}
+			j++
+		}
+		if j >= len(s) {
+			b.WriteString(s[i:])
+			break
+		}
+		v, err := strconv.Unquote(s[i : j+1])
+		if err != nil || strings.ContainsAny(v, "`\r") {
+			b.WriteString(s[i : j+1])
+		} else {
+			b.WriteString("`" + v + "`")
+		}
+		i = j
+	}
+	return b.String()
 }
