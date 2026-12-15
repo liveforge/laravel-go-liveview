@@ -192,6 +192,14 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - An invalid form doesn't reach the handler. `{{error "name"}}` is the
   field's first message, `{{(errors).Messages "name"}}` all of them, and
   the inputs of failing names get `aria-invalid`.
+- A component reads them too: a field component calls `error(Name)` in
+  its template, so `<Input name="email">` shows its own error with no
+  prop passed (`error(Name, "bag")` for a named form's errors).
+- A field edited after it failed looks fixed at once: the client drops
+  its `aria-invalid`, marks it `data-lv-edited` (style on that) and hides
+  the `role="alert"` element its `aria-describedby` names, until a reply
+  names the field again. A submit that comes back with errors moves the
+  focus to the form's first invalid field, unless the user is in one.
 - Fields bind by their `json` name, as `r.Validate` binds them; a value
   that doesn't convert (`abc` for a number) fails its field.
 - In a go.laravel.com app the framework's validator runs, so messages,

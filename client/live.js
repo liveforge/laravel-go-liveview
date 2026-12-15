@@ -96,6 +96,7 @@
     root.lvSetups = new Map();
     root.lvPatches = new Map(); // ref -> how the address changes once its reply is applied
     root.lvWaiters = new Map(); // ref -> the resolve of a live.call
+    root.lvSubmits = new Map(); // ref -> the form a submit sent
     // Records what a patch changes, for the onUpdate of the instances
     // around it; read synchronously, so the callback has nothing to do.
     root.lvObs = new MutationObserver(() => {});
@@ -208,7 +209,11 @@
       if (msg.v) root.lvV = msg.v;
       if (!ok && msg.t !== "render") send({ t: "resync" });
       if (msg.url && how) addressed(msg.url, how);
+      edited(root);
       if (msg.errors || msg.valid) markInvalid(root, msg.errors || {});
+      const submitted = root.lvSubmits.get(msg.ref);
+      root.lvSubmits.delete(msg.ref);
+      if (submitted && msg.errors && Object.keys(msg.errors).length) focusInvalid(submitted);
       const waiter = root.lvWaiters.get(msg.ref);
       if (waiter) {
         root.lvWaiters.delete(msg.ref);
@@ -469,6 +474,15 @@
     };
     listen("focusout", (ev) => validate(ev, "blur"));
     listen("input", (ev) => validate(ev, "input"));
+    // A field the server marked invalid looks fixed as soon as it is
+    // edited: its aria-invalid and its error (a role="alert" element its
+    // aria-describedby names) go until a reply names it again.
+    listen("input", (ev) => {
+      const el = ev.target;
+      if (!el.name || el.getAttribute("aria-invalid") !== "true" || !owns(root, el)) return;
+      el.setAttribute("data-lv-edited", "");
+      edited(root);
+    });
 
     // <form lv-action="orders.store"> posts to its route as the browser
     // would, asking for JSON: a 422's errors, or the success, go to the
@@ -485,7 +499,11 @@
       form.setAttribute("aria-busy", "true");
       const name = form.getAttribute("lv-action");
       const then = form.getAttribute("lv-success") || "";
-      const done = (args) => send({ t: "event", c: scope(root, form), name: "$action", args: Object.assign({ name, then }, args) });
+      const done = (args) => {
+        const msg = { t: "event", c: scope(root, form), name: "$action", args: Object.assign({ name, then }, args) };
+        send(msg);
+        root.lvSubmits.set(msg.ref, form);
+      };
       try {
         const res = await fetch(form.action, {
           method,
@@ -549,6 +567,7 @@
         const msg = { t: "event", c: scope(root, el), name, args };
         send(msg);
         busy.set(msg.ref, el);
+        if (type === "submit") root.lvSubmits.set(msg.ref, el);
         el.lvEvents = (el.lvEvents || new Map()).set(msg.ref, name);
         el.setAttribute("aria-busy", "true");
         el.setAttribute("data-loading", "");
@@ -775,6 +794,14 @@
   const fieldKey = (n) => n.replace(/\[([^\]]*)\]/g, ".$1").replace(/^\./, "");
   function markInvalid(root, errors) {
     const failing = new Set(Object.keys(errors).map(fieldKey));
+    for (const el of all(root, "[data-lv-edited]")) {
+      if (!failing.has(fieldKey(el.name))) continue;
+      el.removeAttribute("data-lv-edited");
+      for (const note of notes(el)) if (note.hasAttribute("data-lv-hidden")) {
+        note.hidden = false;
+        note.removeAttribute("data-lv-hidden");
+      }
+    }
     for (const el of all(root, "[data-lv-invalid]")) {
       if (!failing.has(fieldKey(el.name))) {
         el.removeAttribute("aria-invalid");
@@ -788,6 +815,34 @@
         el.setAttribute("data-lv-invalid", "");
       }
     }
+  }
+
+  // The error messages a field's aria-describedby names.
+  function notes(el) {
+    const ids = (el.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+    return ids.map((id) => document.getElementById(id)).filter((n) => n && n.getAttribute("role") === "alert");
+  }
+
+  // edited keeps the fields edited since the server marked them invalid
+  // looking fixed, after a patch has drawn them again.
+  function edited(root) {
+    for (const el of all(root, "[data-lv-edited]")) {
+      el.removeAttribute("aria-invalid");
+      for (const note of notes(el)) {
+        note.hidden = true;
+        note.setAttribute("data-lv-hidden", "");
+      }
+    }
+  }
+
+  // focusInvalid moves to a submitted form's first invalid field, unless
+  // the user is already in one.
+  function focusInvalid(form) {
+    if (!form.isConnected) return;
+    const at = document.activeElement;
+    if (at && form.contains(at) && at.getAttribute("aria-invalid") === "true") return;
+    const el = form.querySelector('[aria-invalid="true"]:not([disabled])');
+    if (el) el.focus();
   }
 
   function formArgs(form) {
