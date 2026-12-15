@@ -26,6 +26,7 @@ type compInfo struct {
 	Props     []propInfo
 	Slots     []string            // "" is the default slot (Children)
 	Rows      map[string]*rowSlot // a repeated slot's rows, by slot name
+	Events    []emitInfo          // what its methods live.Emit, by name
 	base      string              // an embedded struct's name, if that makes it a component
 	imports   map[string]string   // the file's imports, by name
 }
@@ -91,6 +92,7 @@ func index(root string) map[string]*compInfo {
 		}
 	}
 	rowSlots(root, out)
+	componentEvents(out)
 	return out
 }
 
