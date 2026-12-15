@@ -229,7 +229,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	}
 	// Find each component's root element first: call sites check extra
 	// attributes against it.
-	translated := map[string]bool{}
+	translated := map[string]reflect.Type{} // a component file translated, against its struct
 	for i, f := range files {
 		cf := files2[f.tag]
 		if b := cf.ct.base; b != nil {
@@ -254,7 +254,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
-		translated[f.name] = true
+		translated[f.name] = cf.ct.typ
 		src, root, err := injectRoot(f.name, goSrc, cf.ct.live, setup, setup != "" && f.script.hasSetup)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
@@ -331,7 +331,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			root = files2[f.tag].ct.typ
 		}
 		src, err := f.src, error(nil)
-		if !translated[f.name] {
+		// A co-located component's file is read again as a page: its
+		// text here is the file's own, so it is translated again, read
+		// against the component's struct.
+		if f.copy && root == nil {
+			root = translated[f.name]
+		}
+		if translated[f.name] == nil || f.copy {
 			src, err = translateGo(f.name, f.src, root, goFuncs, fo.dev)
 			if err == nil {
 				src, err = bindAttrs(f.name, src)

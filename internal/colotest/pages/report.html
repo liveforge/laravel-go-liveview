@@ -1,0 +1,8 @@
+<script setup>
+  import EmptyState from "@/internal/colotest/components/empty_state"
+</script>
+<section class="report" :class='{"wide": Wide}'>
+  <h1>{{ Heading }}</h1>
+  {{ if Note != "" }}<p class="note">{{ Note }}</p>{{ end }}
+  <EmptyState :message="Heading + ' is empty'" />
+</section>
