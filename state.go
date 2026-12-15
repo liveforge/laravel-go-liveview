@@ -72,6 +72,22 @@ func (s *State[T]) Set(v T) {
 // MarshalJSON is the value's JSON, as a component script's props see it.
 func (s State[T]) MarshalJSON() ([]byte, error) { return json.Marshal(s.Get()) }
 
+// UnmarshalJSON sets the value, so a plain attribute passed to a State
+// prop (value="week") becomes the component's own.
+func (s *State[T]) UnmarshalJSON(b []byte) error {
+	var v T
+	if err := json.Unmarshal(b, &v); err != nil {
+		// An attribute is text: "3" for a State[int] converts as a prop would.
+		var str string
+		if json.Unmarshal(b, &str) != nil {
+			return err
+		}
+		return s.setAny(str)
+	}
+	s.Set(v)
+	return nil
+}
+
 func (s State[T]) String() string { return fmt.Sprint(s.Get()) }
 
 func (s State[T]) stateValue() any { return s.Get() }

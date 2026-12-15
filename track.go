@@ -45,6 +45,8 @@ type partInfo struct {
 	parent int // for an item: its range's part; -1 for a block
 }
 
+var htmlType = reflect.TypeFor[template.HTML]()
+
 var parts = struct {
 	sync.RWMutex
 	list  []partInfo
@@ -596,8 +598,15 @@ func hashValue(h *maphash.Hash, v reflect.Value, depth int, seen map[uintptr]boo
 		u64(math.Float64bits(real(c)))
 		u64(math.Float64bits(imag(c)))
 	case reflect.String:
-		u64(uint64(v.Len()))
-		h.WriteString(v.String())
+		str := v.String()
+		// Rendered HTML (a slot) holds its parts' markers: the same part is
+		// a keep marker where the browser holds it and a dependency marker
+		// in a full render, by the same hash. Read both as one.
+		if v.Type() == htmlType && strings.Contains(str, mKeep) {
+			str = strings.ReplaceAll(str, mKeep, mDep)
+		}
+		u64(uint64(len(str)))
+		h.WriteString(str)
 	case reflect.Slice, reflect.Array:
 		if v.Kind() == reflect.Slice && v.IsNil() {
 			h.WriteByte(0)
