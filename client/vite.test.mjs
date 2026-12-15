@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import live, { islandName, islandMap, findIslands, islandsModule, findComponents, componentModule, goPackage, kitName, findKits } from "./vite.js";
+import live, { islandName, islandMap, findIslands, islandsModule, findComponents, componentModule, goPackage, kitName, findKits, isScript } from "./vite.js";
 
 let failed = 0;
 const check = (ok, what) => {
@@ -122,6 +122,7 @@ fs.rmSync(root, { recursive: true });
 
 {
   check(goPackage("github.com/liveforge/liveui/dialog") && !goPackage("lodash") && !goPackage("./x") && !goPackage("@scope/x"), "Go package paths");
+  check(isScript("/c/x.html?live-script&lang.js") && isScript("/@fs/k/x.html?import&v=1a&live-script&lang.js") && !isScript("/c/x.html?import") && !isScript("/c/x.html?live-scripts"), "a component's script, with Vite's query before the marker");
   check(kitName("github.com/liveforge/liveui") === "liveui" && kitName("example.com/UI_Kit/v2") === "ui-kit", "kit names as the server spells them");
 
   // A kit npm installed: its components' tags carry its name, and a

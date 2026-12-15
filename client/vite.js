@@ -106,6 +106,9 @@ export function islandsModule(files, components = []) {
 const slash = (p) => p.split(path.sep).join("/");
 const SCRIPT = "?live-script";
 const scriptId = (file, lang) => slash(file) + SCRIPT + "&lang." + (lang === "ts" ? "ts" : "js");
+// isScript: Vite may put its own query first (a linked kit's
+// ?import&v=…&live-script), so the marker is any query parameter.
+export const isScript = (id) => /[?&]live-script(?:&|$)/.test(id);
 
 const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
 const islandImport = /^[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"']+\.(?:vue|jsx|tsx))["']\s*;?/gm;
@@ -326,11 +329,11 @@ export default function live(options = {}) {
     },
     resolveId(id) {
       if (id === VIRTUAL) return "\0" + VIRTUAL;
-      if (id.includes(SCRIPT)) return id;
+      if (isScript(id)) return id;
     },
     load(id) {
       if (id === "\0" + VIRTUAL) return islandsModule(findIslands(dir), allComponents(root, views));
-      if (!id.includes(SCRIPT)) return;
+      if (!isScript(id)) return;
       const file = id.slice(0, id.indexOf("?"));
       this.addWatchFile(file);
       // An id ending in lang.ts is TypeScript to Vite, which strips it.

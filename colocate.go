@@ -133,11 +133,20 @@ func templateFS(root fs.FS, dev bool) (fs.FS, []*pkgFiles) {
 	return m, pkgs
 }
 
-// htmlOnly is a folder's .html files, as //go:embed *.html sees it.
+// htmlOnly is a folder's .html files and the scripts beside them, as the
+// generated //go:embed (*.html and each <script setup src>) sees it.
 type htmlOnly struct{ fs.FS }
 
+func served(name string) bool {
+	switch path.Ext(name) {
+	case ".html", ".js", ".mjs", ".ts":
+		return true
+	}
+	return false
+}
+
 func (h htmlOnly) Open(name string) (fs.File, error) {
-	if name != "." && (strings.Contains(name, "/") || path.Ext(name) != ".html") {
+	if name != "." && (strings.Contains(name, "/") || !served(name)) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
 	return h.FS.Open(name)
@@ -150,7 +159,7 @@ func (h htmlOnly) ReadDir(name string) ([]fs.DirEntry, error) {
 	all, err := fs.ReadDir(h.FS, ".")
 	var out []fs.DirEntry
 	for _, e := range all {
-		if !e.IsDir() && path.Ext(e.Name()) == ".html" {
+		if !e.IsDir() && served(e.Name()) {
 			out = append(out, e)
 		}
 	}
