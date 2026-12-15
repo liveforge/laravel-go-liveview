@@ -254,9 +254,17 @@ func (s *lsp) publish(uri, text string) {
 		ds = append(ds, s.diagnoseImports(uri, text)...)
 		ds = append(ds, s.diagnoseSetup(uri, text)...)
 		ds = append(ds, s.diagnoseRanges(uri, text)...)
+		errs, warns := s.diagnoseComponentEvents(text)
+		ds = append(ds, errs...)
 		for _, d := range append(ds, s.diagnoseFields(uri, text)...) {
 			diags = append(diags, map[string]any{
 				"range": rng{offsetPos(text, d.at), offsetPos(text, d.to)}, "severity": 1,
+				"source": "live", "message": d.msg,
+			})
+		}
+		for _, d := range warns {
+			diags = append(diags, map[string]any{
+				"range": rng{offsetPos(text, d.at), offsetPos(text, d.to)}, "severity": 2,
 				"source": "live", "message": d.msg,
 			})
 		}
@@ -311,7 +319,7 @@ func (s *lsp) diagnose(text string) []diag {
 			}
 		}
 	}
-	return out
+	return append(out, s.diagnoseSlots(text)...)
 }
 
 func (s *lsp) completion(p docPos) any {
@@ -371,6 +379,9 @@ func (s *lsp) completion(p docPos) any {
 
 	if ev, ok := s.eventCompletion(p.TextDocument.URI, text, off, p.Position); ok {
 		return ev
+	}
+	if sl, ok := s.slotCompletion(text, off); ok {
+		return sl
 	}
 
 	// A prop inside a component tag, outside any attribute value.
@@ -506,6 +517,20 @@ func (s *lsp) hover(p docPos) any {
 			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
 		}
 	}
+	if text := s.docs[p.TextDocument.URI]; text != "" {
+		if c, e, at, to := s.componentEventAt(text, posOffset(text, p.Position)); e != nil {
+			return map[string]any{
+				"contents": map[string]any{"kind": "markdown", "value": emitHover(c, e)},
+				"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+			}
+		}
+		if c, slot, row, attr, at, to := s.slotAttrAt(text, posOffset(text, p.Position)); row != nil {
+			return map[string]any{
+				"contents": map[string]any{"kind": "markdown", "value": slotHover(c, slot, row, attr)},
+				"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+			}
+		}
+	}
 	c, pr, at, to := s.at(p)
 	if c == nil {
 		return nil
@@ -535,7 +560,7 @@ func (s *lsp) hover(p docPos) any {
 			if sl == "" {
 				b.WriteString("- children\n")
 			} else {
-				fmt.Fprintf(&b, "- `<x-slot:%s>`\n", sl)
+				fmt.Fprintf(&b, "- `<slot:%s>`\n", sl)
 			}
 		}
 	}
@@ -569,6 +594,16 @@ func (s *lsp) definition(p docPos) any {
 	if m, _, _ := s.handlerAt(p); m != nil {
 		pos := position{m.Line - 1, m.Col - 1}
 		return map[string]any{"uri": pathURI(m.File), "range": rng{pos, pos}}
+	}
+	if text := s.docs[p.TextDocument.URI]; text != "" {
+		if _, e, _, _ := s.componentEventAt(text, posOffset(text, p.Position)); e != nil {
+			pos := position{e.Line - 1, e.Col - 1}
+			return map[string]any{"uri": pathURI(e.File), "range": rng{pos, pos}}
+		}
+		if _, _, _, attr, _, _ := s.slotAttrAt(text, posOffset(text, p.Position)); attr != nil {
+			pos := position{attr.Line - 1, attr.Col - 1}
+			return map[string]any{"uri": pathURI(attr.File), "range": rng{pos, pos}}
+		}
 	}
 	c, pr, _, _ := s.at(p)
 	if c == nil {
