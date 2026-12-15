@@ -24,8 +24,12 @@ func TestMoveImportsToLiveforge(t *testing.T) {
 		os.WriteFile(p, []byte(src), 0o644)
 	}
 	var out bytes.Buffer
-	if err := moveImports(root, &out); err != nil {
+	moved, err := moveImports(root, &out)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if want := "github.com/liveforge/laravel-go-liveview github.com/liveforge/laravel-go-liveview/laravel github.com/liveforge/liveui"; strings.Join(moved, " ") != want {
+		t.Errorf("moved: %v", moved)
 	}
 	read := func(name string) string { b, _ := os.ReadFile(filepath.Join(root, name)); return string(b) }
 	for _, name := range []string{"main.go", "pages/home.html", "package.json"} {
@@ -43,7 +47,7 @@ func TestMoveImportsToLiveforge(t *testing.T) {
 		t.Errorf("output:\n%s", out.String())
 	}
 	out.Reset()
-	if err := moveImports(root, &out); err != nil || out.Len() != 0 {
+	if moved, err := moveImports(root, &out); err != nil || out.Len() != 0 || moved != nil {
 		t.Errorf("second run: %v %q", err, out.String())
 	}
 }

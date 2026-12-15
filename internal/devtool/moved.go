@@ -18,7 +18,8 @@ var movedPaths = [][2]string{
 	{"github:paulmanoni/liveui", "github:liveforge/liveui"},
 }
 
-// oldModules are the modules a moved app's go.mod still requires.
+// oldModules are the modules a moved app's go.mod still requires, as
+// "module version".
 func oldModules(root string) []string {
 	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
@@ -28,7 +29,7 @@ func oldModules(root string) []string {
 	for _, l := range strings.Split(string(gomod), "\n") {
 		f := strings.Fields(strings.TrimPrefix(strings.TrimSpace(l), "require "))
 		if len(f) >= 2 && (strings.HasPrefix(f[0], "github.com/paulmanoni/laravel-go-liveview") || strings.HasPrefix(f[0], "github.com/paulmanoni/liveui")) {
-			out = append(out, f[0])
+			out = append(out, f[0]+" "+f[1])
 		}
 	}
 	return out
@@ -36,11 +37,13 @@ func oldModules(root string) []string {
 
 // moveImports rewrites the app's source, templates, scripts and
 // package.json from the old paths to liveforge's, and drops the old
-// modules from go.mod; go get then adds the new ones.
-func moveImports(root string, w io.Writer) error {
+// modules from go.mod. It returns their new paths for the upgrade to
+// fetch: a new path can't stand at an old version, whose go.mod names
+// the old path.
+func moveImports(root string, w io.Writer) ([]string, error) {
 	old := oldModules(root)
 	if len(old) == 0 {
-		return nil
+		return nil, nil
 	}
 	fmt.Fprintln(w, "live: the library and liveui moved to github.com/liveforge; moving the app's imports")
 	n := 0
@@ -77,15 +80,22 @@ func moveImports(root string, w io.Writer) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	args := []string{"mod", "edit"}
-	for _, m := range old {
+	var moved []string
+	for _, mv := range old {
+		m, _, _ := strings.Cut(mv, " ")
+		to := m
+		for _, p := range movedPaths {
+			to = strings.Replace(to, p[0], p[1], 1)
+		}
 		args = append(args, "-droprequire="+m, "-dropreplace="+m)
+		moved = append(moved, to)
 	}
 	if _, err := quiet(root, nil, "go", args...); err != nil {
-		return err
+		return nil, err
 	}
-	fmt.Fprintf(w, "  ✓ %d file(s) rewritten; go.mod no longer requires %s\n", n, strings.Join(old, ", "))
-	return nil
+	fmt.Fprintf(w, "  ✓ %d file(s) rewritten; go get fetches %s\n", n, strings.Join(moved, ", "))
+	return moved, nil
 }

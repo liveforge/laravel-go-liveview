@@ -658,7 +658,11 @@ func (n kitNPMInfo) spec(version string) string {
 	if n.repo == "" {
 		return n.name
 	}
-	return "github:" + n.repo + "#" + gitRef(version)
+	spec := "github:" + n.repo
+	for _, p := range movedPaths {
+		spec = strings.Replace(spec, p[0], p[1], 1)
+	}
+	return spec + "#" + gitRef(version)
 }
 
 func kitNPM(dir string) kitNPMInfo {
