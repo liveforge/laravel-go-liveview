@@ -52,9 +52,14 @@ func moveImports(root string, w io.Writer) ([]string, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if name := d.Name(); p != root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "storage" || name == "public") {
+			if name := d.Name(); p != root && (strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "storage" || filepath.Dir(p) == filepath.Join(root, "public")) {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		// public holds built assets; only its Go files (the generated
+		// register) import the library.
+		if filepath.Dir(p) == filepath.Join(root, "public") && filepath.Ext(p) != ".go" {
 			return nil
 		}
 		switch filepath.Ext(p) {

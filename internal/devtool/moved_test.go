@@ -11,12 +11,14 @@ import (
 func TestMoveImportsToLiveforge(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		"go.mod":               "module app\n\ngo 1.26\n\nrequire (\n\tgithub.com/paulmanoni/laravel-go-liveview v0.18.12\n\tgithub.com/paulmanoni/laravel-go-liveview/laravel v0.18.12\n\tgithub.com/paulmanoni/liveui v0.0.0-20261215100002-21d9afd7e418\n)\n",
-		"main.go":              "package main\n\nimport _ \"github.com/paulmanoni/laravel-go-liveview/laravel\"\n",
-		"pages/home.html":      "<script setup>\nimport Dialog from \"github.com/paulmanoni/liveui/dialog\"\n</script>\n",
-		"package.json":         "{\"devDependencies\": {\"laravel-go-liveview\": \"github:paulmanoni/laravel-go-liveview#v0.18.12\", \"liveui\": \"github:paulmanoni/liveui#21d9afd7e418\"}}\n",
-		"node_modules/x/x.js":  "github.com/paulmanoni/liveui",
-		"resources/js/live.ts": "import 'laravel-go-liveview';\n",
+		"go.mod":                     "module app\n\ngo 1.26\n\nrequire (\n\tgithub.com/paulmanoni/laravel-go-liveview v0.18.12\n\tgithub.com/paulmanoni/laravel-go-liveview/laravel v0.18.12\n\tgithub.com/paulmanoni/liveui v0.0.0-20261215100002-21d9afd7e418\n)\n",
+		"main.go":                    "package main\n\nimport _ \"github.com/paulmanoni/laravel-go-liveview/laravel\"\n",
+		"pages/home.html":            "<script setup>\nimport Dialog from \"github.com/paulmanoni/liveui/dialog\"\n</script>\n",
+		"package.json":               "{\"devDependencies\": {\"laravel-go-liveview\": \"github:paulmanoni/laravel-go-liveview#v0.18.12\", \"liveui\": \"github:paulmanoni/liveui#21d9afd7e418\"}}\n",
+		"node_modules/x/x.js":        "github.com/paulmanoni/liveui",
+		"resources/js/live.ts":       "import 'laravel-go-liveview';\n",
+		"public/zz_live_register.go": "package public\n\nimport _live \"github.com/paulmanoni/laravel-go-liveview\"\n",
+		"public/build/app.js":        "github.com/paulmanoni/laravel-go-liveview",
 	}
 	for name, src := range files {
 		p := filepath.Join(root, name)
@@ -32,7 +34,7 @@ func TestMoveImportsToLiveforge(t *testing.T) {
 		t.Errorf("moved: %v", moved)
 	}
 	read := func(name string) string { b, _ := os.ReadFile(filepath.Join(root, name)); return string(b) }
-	for _, name := range []string{"main.go", "pages/home.html", "package.json"} {
+	for _, name := range []string{"main.go", "pages/home.html", "package.json", "public/zz_live_register.go"} {
 		if got := read(name); strings.Contains(got, "paulmanoni") || !strings.Contains(got, "liveforge/") {
 			t.Errorf("%s:\n%s", name, got)
 		}
@@ -40,10 +42,10 @@ func TestMoveImportsToLiveforge(t *testing.T) {
 	if strings.Contains(read("go.mod"), "paulmanoni") {
 		t.Errorf("go.mod:\n%s", read("go.mod"))
 	}
-	if !strings.Contains(read("node_modules/x/x.js"), "paulmanoni") {
-		t.Error("rewrote node_modules")
+	if !strings.Contains(read("node_modules/x/x.js"), "paulmanoni") || !strings.Contains(read("public/build/app.js"), "paulmanoni") {
+		t.Error("rewrote node_modules or built assets")
 	}
-	if !strings.Contains(out.String(), "3 file(s) rewritten") {
+	if !strings.Contains(out.String(), "4 file(s) rewritten") {
 		t.Errorf("output:\n%s", out.String())
 	}
 	out.Reset()
