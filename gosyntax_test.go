@@ -87,6 +87,8 @@ func TestTranslateGo(t *testing.T) {
 		{`{{range $i, $r := .Rows}}{{ r.Name }}{{end}}`, `{{range $i, $r := .Rows}}{{$r.Name}}{{end}}`},
 		// An action's quotes don't end the attribute it is in.
 		{`<b class="{{ N > 1 ? "big" : "small" }}" :t="Title">{{ Mode }}`, `<b class="{{if gt $.N 1}}{{"big"}}{{else}}{{"small"}}{{end}}" :t="$.Title">{{$.Mode}}`},
+		// A slot's as= names a variable for its content, with or without $.
+		{`<T><slot:col as="o">{{ o.Name }}{{ o.Label(Title) }}</slot:col><slot:col as="$p">{{ p.Name }}</slot:col><slot:x>{{ Title }}</slot:x><x-slot:col as="r">{{ r.Name }}</x-slot:col></T>{{ Mode }}`, `<T><slot:col as="$o">{{$o.Name}}{{$o.Label $.Title}}</slot:col><slot:col as="$p">{{$p.Name}}</slot:col><slot:x>{{$.Title}}</slot:x><x-slot:col as="$r">{{$r.Name}}</x-slot:col></T>{{$.Mode}}`},
 		// Scripts and styles are text.
 		{`<script>if (a<b) { x = ":y" }</script><p :t="Title">`, `<script>if (a<b) { x = ":y" }</script><p :t="$.Title">`},
 	} {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"text/template"
 	"text/template/parse"
+	"unicode"
 )
 
 // Go syntax in templates: an action, a :prop value or an event's
@@ -40,7 +41,10 @@ type goSyntax struct {
 	// scopes are the open blocks: their variables (with their types,
 	// nil when unknown) and the type of $ in them (nil when unknown).
 	scopes []goScope
-	out    strings.Builder
+	// slots are the open <slot:…> tags: true for one whose as= opened a
+	// scope, closed by its </slot:…>.
+	slots []bool
+	out   strings.Builder
 }
 
 type goScope struct {
@@ -100,6 +104,15 @@ func (g *goSyntax) run() error {
 			}
 			g.out.WriteString(src[i : i+end+3])
 			i += end + 3
+		case strings.HasPrefix(src[i:], "</slot:") || strings.HasPrefix(src[i:], "</x-slot:"):
+			if n := len(g.slots); n > 0 {
+				if g.slots[n-1] {
+					g.pop()
+				}
+				g.slots = g.slots[:n-1]
+			}
+			g.out.WriteString("</")
+			i += 2
 		case src[i] == '<' && i+1 < len(src) && isTagStart(src[i+1]):
 			end, name, err := g.tag(i)
 			if err != nil {
@@ -163,6 +176,20 @@ func (g *goSyntax) tag(i int) (int, string, error) {
 	}
 	name := src[i+1 : j]
 	g.out.WriteString(src[i:j])
+	slot := strings.HasPrefix(name, "slot:") || strings.HasPrefix(name, "x-slot:") // <slot:x> is <x-slot:x> by now
+	as := ""
+	defer func() {
+		// A slot's as= names its value for the content: a variable there,
+		// as a for's is in its body.
+		if !slot {
+			return
+		}
+		g.slots = append(g.slots, as != "")
+		if as != "" {
+			g.push(g.root())
+			g.declare(as, nil)
+		}
+	}()
 	for j < len(src) {
 		switch c := src[j]; {
 		case strings.HasPrefix(src[j:], "{{"):
@@ -207,6 +234,14 @@ func (g *goSyntax) tag(i int) (int, string, error) {
 				return len(src), name, nil
 			}
 			val := src[j+1 : j+1+end]
+			if slot && attr == "as" && isGoName(strings.TrimPrefix(val, "$")) {
+				as = strings.TrimPrefix(val, "$")
+				g.out.WriteByte(q)
+				g.out.WriteString("$" + as)
+				g.out.WriteByte(q)
+				j += end + 2
+				continue
+			}
 			out, err := g.attr(j+1, attr, val)
 			if err != nil {
 				return 0, "", err
@@ -1342,4 +1377,14 @@ func rawStrings(s string) string {
 		i = j
 	}
 	return b.String()
+}
+
+// isGoName reports whether s is a Go identifier.
+func isGoName(s string) bool {
+	for i, c := range s {
+		if c != '_' && !unicode.IsLetter(c) && (i == 0 || !unicode.IsDigit(c)) {
+			return false
+		}
+	}
+	return s != ""
 }
