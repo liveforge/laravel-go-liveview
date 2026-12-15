@@ -152,3 +152,35 @@ func TestShowIsForABoolState(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+type Picker struct {
+	Component
+	Value State[string]
+	Count State[int]
+}
+
+var _ = Register[Picker]()
+
+type pickerPage struct{}
+
+func (p *pickerPage) Template() string { return "pickers" }
+
+// A plain attribute passed to a State prop of any type is the
+// component's own value.
+func TestAPlainValueFillsAStateOfAnyType(t *testing.T) {
+	e, err := engineWith(t, map[string]string{
+		"components/picker.html": `<b>{{.Value}}/{{.Count}}</b>`,
+		"pickers.html":           `<script setup>import Picker from "./components/picker"</script><Picker value="week" count="3" />`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &pickerPage{})
+	html, err := s.renderRoot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, "<b>week/3</b>") {
+		t.Fatalf("got %s", html)
+	}
+}
