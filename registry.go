@@ -213,7 +213,11 @@ func describe(t reflect.Type) (*componentType, error) {
 		}
 		if sname, as := describeSlot(f); as != nil {
 			ct.argSlots[sname] = as
-			continue
+			if !as.repeated {
+				continue
+			}
+			// A repeated slot's rows can come from Go too: :columns or
+			// <slot:column> tags fill the same field.
 		}
 		switch f.Type {
 		case slotT:

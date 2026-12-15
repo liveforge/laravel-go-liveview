@@ -71,7 +71,7 @@ func TestValueSlots(t *testing.T) {
 func TestValueSlotErrors(t *testing.T) {
 	for src, want := range map[string]string{
 		`<Table><slot:col lable="ID">x</slot:col></Table>`:                            `the slot's rows have no field Lable (did you mean label?)`,
-		`<Table><slot:col as="o">x</slot:col></Table>`:                                `name a variable, like as="$row"`,
+		`<Table><slot:col as="o-x">x</slot:col></Table>`:                              `name a variable, like as="$row"`,
 		`<Table><slot:caption>a</slot:caption><slot:caption>b</slot:caption></Table>`: `caption takes one`,
 		`<Table><slot:col as="$o">{{$o.Totl}}</slot:col></Table>`:                     `$o.Totl: Order has no field or method Totl (did you mean Total?)`,
 		`<Table><slot:colx>x</slot:colx></Table>`:                                     `has no slot "colx" (`,
@@ -81,5 +81,31 @@ func TestValueSlotErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s:\n  got  %v\n  want %s", src, err, want)
 		}
+	}
+}
+
+type goLedger struct {
+	Orders []Order
+	Cols   []Col
+}
+
+func (p *goLedger) Template() string { return "goledger" }
+
+// A repeated slot's rows can come from Go as a prop instead of tags.
+func TestARepeatedSlotTakesItsRowsAsAProp(t *testing.T) {
+	e, err := engineWith(t, map[string]string{
+		"components/table.html": tableFiles["components/table.html"],
+		"goledger.html":         `<script setup>import Table from "./components/table"</script><Table :rows=".Orders" :cols=".Cols" />`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &goLedger{Orders: []Order{{1, "5"}}, Cols: []Col{{Label: "ID"}, {Label: "Total", Wide: true}}})
+	html, err := s.renderRoot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<tr><th>ID</th><th class="wide">Total</th></tr><tr><td></td><td></td></tr>`; !strings.Contains(html, want) {
+		t.Fatalf("want\n%s\nin\n%s", want, html)
 	}
 }
