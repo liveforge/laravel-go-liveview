@@ -24,8 +24,10 @@ type compInfo struct {
 	Doc       string
 	Live      bool
 	Props     []propInfo
-	Slots     []string // "" is the default slot (Children)
-	base      string   // an embedded struct's name, if that makes it a component
+	Slots     []string            // "" is the default slot (Children)
+	Rows      map[string]*rowSlot // a repeated slot's rows, by slot name
+	base      string              // an embedded struct's name, if that makes it a component
+	imports   map[string]string   // the file's imports, by name
 }
 
 type propInfo struct {
@@ -36,6 +38,7 @@ type propInfo struct {
 	HasDefault        bool
 	Doc               string
 	Line, Col         int
+	File              string // where it is declared, when not the component's file
 }
 
 // index reads every component struct in the module at root.
@@ -87,6 +90,7 @@ func index(root string) map[string]*compInfo {
 			delete(out, tag)
 		}
 	}
+	rowSlots(root, out)
 	return out
 }
 
@@ -101,8 +105,15 @@ func fileComponents(path string) []*compInfo {
 		return nil
 	}
 	alias := ""
+	imports := map[string]string{}
 	for _, im := range f.Imports {
-		if p, _ := strconv.Unquote(im.Path.Value); p == livePath {
+		p, _ := strconv.Unquote(im.Path.Value)
+		name := p[strings.LastIndex(p, "/")+1:]
+		if im.Name != nil {
+			name = im.Name.Name
+		}
+		imports[name] = p
+		if p == livePath {
 			alias = "live"
 			if im.Name != nil {
 				alias = im.Name.Name
@@ -124,7 +135,7 @@ func fileComponents(path string) []*compInfo {
 			if !ok || n.TypeParams != nil {
 				continue
 			}
-			c := &compInfo{Name: n.Name.Name, Tag: kebab(n.Name.Name), File: path}
+			c := &compInfo{Name: n.Name.Name, Tag: kebab(n.Name.Name), File: path, imports: imports}
 			pos := fset.Position(n.Name.Pos())
 			c.Line, c.Col = pos.Line, pos.Column
 			c.Doc = strings.TrimSpace(n.Doc.Text())
