@@ -1695,7 +1695,7 @@ func splitDefines(src string) (body, defs string) {
 					keepLines(&d, src[last:i])
 				}
 				depth++
-			case "if", "range", "with", "block":
+			case "if", "range", "for", "with", "block":
 				depth++
 			case "end":
 				depth--

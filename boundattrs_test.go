@@ -37,6 +37,7 @@ func (p *boundPage) Flip(context.Context) error {
 type BoundBox struct {
 	Component
 	Busy bool
+	Rows []string
 }
 
 var _ = Register[BoundBox]()
@@ -136,5 +137,35 @@ func TestLvClassAndSpread(t *testing.T) {
 	}
 	if got, _ := lvSpread(map[string]any{"href": "/a?b=1", "src": "https://x/y.png", "checked": true}); got != `checked href="/a?b=1" src="https://x/y.png"` {
 		t.Errorf("lvSpread: %q", got)
+	}
+}
+
+// A component's {{define}} holding a Go-syntax loop ends at its own
+// {{end}}, not the loop's.
+func TestDefineWithAGoLoop(t *testing.T) {
+	e, err := New(Config{Templates: fstest.MapFS{
+		"components/bound_box.html": {Data: []byte(`<ul>{{template "items" .}}</ul>
+
+{{define "items"}}
+{{ for _, r := range Rows }}<li :class='{"busy": Busy}'>{{ r }}</li>{{ end }}
+{{ if Busy }}<li>busy</li>{{ end }}
+{{end}}
+
+<script setup>
+  onMount(() => {});
+</script>`)},
+		"bound.html": {Data: []byte(`<script setup>import BoundBox from "./components/bound_box"</script>
+<main><BoundBox :busy="Wide" /></main>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &boundPage{Wide: true})
+	out, err := s.renderRoot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stripMarkers(out); !strings.Contains(got, "<li>busy</li>") {
+		t.Errorf("missing the define's last block in\n%s", got)
 	}
 }

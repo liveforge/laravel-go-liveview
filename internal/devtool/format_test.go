@@ -13,3 +13,12 @@ func TestFormatTemplate(t *testing.T) {
 		t.Fatalf("not idempotent:\n%s", again)
 	}
 }
+
+// A Go-syntax loop indents and closes as {{range}} does.
+func TestFormatTemplateGoLoop(t *testing.T) {
+	in := "<ul>\n{{ for _, r := range Rows }}\n<li>{{ r }}</li>\n{{ end }}\n</ul>\n"
+	want := "<ul>\n  {{ for _, r := range Rows }}\n    <li>{{ r }}</li>\n  {{ end }}\n</ul>\n"
+	if got := FormatTemplate(in); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
