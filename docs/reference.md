@@ -388,7 +388,9 @@ template's are:
   components.IconNames}` offers the icon names in `icon("…")`. With
   `Config.Dev` the engine writes them to `.live/choices.json`, so they
   appear once the app has run in development.
-- **Not supported:** function literals, composite literals, type
+- **Map literals.** `{"wide": Wide, SpanClass: Columns}` is a map, as
+  `:class` takes; it is `dict` underneath.
+- **Not supported:** function literals, other composite literals, type
   assertions and assignments to fields. Compute those in Go, in a method.
 
 The template language works as before and both can be mixed in a file:
@@ -399,6 +401,36 @@ are the same.
 
 A component's children and slots read the variables around its tag, in
 either syntax: `{{ for _, r := range Rows }}<Card>{{ r.Name }}</Card>{{ end }}`.
+
+### Bound attributes
+
+On a plain element, `:name` sets an attribute from an expression, `:class`
+adds classes to the element's own, and `v-bind` spreads a map of
+attributes, as in a Vue template:
+
+```html
+<input type="file" :id="ID" :name="Input" class="form-file" :accept="Accept"
+  :disabled="Hidden" :aria-invalid="Error != ''" :aria-describedby="Described">
+<div class="form-field" :class='{"sm:col-span-2": Layout == "grid" && Wide, SpanClass: Layout == "columns"}'>
+<textarea v-bind="Control()" class="form-input"></textarea>
+```
+
+- **Values.** `false`, `nil` or `""` leaves the attribute out. `true`
+  writes a boolean attribute (`disabled`, `checked`, `hidden`, `open`…)
+  bare and any other as `"true"`; to write `"false"`, say so:
+  `:aria-expanded='Open ? "true" : "false"'`. Anything else is the value,
+  escaped for where it stands: a URL in `:href` is checked as
+  `html/template` checks one. A `live.State` binds as its value.
+- **`:class`** takes a string, a list, or a map of class to condition (its
+  true ones, by name), and merges into `class`.
+- **`v-bind`** takes a map of names to values (`live.Attrs`,
+  `map[string]any`), each by the same rules; a URL attribute is checked,
+  and an `on…` attribute is an error.
+- **Strings.** Inside a `"…"` value, `'text'` is a string, as in Vue:
+  `:aria-invalid="Error != ''"`.
+- **Not on component tags.** There `:name` is still a prop; slot and
+  island tags keep theirs too. Bind an event with `@click`, not
+  `:onclick` (an error as the templates load).
 
 ## Components
 
@@ -1271,7 +1303,13 @@ into your project.
   place, as gofmt does Go: one style, no options. It indents two spaces
   per element and `{{if}}`/`{{range}}` block, and script and style bodies
   by their brackets; it never joins or splits lines, and `<pre>` and
-  `<textarea>` keep their text.
+  `<textarea>` keep their text. `live lsp` formats the same way (the editor's
+  Format Document), so a general HTML formatter, which wraps inside
+  `{{ }}` and pads strings, can be turned off for these templates.
+- A string compared with a space at its edge (`{{if eq .Layout " grid"}}`,
+  `{{ Tone == " destructive" }}`) never matches: usually an HTML
+  formatter's doing. The editor warns at the string, and with
+  `Config.Dev` the engine logs it once as the templates load.
 - `live overlay` prints the overlay file, for
   `GOFLAGS=-overlay=$(live overlay)` in scripts and CI.
 - `live register` (`laravel live:register`) writes the registrations into the packages as

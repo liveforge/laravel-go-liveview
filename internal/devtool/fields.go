@@ -115,7 +115,8 @@ func propExprs(text string) [][2]int {
 	return out
 }
 
-var propRe = regexp.MustCompile(`\s:[A-Za-z][\w-]*=(?:"([^"]*)"|'([^']*)')`)
+// A :prop, a bound :attr or v-bind.
+var propRe = regexp.MustCompile(`\s(?::[A-Za-z][\w-]*|v-bind)=(?:"([^"]*)"|'([^']*)')`)
 
 // inAction reports whether off is inside a {{…}}.
 func inAction(text string, off int) bool {

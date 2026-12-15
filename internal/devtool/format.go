@@ -309,3 +309,17 @@ func enterRaw(st lineState, name string, closed bool) lineState {
 	}
 	return st
 }
+
+// format is textDocument/formatting: the document as live fmt writes
+// it, one edit for the whole text, or none when it is formatted.
+func (s *lsp) format(uri string) []map[string]any {
+	text, ok := s.docs[uri]
+	if !ok {
+		return []map[string]any{}
+	}
+	out := FormatTemplate(text)
+	if out == text {
+		return []map[string]any{}
+	}
+	return []map[string]any{{"range": rng{position{0, 0}, offsetPos(text, len(text))}, "newText": out}}
+}
