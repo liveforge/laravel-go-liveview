@@ -7,8 +7,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	"github.com/paulmanoni/laravel-go-liveview/livetest"
+	live "github.com/liveforge/laravel-go-liveview"
+	"github.com/liveforge/laravel-go-liveview/livetest"
 )
 
 type signup struct{ Saved int }

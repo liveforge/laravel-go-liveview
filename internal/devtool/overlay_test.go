@@ -27,7 +27,7 @@ import (
 	"fmt"
 	"testing/fstest"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 type Button struct {
@@ -57,22 +57,22 @@ func TestOverlay(t *testing.T) {
 	liveRoot, _ := filepath.Abs("../..")
 	sum, _ := os.ReadFile(filepath.Join(liveRoot, "go.sum"))
 	write(t, root, map[string]string{
-		"go.mod":  "module example.com/app\n\ngo 1.26\n\nrequire github.com/paulmanoni/laravel-go-liveview v0.0.0\n\nreplace github.com/paulmanoni/laravel-go-liveview => " + liveRoot + "\n",
+		"go.mod":  "module example.com/app\n\ngo 1.26\n\nrequire github.com/liveforge/laravel-go-liveview v0.0.0\n\nreplace github.com/liveforge/laravel-go-liveview => " + liveRoot + "\n",
 		"go.sum":  string(sum),
 		"main.go": app,
 		"inner/inner.go": `package inner
 
-import lv "github.com/paulmanoni/laravel-go-liveview"
+import lv "github.com/liveforge/laravel-go-liveview"
 
 type Row struct{ lv.LiveComponent }
 
 func local() { type Hidden struct{ lv.Component } }
 `,
-		"inner/shell.go": "package inner\n\nimport lv \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Shell struct {\n\tlv.Layout\n\tChildren lv.Node\n}\n",
-		"site/site.go":   "package site\n\nimport (\n\tlive \"github.com/paulmanoni/laravel-go-liveview\"\n\t\"example.com/app/inner\"\n)\n\ntype Site struct {\n\tinner.Shell\n\tChildren live.Node\n}\n\ntype Plain struct{ inner.Other }\n",
+		"inner/shell.go": "package inner\n\nimport lv \"github.com/liveforge/laravel-go-liveview\"\n\ntype Shell struct {\n\tlv.Layout\n\tChildren lv.Node\n}\n",
+		"site/site.go":   "package site\n\nimport (\n\tlive \"github.com/liveforge/laravel-go-liveview\"\n\t\"example.com/app/inner\"\n)\n\ntype Site struct {\n\tinner.Shell\n\tChildren live.Node\n}\n\ntype Plain struct{ inner.Other }\n",
 		"inner/other.go": "package inner\n\ntype Other struct{}\n",
 		"other/go.mod":   "module example.com/other\n",
-		"other/other.go": "package other\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Skip struct{ live.Component }\n",
+		"other/other.go": "package other\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Skip struct{ live.Component }\n",
 	})
 	units, err := scan(root)
 	if err != nil {
@@ -131,15 +131,15 @@ func TestOverlayInTree(t *testing.T) {
 	liveRoot, _ := filepath.Abs("../..")
 	sum, _ := os.ReadFile(filepath.Join(liveRoot, "go.sum"))
 	write(t, root, map[string]string{
-		"go.mod":       "module example.com/app\n\ngo 1.26\n\nrequire github.com/paulmanoni/laravel-go-liveview v0.0.0\n\nreplace github.com/paulmanoni/laravel-go-liveview => " + liveRoot + "\n\n// github.com/vuka-lang/vuka/v2 stands for the vuka requirement\n",
+		"go.mod":       "module example.com/app\n\ngo 1.26\n\nrequire github.com/liveforge/laravel-go-liveview v0.0.0\n\nreplace github.com/liveforge/laravel-go-liveview => " + liveRoot + "\n\n// github.com/vuka-lang/vuka/v2 stands for the vuka requirement\n",
 		"go.sum":       string(sum),
 		"main.go":      app,
-		"site/site.go": "package site\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Site struct{ live.Component }\n",
+		"site/site.go": "package site\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Site struct{ live.Component }\n",
 		// The project's own file of that name stays as it is.
 		"mine/zz_live_register.go": "package mine\n\n// hand-written\n",
-		"mine/mine.go":             "package mine\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Mine struct{ live.Component }\n",
+		"mine/mine.go":             "package mine\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Mine struct{ live.Component }\n",
 		// Templates beside a package's structs are registered with it.
-		"cards/card.go":   "package cards\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Card struct{ live.Component }\n\nvar _ = live.Register[Card]()\n",
+		"cards/card.go":   "package cards\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Card struct{ live.Component }\n\nvar _ = live.Register[Card]()\n",
 		"cards/card.html": "<div>card</div>\n",
 	})
 	for _, v := range []string{"GOCACHE", "GOMODCACHE"} {
@@ -218,7 +218,7 @@ func TestScanPublic(t *testing.T) {
 		t.Fatalf("%s", src)
 	}
 	write(t, root, map[string]string{
-		"public/live.go": "package public\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\nvar _ = live.Public(files)\n",
+		"public/live.go": "package public\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\nvar _ = live.Public(files)\n",
 	})
 	if units, _ := scan(root); len(units) != 0 {
 		t.Fatalf("registered by hand: %+v", units)
@@ -254,8 +254,8 @@ func TestRegisterInTree(t *testing.T) {
 	write(t, root, map[string]string{
 		"go.mod":          "module example.com/app\n",
 		"main.go":         "package main\n\nimport _ \"example.com/app/ui\"\n\nfunc main() {}\n",
-		"ui/card.go":      "package ui\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Card struct{ live.Component }\n",
-		"pages/orders.go": "package pages\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Orders struct{ live.LiveComponent }\n",
+		"ui/card.go":      "package ui\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Card struct{ live.Component }\n",
+		"pages/orders.go": "package pages\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Orders struct{ live.LiveComponent }\n",
 	})
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	if newOverlay(root).inTree {

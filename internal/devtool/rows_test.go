@@ -21,7 +21,7 @@ func TestLSPRepeatedSlots(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "form.go"), []byte(`package components
 
 import (
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 
 	"app/handlers/shared"
 )
@@ -35,7 +35,7 @@ type Form struct {
 `), 0o644)
 	os.WriteFile(filepath.Join(dir, "field.go"), []byte(`package components
 
-import live "github.com/paulmanoni/laravel-go-liveview"
+import live "github.com/liveforge/laravel-go-liveview"
 
 type Field struct {
 	// Name is the input's name.
@@ -47,7 +47,7 @@ type Field struct {
 `), 0o644)
 	os.WriteFile(filepath.Join(rows, "column.go"), []byte(`package shared
 
-import live "github.com/paulmanoni/laravel-go-liveview"
+import live "github.com/liveforge/laravel-go-liveview"
 
 type Column struct {
 	Label string

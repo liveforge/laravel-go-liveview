@@ -21,7 +21,7 @@ func TestLSPComponentEvents(t *testing.T) {
 import (
 	"context"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 type Editor struct {
@@ -47,7 +47,7 @@ type Badge struct {
 import (
 	"context"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 type Page struct {

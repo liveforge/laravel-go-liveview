@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"slices"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 	"go.laravel.com/head"
 	"go.laravel.com/session"
 	"go.laravel.com/validation"

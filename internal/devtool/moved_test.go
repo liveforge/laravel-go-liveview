@@ -1,0 +1,49 @@
+package devtool
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMoveImportsToLiveforge(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod":               "module app\n\ngo 1.26\n\nrequire (\n\tgithub.com/paulmanoni/laravel-go-liveview v0.18.12\n\tgithub.com/paulmanoni/laravel-go-liveview/laravel v0.18.12\n\tgithub.com/paulmanoni/liveui v0.0.0-20261215100002-21d9afd7e418\n)\n",
+		"main.go":              "package main\n\nimport _ \"github.com/paulmanoni/laravel-go-liveview/laravel\"\n",
+		"pages/home.html":      "<script setup>\nimport Dialog from \"github.com/paulmanoni/liveui/dialog\"\n</script>\n",
+		"package.json":         "{\"devDependencies\": {\"laravel-go-liveview\": \"github:paulmanoni/laravel-go-liveview#v0.18.12\", \"liveui\": \"github:paulmanoni/liveui#21d9afd7e418\"}}\n",
+		"node_modules/x/x.js":  "github.com/paulmanoni/liveui",
+		"resources/js/live.ts": "import 'laravel-go-liveview';\n",
+	}
+	for name, src := range files {
+		p := filepath.Join(root, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(src), 0o644)
+	}
+	var out bytes.Buffer
+	if err := moveImports(root, &out); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string { b, _ := os.ReadFile(filepath.Join(root, name)); return string(b) }
+	for _, name := range []string{"main.go", "pages/home.html", "package.json"} {
+		if got := read(name); strings.Contains(got, "paulmanoni") || !strings.Contains(got, "liveforge/") {
+			t.Errorf("%s:\n%s", name, got)
+		}
+	}
+	if strings.Contains(read("go.mod"), "paulmanoni") {
+		t.Errorf("go.mod:\n%s", read("go.mod"))
+	}
+	if !strings.Contains(read("node_modules/x/x.js"), "paulmanoni") {
+		t.Error("rewrote node_modules")
+	}
+	if !strings.Contains(out.String(), "3 file(s) rewritten") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	out.Reset()
+	if err := moveImports(root, &out); err != nil || out.Len() != 0 {
+		t.Errorf("second run: %v %q", err, out.String())
+	}
+}

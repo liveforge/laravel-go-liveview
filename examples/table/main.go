@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"slices"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 //go:embed views

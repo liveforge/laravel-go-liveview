@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
+	"github.com/liveforge/laravel-go-liveview/internal/testhook"
 )
 
 // verifyTracking renders every tracked update again in full and checks

@@ -318,7 +318,7 @@ var buildModules = sync.OnceValues(func() (string, []string) {
 })
 
 // kitPrefix is "liveui--" for a package of the module
-// github.com/paulmanoni/liveui when the app is another module; "" for
+// github.com/liveforge/liveui when the app is another module; "" for
 // the app's own packages.
 func kitPrefix(pkg string) string {
 	main, deps := buildModules()

@@ -18,7 +18,7 @@ func TestSends(t *testing.T) {
 import (
 	"context"
 
-	lv "github.com/paulmanoni/laravel-go-liveview"
+	lv "github.com/liveforge/laravel-go-liveview"
 	"example.com/app/orders"
 )
 
@@ -37,7 +37,7 @@ func send(ctx context.Context, p Points, s *Saved) {
 	lv.Send(ctx, &c)
 }
 `,
-		"b_test.go": "package app\n\nimport lv \"github.com/paulmanoni/laravel-go-liveview\"\n\nfunc x() { lv.Send(nil, Other{}) }\n",
+		"b_test.go": "package app\n\nimport lv \"github.com/liveforge/laravel-go-liveview\"\n\nfunc x() { lv.Send(nil, Other{}) }\n",
 	})
 	si := sends(root)
 	if got := strings.Join(si.sorted(), ","); got != "Cancelled,Placed,Points,Saved,Ticked" || !si.complete {
@@ -46,7 +46,7 @@ func send(ctx context.Context, p Points, s *Saved) {
 	if s := si.names["Points"]; filepath.Base(s.File) != "a.go" || s.Line != 15 {
 		t.Errorf("site %+v", s)
 	}
-	write(t, root, map[string]string{"c.go": "package app\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\nfunc y(ctx any, m any) { live.Send(nil, m); live.Send(nil, make()) }\n"})
+	write(t, root, map[string]string{"c.go": "package app\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\nfunc y(ctx any, m any) { live.Send(nil, m); live.Send(nil, make()) }\n"})
 	if si := sends(root); si.complete {
 		t.Error("an interface value left the list complete")
 	}
@@ -59,7 +59,7 @@ func TestOverlaySends(t *testing.T) {
 	liveRoot, _ := filepath.Abs("../..")
 	sum, _ := os.ReadFile(filepath.Join(liveRoot, "go.sum"))
 	write(t, root, map[string]string{
-		"go.mod": "module example.com/app\n\ngo 1.26\n\nrequire github.com/paulmanoni/laravel-go-liveview v0.0.0\n\nreplace github.com/paulmanoni/laravel-go-liveview => " + liveRoot + "\n",
+		"go.mod": "module example.com/app\n\ngo 1.26\n\nrequire github.com/liveforge/laravel-go-liveview v0.0.0\n\nreplace github.com/liveforge/laravel-go-liveview => " + liveRoot + "\n",
 		"go.sum": string(sum),
 		"main.go": `package main
 
@@ -67,7 +67,7 @@ import (
 	"context"
 	"fmt"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 type Points struct{ Values []float64 }
@@ -116,7 +116,7 @@ const sentGo = `package live
 import (
 	"context"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 type Base struct{ At int64 }

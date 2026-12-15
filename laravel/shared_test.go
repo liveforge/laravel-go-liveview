@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"
+	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
 	"go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/laraveltest"

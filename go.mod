@@ -1,4 +1,4 @@
-module github.com/paulmanoni/laravel-go-liveview
+module github.com/liveforge/laravel-go-liveview
 
 go 1.26.0
 

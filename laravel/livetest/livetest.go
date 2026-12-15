@@ -26,7 +26,7 @@ import (
 
 	"go.laravel.com/webtest"
 
-	"github.com/paulmanoni/laravel-go-liveview/livetest"
+	"github.com/liveforge/laravel-go-liveview/livetest"
 )
 
 // Page is a live page a test drives.

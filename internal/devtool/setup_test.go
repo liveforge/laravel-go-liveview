@@ -13,7 +13,7 @@ const sparkGo = `package live
 import (
 	"context"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 // Sparkline draws points.

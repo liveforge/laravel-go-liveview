@@ -17,9 +17,9 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/webtest"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"
-	"github.com/paulmanoni/laravel-go-liveview/laravel/livetest"
+	live "github.com/liveforge/laravel-go-liveview"
+	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
+	"github.com/liveforge/laravel-go-liveview/laravel/livetest"
 )
 
 type OrderForm struct {

@@ -33,9 +33,9 @@ import (
 	"testing"
 	"time"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
-	"github.com/paulmanoni/laravel-go-liveview/internal/treeclient"
+	live "github.com/liveforge/laravel-go-liveview"
+	"github.com/liveforge/laravel-go-liveview/internal/testhook"
+	"github.com/liveforge/laravel-go-liveview/internal/treeclient"
 )
 
 func init() { testhook.On.Store(true) }

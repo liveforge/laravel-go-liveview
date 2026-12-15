@@ -30,6 +30,10 @@ func doctor(root string, w io.Writer) error {
 		return fmt.Errorf("doctor: %d problem(s)", problems)
 	}
 
+	if old := oldModules(root); len(old) > 0 {
+		bad("go.mod requires %s, which moved to github.com/liveforge → go run %s/cmd/live@latest upgrade", strings.Join(old, ", "), modPath)
+		return finish()
+	}
 	v := requiredVersions(root)
 	want := v.lib
 	switch {

@@ -1,9 +1,9 @@
-module github.com/paulmanoni/laravel-go-liveview/liveotel
+module github.com/liveforge/laravel-go-liveview/liveotel
 
 go 1.26.0
 
 require (
-	github.com/paulmanoni/laravel-go-liveview v0.18.12
+	github.com/liveforge/laravel-go-liveview v0.18.12
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
@@ -22,4 +22,4 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 )
 
-replace github.com/paulmanoni/laravel-go-liveview => ../
+replace github.com/liveforge/laravel-go-liveview => ../

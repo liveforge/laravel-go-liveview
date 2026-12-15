@@ -39,7 +39,7 @@ func newApp(t *testing.T) (root string, write func(name, body string), read func
 		os.WriteFile(filepath.Join(root, name), []byte(body), 0o644)
 	}
 	read = func(name string) string { b, _ := os.ReadFile(filepath.Join(root, name)); return string(b) }
-	write("go.mod", "module app\n\ngo 1.26\n\nrequire (\n\tgithub.com/paulmanoni/laravel-go-liveview v0.18.11\n\tgithub.com/paulmanoni/laravel-go-liveview/laravel v0.18.11\n\tgo.laravel.com v0.3.0\n)\n")
+	write("go.mod", "module app\n\ngo 1.26\n\nrequire (\n\tgithub.com/liveforge/laravel-go-liveview v0.18.11\n\tgithub.com/liveforge/laravel-go-liveview/laravel v0.18.11\n\tgo.laravel.com v0.3.0\n)\n")
 	write("bootstrap/app.go", stockApp)
 	write("resources/resources.go", "package resources\n\nimport \"embed\"\n\n//go:embed views\nvar files embed.FS\n\nvar Views = files\n")
 	write("resources/css/app.css", "@import 'tailwindcss';\n")
@@ -69,13 +69,13 @@ func TestInstallSetsUpAFreshApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"nothing is written", "✓ go.mod requires github.com/paulmanoni/laravel-go-liveview v0.18.11",
+		"nothing is written", "✓ go.mod requires github.com/liveforge/laravel-go-liveview v0.18.11",
 		"+ handlers/layouts/app_layout.go and .html", "+ vite.config.ts: live() plugin",
 		"+++ handlers/layouts/app_layout.html (new)", `+   {{ vite("resources/css/app.css", "resources/js/live.ts") }}`,
 		"--- bootstrap/app.go", `+ 		Packages: []laravel.Package{livelaravel.New(livelaravel.Config{Templates: resources.Views, Vite: true})},`,
-		`+ 	_ "app/handlers/layouts"`, `+ 	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"`,
-		`+     "laravel-go-liveview": "github:paulmanoni/laravel-go-liveview#v0.18.11",`,
-		"→ go install github.com/paulmanoni/laravel-go-liveview/cmd/live@v0.18.11", "→ npm install",
+		`+ 	_ "app/handlers/layouts"`, `+ 	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"`,
+		`+     "laravel-go-liveview": "github:liveforge/laravel-go-liveview#v0.18.11",`,
+		"→ go install github.com/liveforge/laravel-go-liveview/cmd/live@v0.18.11", "→ npm install",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry run lacks %q:\n%s", want, out.String())
@@ -153,14 +153,14 @@ func TestInstallFinishesAnExistingSetup(t *testing.T) {
 func TestDoctorNamesEachProblem(t *testing.T) {
 	root, write, _ := newApp(t)
 	stubCLI(t, "v0.18.9")
-	write("package.json", "{\n  \"devDependencies\": {\n    \"laravel-go-liveview\": \"github:paulmanoni/laravel-go-liveview#v0.18.10\"\n  }\n}\n")
+	write("package.json", "{\n  \"devDependencies\": {\n    \"laravel-go-liveview\": \"github:liveforge/laravel-go-liveview#v0.18.10\"\n  }\n}\n")
 	var out bytes.Buffer
 	err := doctor(root, &out)
 	if err == nil {
 		t.Fatalf("doctor found nothing:\n%s", out.String())
 	}
 	for _, want := range []string{
-		"✓ go.mod: github.com/paulmanoni/laravel-go-liveview and github.com/paulmanoni/laravel-go-liveview/laravel v0.18.11",
+		"✓ go.mod: github.com/liveforge/laravel-go-liveview and github.com/liveforge/laravel-go-liveview/laravel v0.18.11",
 		"✗ package.json: laravel-go-liveview at v0.18.10, go.mod at v0.18.11 → laravel live:upgrade v0.18.11",
 		"✗ node_modules lacks laravel-go-liveview → npm install",
 		"✗ the live command is v0.18.9, go.mod has v0.18.11 → laravel live:upgrade v0.18.11",
@@ -187,7 +187,7 @@ func TestAddPackage(t *testing.T) {
 		},
 	} {
 		out, why := addPackage([]byte(c.src), "app", true, true, "")
-		if why != "" || !strings.Contains(string(out), c.want) || !strings.Contains(string(out), `livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"`) {
+		if why != "" || !strings.Contains(string(out), c.want) || !strings.Contains(string(out), `livelaravel "github.com/liveforge/laravel-go-liveview/laravel"`) {
 			t.Errorf("%s: %s\n%s", name, why, out)
 		}
 	}
@@ -210,7 +210,7 @@ func TestAddEntry(t *testing.T) {
 }
 
 func TestBinaryVersion(t *testing.T) {
-	out := "/Users/x/go/bin/live: go1.27.3\n\tpath\tgithub.com/paulmanoni/laravel-go-liveview/cmd/live\n\tmod\tgithub.com/paulmanoni/laravel-go-liveview\tv0.18.10\th1:abc=\n\tdep\tgolang.org/x/net\tv0.65.0\n"
+	out := "/Users/x/go/bin/live: go1.27.3\n\tpath\tgithub.com/liveforge/laravel-go-liveview/cmd/live\n\tmod\tgithub.com/liveforge/laravel-go-liveview\tv0.18.10\th1:abc=\n\tdep\tgolang.org/x/net\tv0.65.0\n"
 	if got := binaryVersion(out); got != "v0.18.10" {
 		t.Errorf("binaryVersion = %q", got)
 	}

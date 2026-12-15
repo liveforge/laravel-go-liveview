@@ -4,7 +4,7 @@
   "description": "Completion, hover, go-to-definition and diagnostics for components in laravel-go-liveview templates.",
   "version": "0.1.0",
   "publisher": "paulmanoni",
-  "repository": "https://github.com/paulmanoni/laravel-go-liveview",
+  "repository": "https://github.com/liveforge/laravel-go-liveview",
   "engines": {
     "vscode": "^1.91.0"
   },
@@ -25,7 +25,7 @@
             "type": "string"
           },
           "default": [],
-          "description": "Command that starts the language server. Empty: `live lsp` when live is on PATH, else `go run github.com/paulmanoni/laravel-go-liveview/cmd/live@latest lsp`."
+          "description": "Command that starts the language server. Empty: `live lsp` when live is on PATH, else `go run github.com/liveforge/laravel-go-liveview/cmd/live@latest lsp`."
         },
         "liveview.templates": {
           "type": "string",

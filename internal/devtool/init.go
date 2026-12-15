@@ -140,7 +140,7 @@ func initPackageJSON(e *edits, root, version string) (bool, error) {
 	if err := json.Unmarshal(b, &pkg); err != nil {
 		return false, fmt.Errorf("live:init: package.json: %w", err)
 	}
-	dep := `"laravel-go-liveview": "github:paulmanoni/laravel-go-liveview#` + version + `"`
+	dep := `"laravel-go-liveview": "github:liveforge/laravel-go-liveview#` + version + `"`
 	s := string(b)
 	// Keep the file as written: add the line to devDependencies, or add
 	// the section before the last brace.

@@ -31,7 +31,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/paulmanoni/laravel-go-liveview/internal/devtool"
+	"github.com/liveforge/laravel-go-liveview/internal/devtool"
 )
 
 func main() {

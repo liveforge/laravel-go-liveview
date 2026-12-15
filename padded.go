@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/paulmanoni/laravel-go-liveview/internal/tmplcheck"
+	"github.com/liveforge/laravel-go-liveview/internal/tmplcheck"
 )
 
 var paddedSeen sync.Map

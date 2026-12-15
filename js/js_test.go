@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	"github.com/paulmanoni/laravel-go-liveview/js"
+	live "github.com/liveforge/laravel-go-liveview"
+	"github.com/liveforge/laravel-go-liveview/js"
 )
 
 func TestCmd(t *testing.T) {

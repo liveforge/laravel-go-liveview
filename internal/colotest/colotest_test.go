@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	_ "github.com/paulmanoni/laravel-go-liveview/internal/colotest/components"
-	"github.com/paulmanoni/laravel-go-liveview/internal/colotest/pages"
+	live "github.com/liveforge/laravel-go-liveview"
+	_ "github.com/liveforge/laravel-go-liveview/internal/colotest/components"
+	"github.com/liveforge/laravel-go-liveview/internal/colotest/pages"
 )
 
 func get(t *testing.T, e *live.Engine, page func() any) string {

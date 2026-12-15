@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
+	"github.com/liveforge/laravel-go-liveview/internal/testhook"
 )
 
 // Element is an element of the page Find found. Its actions do what

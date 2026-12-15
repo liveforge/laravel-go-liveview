@@ -10,7 +10,7 @@ package js
 import (
 	"encoding/json"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 // Cmd is one browser command. Push takes it, and it marshals as JSON

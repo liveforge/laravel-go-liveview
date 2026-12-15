@@ -147,7 +147,7 @@ var pageFiles = []genFile{{".go", `package [[.Package]]
 import (
 	"context"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 // [[.Name]] is a live page; [[.Snake]].html is its template.
@@ -172,8 +172,8 @@ import (
 	"net/http"
 	"testing"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	"github.com/paulmanoni/laravel-go-liveview/livetest"
+	live "github.com/liveforge/laravel-go-liveview"
+	"github.com/liveforge/laravel-go-liveview/livetest"
 )
 
 // Run with the live command (live test ./...), which
@@ -197,7 +197,7 @@ func Test[[.Name]](t *testing.T) {
 
 var componentFiles = []genFile{{".go", `package [[.Package]]
 
-import live "github.com/paulmanoni/laravel-go-liveview"
+import live "github.com/liveforge/laravel-go-liveview"
 
 // [[.Name]] is a component: <[[.Name]] title="…">…</[[.Name]]>, after
 // import [[.Name]] from "./[[.Snake]]" in the caller's setup script.
@@ -215,8 +215,8 @@ type [[.Name]] struct {
 import (
 	"testing"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	"github.com/paulmanoni/laravel-go-liveview/livetest"
+	live "github.com/liveforge/laravel-go-liveview"
+	"github.com/liveforge/laravel-go-liveview/livetest"
 )
 
 // Run with the live command (live test ./...), which registers the

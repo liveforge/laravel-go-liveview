@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"github.com/paulmanoni/laravel-go-liveview/internal/tmplcheck"
+	"github.com/liveforge/laravel-go-liveview/internal/tmplcheck"
 	"io"
 	"net/url"
 	"os"
