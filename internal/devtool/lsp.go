@@ -298,7 +298,7 @@ func (s *lsp) diagnose(text string) []diag {
 	var out []diag
 	imported := map[string]bool{}
 	for _, im := range importsOf(text) {
-		imported[im.name] = !isIslandSpec(im.spec)
+		imported[im.name] = !isIslandSpec(im.spec) && !goPackage(im.spec) // a kit's: checked when the app starts
 	}
 	for _, t := range scanTags(text) {
 		name := t.component()

@@ -471,6 +471,13 @@ var _ = live.Register[Button]() // optional with the live command
   imports list what it depends on.
 - The import's name is the struct's name: `CartItem` for `cart_item.html`.
   A component may use its own tag without importing itself.
+- A component of another Go module, such as a kit's, is imported by its
+  package and its name: `import Dialog from "github.com/paulmanoni/liveui/dialog"`.
+  The app imports the package somewhere (a blank import, or the kit's
+  package in `bootstrap/app.go`) so it registers. When the app has a
+  `Dialog` of its own, the kit's is imported with its module's name in
+  front: `import LiveuiDialog from "github.com/paulmanoni/liveui/dialog"`.
+  See [Component kits](#component-kits).
 - Props are kebab case, so `MaxLen` is `max-len`. A plain attribute is a
   string converted to the field's type (`id="row-{{.ID}}"`). A `:`
   attribute is a template expression in the caller (`:title=".Title"`).
@@ -654,7 +661,29 @@ islands import the same way (`@/handlers/islands/chart.vue`); a path
 found only under `Config.Templates` still resolves there. In `Config.Dev` the templates
 are read from their folders, so an edit shows without a rebuild. Names
 stay unique across the app: two structs named `Dashboard` are an error,
-whatever their folders.
+whatever their folders. A kit's components are the exception (below).
+
+### Component kits
+
+A component kit is a Go module of co-located components that apps
+import: its packages commit their `zz_live_register.go`, so importing a
+package registers its components and templates. Inside the app a kit's
+components are named after its module (liveui's `Dialog` is
+`liveui--dialog`), so an app's `Dialog` and a kit's live side by side,
+and a kit's components are not the app's pages.
+
+A kit whose components carry `<script setup>` code or islands is also an
+npm package from the same repository, holding a `live-kit.json` with its
+Go module:
+
+```json
+{ "module": "github.com/paulmanoni/liveui" }
+```
+
+The Vite plugin finds kits in `node_modules` by that file and bundles
+their scripts. A Go-package import is the server's, so the plugin drops
+it from the scripts Vite reads, unless `node_modules` has a package of
+that name. `live lsp` leaves a kit's tags to the check at startup.
 
 ## Live components
 

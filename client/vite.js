@@ -114,6 +114,64 @@ const componentImport = /(^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']((?:\.{1
 const leadingImport = /^\s*import\s*(?:[\w$*{][^;'"]*?\bfrom\s*)?["']([^"']+)["']\s*;?/;
 const jsTypes = new Set(["", "module", "text/javascript", "application/javascript"]);
 
+const goImport = /(^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"'.@/][^"']*)["']/gm;
+
+// goPackage reports whether spec is a Go package path: its first element
+// is a domain (github.com/paulmanoni/liveui/dialog).
+export function goPackage(spec) {
+  const i = spec.indexOf("/");
+  const first = spec.slice(0, i);
+  return i > 0 && i < spec.length - 1 && first.includes(".") && !/^[.@]/.test(first);
+}
+
+// kitName is a Go module's name in its components' tags, as the server
+// spells it: liveui for github.com/paulmanoni/liveui, ui for
+// example.com/ui/v2.
+export function kitName(mod) {
+  const parts = mod.split("/");
+  let last = parts[parts.length - 1];
+  if (parts.length > 1 && /^v\d+$/.test(last)) last = parts[parts.length - 2];
+  return last.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+// findKits are the component kits npm installed: packages in
+// node_modules with a live-kit.json naming their Go module. Their
+// components' tags start with the module's name (liveui--dialog), as on
+// the server.
+export function findKits(root) {
+  const out = [];
+  const nm = path.join(root, "node_modules");
+  const look = (dir) => {
+    try {
+      const kit = JSON.parse(fs.readFileSync(path.join(dir, "live-kit.json"), "utf8"));
+      if (kit.module) out.push({ dir, prefix: kitName(kit.module) + "--" });
+    } catch {}
+  };
+  let entries = [];
+  try {
+    entries = fs.readdirSync(nm, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    if (!e.isDirectory() && !e.isSymbolicLink()) continue;
+    if (e.name.startsWith("@")) {
+      try {
+        for (const s of fs.readdirSync(path.join(nm, e.name))) look(path.join(nm, e.name, s));
+      } catch {}
+    } else look(path.join(nm, e.name));
+  }
+  return out;
+}
+
+// allComponents are the app's components with scripts or islands, and
+// its kits'.
+function allComponents(root, views) {
+  const out = [...findComponents(views, [root, views]), ...findComponents(root, [root, views], true)];
+  for (const k of findKits(root)) out.push(...findComponents(k.dir, [k.dir], true, k.prefix));
+  return out;
+}
+
 // readComponent reads a template's scripts as the server takes them out:
 // <script setup> and a plain <script>, not src, inline or data blocks.
 // Component imports go, like island imports: the server compiles them.
@@ -161,6 +219,12 @@ export function readComponent(src, file, root) {
       } else if (file && !fs.existsSync(path.resolve(path.dirname(file), rel))) return s;
       return lead + "\n".repeat(s.split("\n").length - 1);
     });
+    // A Go package's component (import Dialog from "github.com/x/kit/dialog"),
+    // unless node_modules has a package of that name.
+    out.setup = out.setup.replace(goImport, (s, lead, name, spec) => {
+      if (!goPackage(spec) || fs.existsSync(path.join(roots[0] || ".", "node_modules", spec.split("/")[0]))) return s;
+      return lead + "\n".repeat(s.split("\n").length - 1);
+    });
     if (!out.setup.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").replace(/;/g, "").trim()) out.setup = null;
   }
   return out;
@@ -194,7 +258,7 @@ const skipDirs = new Set(["node_modules", "vendor", "testdata", "public", "stora
 // findComponents reads every template under dir for scripts and the
 // islands they import. With colocated, it reads only the templates beside
 // Go files, as the server registers them; @/ is still from root.
-export function findComponents(dir, root = dir, colocated = false) {
+export function findComponents(dir, root = dir, colocated = false, prefix = "") {
   const out = [];
   const walk = (d) => {
     let entries = [];
@@ -216,7 +280,7 @@ export function findComponents(dir, root = dir, colocated = false) {
       if (c.setup == null && c.setupSrc == null && c.plain == null && !c.islands.length) continue;
       out.push({
         file: p,
-        tag: path.basename(e.name, ".html").replace(/_/g, "-"),
+        tag: prefix + path.basename(e.name, ".html").replace(/_/g, "-"),
         script: c.setup != null || c.setupSrc != null || c.plain != null,
         lang: c.lang,
         islands: c.islands.map((spec) =>
@@ -265,7 +329,7 @@ export default function live(options = {}) {
       if (id.includes(SCRIPT)) return id;
     },
     load(id) {
-      if (id === "\0" + VIRTUAL) return islandsModule(findIslands(dir), [...findComponents(views, [root, views]), ...findComponents(root, [root, views], true)]);
+      if (id === "\0" + VIRTUAL) return islandsModule(findIslands(dir), allComponents(root, views));
       if (!id.includes(SCRIPT)) return;
       const file = id.slice(0, id.indexOf("?"));
       this.addWatchFile(file);
@@ -285,7 +349,7 @@ export default function live(options = {}) {
       const writeMap = () => {
         try {
           fs.mkdirSync(path.dirname(mapFile), { recursive: true });
-          const map = islandMap(findIslands(dir), [...findComponents(views, [root, views]), ...findComponents(root, [root, views], true)], root);
+          const map = islandMap(findIslands(dir), allComponents(root, views), root);
           fs.writeFileSync(mapFile, JSON.stringify(map, null, 2) + "\n");
         } catch (e) {
           server.config.logger.warn("live: " + mapFile + ": " + e.message);

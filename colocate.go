@@ -320,7 +320,7 @@ func checkPlaced(comps map[string]*componentType, paths map[string]string, pkgs 
 		if _, ok := paths[tag]; !ok {
 			ct := comps[tag]
 			return fmt.Errorf("%s has no template beside it: add %s.html to %s",
-				ct.typ.Name(), strings.ReplaceAll(tag, "-", "_"), sourceDir(ct.typ.PkgPath()))
+				ct.typ.Name(), ct.fileName(), sourceDir(ct.typ.PkgPath()))
 		}
 	}
 	return nil
@@ -334,14 +334,14 @@ func colocatedPage(page any) error {
 		rt = rt.Elem()
 	}
 	registry.Lock()
-	ct := registry.byTag[kebab(rt.Name())]
+	ct := registry.byTag[tagOf(rt)]
 	registry.Unlock()
 	if ct == nil || ct.typ != rt {
 		return fmt.Errorf("live: the page %s is a component: embed live.Component (or live.LiveComponent) in it, put %s.html beside it in %s, and run laravel live:dev",
 			rt.Name(), strings.ReplaceAll(kebab(rt.Name()), "-", "_"), sourceDir(rt.PkgPath()))
 	}
-	if tp, ok := page.(Templater); ok && tp.Template() != strings.ReplaceAll(ct.tag, "-", "_") {
-		return fmt.Errorf("live: the page %s renders %s.html beside it; drop its Template method (%q)", rt.Name(), strings.ReplaceAll(ct.tag, "-", "_"), tp.Template())
+	if tp, ok := page.(Templater); ok && tp.Template() != ct.fileName() {
+		return fmt.Errorf("live: the page %s renders %s.html beside it; drop its Template method (%q)", rt.Name(), ct.fileName(), tp.Template())
 	}
 	return nil
 }

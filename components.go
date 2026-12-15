@@ -139,12 +139,16 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		// Folders only organize: the tag is the file's base name.
 		tag := strings.ReplaceAll(strings.TrimSuffix(path.Base(p), ".html"), "_", "-")
+		kit := false
+		if pkg := mountOf(p, fo.pkgs); pkg != "" && kitPrefix(pkg) != "" {
+			tag, kit = kitPrefix(pkg)+tag, true
+		}
 		ct, ok := comps[tag]
 		if len(fo.pkgs) > 0 {
 			if err := checkColocated(p, tag, ct, fo.pkgs); err != nil {
 				return err
 			}
-			if mountOf(p, fo.pkgs) != "" && ok && !ct.layout {
+			if mountOf(p, fo.pkgs) != "" && ok && !ct.layout && !kit { // a kit's components aren't the app's pages
 				// A page is a component too: Engine.Page renders it.
 				if prev, dup := pageAt[path.Base(p)]; dup {
 					return fmt.Errorf("%s and %s are both the page %s; rename one", prev, p, strings.TrimSuffix(path.Base(p), ".html"))
