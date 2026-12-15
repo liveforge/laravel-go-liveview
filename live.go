@@ -673,6 +673,21 @@ func withScripts(doc, scripts string) string {
 }
 
 // errLayouts is several layouts and no name: pages name theirs.
+// byName is the component named name, the app's own before a kit's.
+func byName(comps map[string]*componentType, name string) *componentType {
+	var kit *componentType
+	for _, c := range comps {
+		if c.typ.Name() != name {
+			continue
+		}
+		if kitPrefix(c.typ.PkgPath()) == "" {
+			return c
+		}
+		kit = c
+	}
+	return kit
+}
+
 var errLayouts = errors.New("name the one pages use in Config.Layout")
 
 // layoutOf is the layout component name picks; "" is the one component
@@ -700,12 +715,12 @@ func layoutOf(what, name string, has func(tag string) bool) (*componentType, err
 		case 0:
 			return nil, nil
 		case 1:
-			return comps[kebab(layouts[0])], nil
+			return byName(comps, layouts[0]), nil
 		}
 		return nil, fmt.Errorf("live: %s all embed live.Layout: %w", strings.Join(layouts, ", "), errLayouts)
 	}
-	ct := comps[kebab(name)]
-	if ct == nil || ct.typ.Name() != name {
+	ct := byName(comps, name)
+	if ct == nil {
 		return nil, fmt.Errorf("live: %s %q: no component %s%s; a layout embeds live.Layout: type %s struct { live.Layout; Title string; Children live.Node }",
 			what, name, name, didYouMean(name, names), pascal(name))
 	}
@@ -713,7 +728,7 @@ func layoutOf(what, name string, has func(tag string) bool) (*componentType, err
 		return nil, fmt.Errorf("live: %s %q: %s is a component, not a layout; embed live.Layout instead", what, name, name)
 	}
 	if !has(ct.tag) {
-		return nil, fmt.Errorf("live: the layout %s has no template: add %s.html", name, strings.ReplaceAll(ct.tag, "-", "_"))
+		return nil, fmt.Errorf("live: the layout %s has no template: add %s.html", name, ct.fileName())
 	}
 	return ct, nil
 }
@@ -1039,7 +1054,7 @@ func (e *Engine) renderComponent(v any) (string, error) {
 		return "", err
 	}
 	if tm.Lookup("x-"+ct.tag) == nil {
-		return "", fmt.Errorf("livetest: Render: no template for %s (%s.html)", typeName(t.Elem()), strings.ReplaceAll(ct.tag, "-", "_"))
+		return "", fmt.Errorf("livetest: Render: no template for %s (%s.html)", typeName(t.Elem()), ct.fileName())
 	}
 	r := &renderPass{ctx: context.Background(), seen: map[string]bool{}, count: map[string]int{}}
 	out, err := e.execute(tm, r, "x-"+ct.tag, v, "", "")

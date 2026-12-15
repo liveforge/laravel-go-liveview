@@ -21,6 +21,14 @@ import (
 // ("@/handlers/components/card"), or the templates' root
 // ("@/components/card" in resources/views). The tag <CartItem> exists only in that file. A page may
 // hold a <script setup> of imports only.
+//
+// A component of another module, such as a kit's, is imported by its Go
+// package and its name:
+//
+//	import Dialog from "github.com/paulmanoni/liveui/dialog"
+//
+// When the app has a Dialog of its own, the kit's is imported with its
+// module's name before it: import LiveuiDialog from "…/liveui/dialog".
 
 // importedComponent is a component a template imports.
 type importedComponent struct {
@@ -145,6 +153,38 @@ func (r *importResolver) resolve(file, spec string, ln int) (string, bool, error
 	return "", false, fmt.Errorf("%s:%d: import from %q: no component %s%s", file, ln, spec, p, hint)
 }
 
+// goPackage reports whether spec names a Go package: a path whose first
+// element is a domain, github.com/paulmanoni/liveui/dialog.
+func goPackage(spec string) bool {
+	first, rest, ok := strings.Cut(spec, "/")
+	return ok && rest != "" && strings.Contains(first, ".") && !strings.HasPrefix(first, ".")
+}
+
+// resolveGo finds the component name names in the Go package spec: its
+// own name, or that after its module's (LiveuiDialog). A package with no
+// components is a script package, left to Vite.
+func (r *importResolver) resolveGo(file, name, spec string, ln int) (string, bool, error) {
+	var have []string
+	for tag, ct := range r.comps {
+		if ct.typ.PkgPath() != spec {
+			continue
+		}
+		if _, placed := r.paths[tag]; !placed {
+			continue
+		}
+		n := ct.typ.Name()
+		if name == n || name == pascal(strings.TrimSuffix(kitPrefix(spec), "--"))+n {
+			return tag, true, nil
+		}
+		have = append(have, n)
+	}
+	if len(have) == 0 {
+		return "", false, nil
+	}
+	sort.Strings(have)
+	return "", false, fmt.Errorf("%s:%d: import %s from %q: that package's components are %s", file, ln, name, spec, strings.Join(have, ", "))
+}
+
 // takeImports moves setup's component and island imports out of its code.
 // A setup left with no code is no setup.
 func (cs *componentScript) takeImports(r *importResolver, page bool) error {
@@ -163,6 +203,9 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 			continue
 		}
 		tag, ok, err := r.resolve(cs.file, spec, ln)
+		if err == nil && !ok && goPackage(spec) {
+			tag, ok, err = r.resolveGo(cs.file, name, spec, ln)
+		}
 		if err != nil {
 			return err
 		}
@@ -170,7 +213,7 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 			continue
 		}
 		typ := r.comps[tag].typ
-		if want := typ.Name(); name != want && name != pascal(path.Base(typ.PkgPath()))+want {
+		if want := typ.Name(); name != want && name != pascal(path.Base(typ.PkgPath()))+want && name != pascal(strings.TrimSuffix(kitPrefix(typ.PkgPath()), "--"))+want {
 			return fmt.Errorf("%s:%d: import %s from %q: that is the %s component; import it as %s", cs.file, ln, name, spec, want, want)
 		}
 		for _, c := range cs.comps {

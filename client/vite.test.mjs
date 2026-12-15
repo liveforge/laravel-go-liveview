@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import live, { islandName, islandMap, findIslands, islandsModule, findComponents, componentModule } from "./vite.js";
+import live, { islandName, islandMap, findIslands, islandsModule, findComponents, componentModule, goPackage, kitName, findKits } from "./vite.js";
 
 let failed = 0;
 const check = (ok, what) => {
@@ -118,6 +118,36 @@ fs.rmSync(root, { recursive: true });
   const root = "/app";
   const map = islandMap(["/app/resources/js/islands/Crud.vue"], [{ islands: ["/app/handlers/pages/x/star_rating.jsx"] }], root);
   check(map.Crud === "/resources/js/islands/Crud.vue" && map.StarRating === "/handlers/pages/x/star_rating.jsx", "the dev island map: " + JSON.stringify(map));
+}
+
+{
+  check(goPackage("github.com/paulmanoni/liveui/dialog") && !goPackage("lodash") && !goPackage("./x") && !goPackage("@scope/x"), "Go package paths");
+  check(kitName("github.com/paulmanoni/liveui") === "liveui" && kitName("example.com/UI_Kit/v2") === "ui-kit", "kit names as the server spells them");
+
+  // A kit npm installed: its components' tags carry its name, and a
+  // template's Go-package import is the server's, not Vite's.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "live-kit-"));
+  const kit = path.join(root, "node_modules/liveui");
+  fs.mkdirSync(path.join(kit, "dialog"), { recursive: true });
+  fs.writeFileSync(path.join(kit, "live-kit.json"), '{"module": "github.com/paulmanoni/liveui"}');
+  fs.writeFileSync(path.join(kit, "dialog/dialog.go"), "package dialog");
+  fs.writeFileSync(path.join(kit, "dialog/dialog.html"), "<dialog><script setup>const open = 1</script></dialog>");
+  fs.mkdirSync(path.join(root, "node_modules/other"));
+  const kits = findKits(root);
+  check(kits.length === 1 && kits[0].prefix === "liveui--", "finds kits by live-kit.json: " + JSON.stringify(kits));
+  const kc = findComponents(kits[0].dir, [kits[0].dir], true, kits[0].prefix);
+  check(kc.length === 1 && kc[0].tag === "liveui--dialog", "a kit component's tag: " + JSON.stringify(kc));
+  const plugin = live({ dir: "views", views: "views" });
+  plugin.configResolved({ root });
+  check(plugin.load("\0virtual:live-islands").includes('"liveui--dialog"'), "kit scripts are registered");
+
+  const src = '<div><script setup>import Dialog from "github.com/paulmanoni/liveui/dialog"\nimport x from "lodash"\nconst a = x</script></div>';
+  const code = componentModule(src, path.join(root, "page.html"), [root]).code;
+  check(!code.includes("github.com") && code.includes('"lodash"'), "Go-package imports go, npm ones stay: " + code);
+  fs.mkdirSync(path.join(root, "node_modules/socket.io"));
+  const kept = componentModule('<div><script setup>import Io from "socket.io/client"\nconst a = Io</script></div>', path.join(root, "page.html"), [root]).code;
+  check(kept.includes('"socket.io/client"'), "an npm package with a dot stays: " + kept);
+  fs.rmSync(root, { recursive: true });
 }
 
 console.log(failed ? `${failed} failed` : "ok");

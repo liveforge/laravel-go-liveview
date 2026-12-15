@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"reflect"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -144,7 +145,7 @@ func Register[T any]() struct{} {
 		if prev.typ == t {
 			return struct{}{}
 		}
-		panic(fmt.Sprintf("live: %s and %s both have the template %s.html; rename one", typeName(prev.typ), typeName(t), strings.ReplaceAll(ct.tag, "-", "_")))
+		panic(fmt.Sprintf("live: %s and %s both have the template %s.html; rename one", typeName(prev.typ), typeName(t), ct.fileName()))
 	}
 	registry.byTag[ct.tag] = ct
 	return struct{}{}
@@ -168,7 +169,7 @@ func describe(t reflect.Type) (*componentType, error) {
 	if err := checkHooks(reflect.PointerTo(t), false); err != nil {
 		return nil, err
 	}
-	ct := &componentType{tag: kebab(t.Name()), typ: t, props: map[string]propField{}, slots: map[string]int{}, argSlots: map[string]*argSlot{}, attrs: -1}
+	ct := &componentType{tag: tagOf(t), typ: t, props: map[string]propField{}, slots: map[string]int{}, argSlots: map[string]*argSlot{}, attrs: -1}
 	embeds := false
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
@@ -291,6 +292,71 @@ func (ct *componentType) newInstance(ctx context.Context) (reflect.Value, error)
 	}
 	return v, callHook(v, "Init", ctx, nil)
 }
+
+// tagOf is t's tag: its name in kebab case, after its module's name when
+// t comes from another module than the app's, such as a component kit's:
+// liveui's Dialog is liveui--dialog, so the app can have a Dialog too.
+// Templates still name it Dialog, and its file is dialog.html.
+func tagOf(t reflect.Type) string { return kitPrefix(t.PkgPath()) + kebab(t.Name()) }
+
+// fileName is the component's template file without .html: dialog.
+func (ct *componentType) fileName() string {
+	return strings.ReplaceAll(kebab(ct.typ.Name()), "-", "_")
+}
+
+// buildModules are the main module's path and its dependencies'.
+var buildModules = sync.OnceValues(func() (string, []string) {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "", nil
+	}
+	deps := make([]string, 0, len(bi.Deps))
+	for _, d := range bi.Deps {
+		deps = append(deps, d.Path)
+	}
+	return bi.Main.Path, deps
+})
+
+// kitPrefix is "liveui--" for a package of the module
+// github.com/paulmanoni/liveui when the app is another module; "" for
+// the app's own packages.
+func kitPrefix(pkg string) string {
+	main, deps := buildModules()
+	if main == "" || inModule(pkg, main) {
+		return ""
+	}
+	mod := ""
+	for _, d := range deps {
+		if inModule(pkg, d) && len(d) > len(mod) {
+			mod = d
+		}
+	}
+	if mod == "" {
+		return ""
+	}
+	return kitName(mod) + "--"
+}
+
+// kitName is a module's last element, as a tag: liveui, or ui for
+// example.com/ui/v2.
+func kitName(mod string) string {
+	parts := strings.Split(mod, "/")
+	last := parts[len(parts)-1]
+	if len(parts) > 1 && len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == "" {
+		last = parts[len(parts)-2]
+	}
+	var b strings.Builder
+	for _, r := range strings.ToLower(last) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
+			b.WriteByte('-')
+		}
+	}
+	return strings.TrimSuffix(b.String(), "-")
+}
+
+func inModule(pkg, mod string) bool { return pkg == mod || strings.HasPrefix(pkg, mod+"/") }
 
 // kebab turns CartItem into cart-item and HTMLView into html-view.
 func kebab(s string) string {

@@ -31,6 +31,13 @@ func importsOf(text string) []tplImport {
 	return out
 }
 
+// goPackage reports whether spec is a Go package, such as a component
+// kit's: github.com/paulmanoni/liveui/dialog.
+func goPackage(spec string) bool {
+	first, rest, ok := strings.Cut(spec, "/")
+	return ok && rest != "" && strings.Contains(first, ".") && !strings.HasPrefix(first, ".")
+}
+
 func isIslandSpec(spec string) bool {
 	switch path.Ext(spec) {
 	case ".vue", ".jsx", ".tsx":
@@ -126,7 +133,7 @@ func (s *lsp) diagnoseImports(uri, text string) []diag {
 		out = append(out, diag{t.nameAt, t.nameTo, msg})
 	}
 	for _, im := range imps {
-		if !used[im.name] && (isIslandSpec(im.spec) || strings.HasPrefix(im.spec, ".") && (path.Ext(im.spec) == "" || path.Ext(im.spec) == ".html")) {
+		if !used[im.name] && (isIslandSpec(im.spec) || goPackage(im.spec) || strings.HasPrefix(im.spec, ".") && (path.Ext(im.spec) == "" || path.Ext(im.spec) == ".html")) {
 			out = append(out, diag{im.at, im.to, fmt.Sprintf("import %s from %q is unused; write <%s>, or remove the import", im.name, im.spec, im.name)})
 		}
 	}

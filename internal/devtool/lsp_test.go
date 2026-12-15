@@ -91,6 +91,15 @@ type Data struct {
 			t.Fatalf("diagnostics: want %s in %s", want, diags)
 		}
 	}
+	// A kit's component, imported by Go package, is checked when the app
+	// starts.
+	var kitNotes []map[string]any
+	kitURI := pathURI(filepath.Join(dir, "kit.html"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": kitURI, "languageId": "html", "version": 1, "text": "<main>\n<script setup>import KitDialog from \"example.com/kit/dialog\"</script>\n<KitDialog />\n<Dta />\n</main>"}})
+	c.call("textDocument/hover", map[string]any{"textDocument": map[string]any{"uri": kitURI}, "position": position{0, 0}}, &kitNotes)
+	if kd := fmt.Sprint(kitNotes); strings.Contains(kd, "KitDialog") || !strings.Contains(kd, "<Dta>") {
+		t.Fatalf("diagnostics with a kit import: %s", kd)
+	}
 	if strings.Contains(diags, "Suspense") {
 		t.Fatalf("diagnostics: the built-in Suspense: %s", diags)
 	}
