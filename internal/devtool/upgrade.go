@@ -48,10 +48,16 @@ func upgrade(ov *overlay, args []string) error {
 			return fmt.Errorf("usage: live:upgrade [version] [liveui@version]")
 		}
 	}
-	if err := moveImports(root, os.Stdout); err != nil {
+	moved, err := moveImports(root, os.Stdout)
+	if err != nil {
 		return err
 	}
 	kits := kitsOf(root)
+	for _, m := range moved {
+		if m != modPath && !strings.HasPrefix(m, modPath+"/") && !contains(kits, m) {
+			kits = append(kits, m)
+		}
+	}
 	for mod := range pinned {
 		if !contains(kits, mod) {
 			kits = append(kits, mod)
@@ -64,7 +70,7 @@ func upgrade(ov *overlay, args []string) error {
 		return err
 	}
 	mods := []string{modPath + "@" + version}
-	if strings.Contains(string(gomod), modPath+"/laravel ") {
+	if strings.Contains(string(gomod), modPath+"/laravel ") || contains(moved, modPath+"/laravel") {
 		mods = append(mods, modPath+"/laravel@"+version)
 	}
 	kitVersion := map[string]string{}
@@ -77,7 +83,7 @@ func upgrade(ov *overlay, args []string) error {
 			}
 		}
 		kitVersion[k] = v
-		if required(root, k) != "" || pinned[k] != "" && npmKitDir(root, k) != "" {
+		if required(root, k) != "" || contains(moved, k) || pinned[k] != "" && npmKitDir(root, k) != "" {
 			mods = append(mods, k+"@"+v)
 		}
 	}
@@ -183,6 +189,9 @@ func npmKits(root string) []npmKit {
 		}
 		var m struct{ Module string }
 		if json.Unmarshal(b, &m) == nil && m.Module != "" {
+			for _, p := range movedPaths {
+				m.Module = strings.Replace(m.Module, p[0], p[1], 1)
+			}
 			out = append(out, npmKit{m.Module, dir})
 		}
 	}

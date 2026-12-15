@@ -31,6 +31,9 @@ func doctor(root string, w io.Writer) error {
 	}
 
 	if old := oldModules(root); len(old) > 0 {
+		for i := range old {
+			old[i], _, _ = strings.Cut(old[i], " ")
+		}
 		bad("go.mod requires %s, which moved to github.com/liveforge → go run %s/cmd/live@latest upgrade", strings.Join(old, ", "), modPath)
 		return finish()
 	}
