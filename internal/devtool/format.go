@@ -236,7 +236,7 @@ func advance(st lineState, ln string) (res lineState) {
 				return st
 			}
 			switch actionWord(ln[i:]) {
-			case "if", "range", "with", "define", "block":
+			case "if", "range", "for", "with", "define", "block":
 				st.depth++
 			case "end":
 				st.depth--
