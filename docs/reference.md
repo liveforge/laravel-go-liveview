@@ -1738,6 +1738,33 @@ func (p *Report) Refresh(ctx context.Context) error {
 
 - `default:"…"` sets a prop's default, and `live:",required"` makes it
   required. An `Init()` method runs before props are set.
+- A prop whose type has a `Values()` method listing its values takes
+  only those: an option set.
+
+  ```go
+  // InputType is the kind of value an Input takes.
+  type InputType string
+
+  const (
+  	Text  InputType = "text"
+  	Email InputType = "email" // checked for an @ by the browser
+  	Date  InputType = "date"
+  )
+
+  func (InputType) Values() []InputType { return []InputType{Text, Email, Date} }
+  ```
+
+  A template that passes another value (`<Input type="emial">`) fails
+  when it loads, with a did-you-mean, and so does a `default` the set
+  doesn't list. A bound value (`:type="Kind"`) of the set's own type
+  passes; one converted from a plain string is checked as it renders. The
+  same check covers a handler's arguments and form fields, `live:"url"`
+  fields (an unknown value keeps the default) and client fields, so one
+  type serves the prop, the form and the address. `live lsp` completes
+  the values inside the attribute with their constants' comments,
+  underlines one the set doesn't list, and lists them on hover, for the
+  app's components and a kit's alike. A string, int or other type without
+  `Values` stays free.
 - An empty `live.Node` is false in `{{if}}`. Slots render with the
   caller's dot.
 - Fallthrough: `class` is appended to the root element's, and other

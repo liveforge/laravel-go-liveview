@@ -435,6 +435,9 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			}
 			cv, err := convert(f.Type(), val)
 			if err != nil {
+				if optionsOf(f.Type()) != nil {
+					return nil, fmt.Errorf("<%s %s>: %v", ct.typ.Name(), k, err)
+				}
 				return nil, fmt.Errorf("<%s %s>: a %s doesn't fit %s.%s, a %s", ct.typ.Name(), k, rv.Type(), ct.typ.Name(), ct.typ.Field(p.index).Name, f.Type())
 			}
 			f.Set(cv)
