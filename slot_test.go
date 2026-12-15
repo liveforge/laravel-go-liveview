@@ -71,7 +71,7 @@ func TestValueSlots(t *testing.T) {
 func TestValueSlotErrors(t *testing.T) {
 	for src, want := range map[string]string{
 		`<Table><slot:col lable="ID">x</slot:col></Table>`:                            `the slot's rows have no field Lable (did you mean label?)`,
-		`<Table><slot:col as="o">x</slot:col></Table>`:                                `name a variable, like as="$row"`,
+		`<Table><slot:col as="o-x">x</slot:col></Table>`:                              `name a variable, like as="$row"`,
 		`<Table><slot:caption>a</slot:caption><slot:caption>b</slot:caption></Table>`: `caption takes one`,
 		`<Table><slot:col as="$o">{{$o.Totl}}</slot:col></Table>`:                     `$o.Totl: Order has no field or method Totl (did you mean Total?)`,
 		`<Table><slot:colx>x</slot:colx></Table>`:                                     `has no slot "colx" (`,
