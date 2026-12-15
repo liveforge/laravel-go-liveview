@@ -281,21 +281,36 @@ mounts, so pages don't flicker.
 ## In a go.laravel.com app
 
 ```sh
-go get github.com/paulmanoni/laravel-go-liveview/laravel
+go run github.com/paulmanoni/laravel-go-liveview/cmd/live@latest install
+laravel live:dev
 ```
 
-```go
-laravel.Options{Packages: []laravel.Package{livelaravel.New()}} // bootstrap/app.go
-livelaravel.Live("/counter", &live.Counter{})                     // routes/web.go
-```
+`live install` needs nothing installed first. It looks before it changes
+anything, and adds only what is missing:
 
-`laravel live:init` does the rest of the setup in an Inertia app, and can
-run again safely: the `laravel-go-liveview` npm package at the Go
-module's version, the Vite plugin and a `resources/js/live.ts` entry in
-`vite.config`, `.air.toml` (live templates are read from disk in
-development, so saving one doesn't rebuild; a short `kill_delay`) and
-`.gitignore`. It checks the Go registration and the layout's
-`{{vite …}}` and prints the lines to add when they're missing.
+- the Go modules, at one version;
+- `livelaravel.New(livelaravel.Config{Templates: resources.Views, Vite: true})`
+  in `bootstrap/app.go`'s `Packages` (an app that registers it elsewhere
+  is left alone);
+- a layout, `handlers/layouts/app_layout.html`, that loads the live entry,
+  when the app has none, or the entry added to the app's one layout;
+- the `laravel-go-liveview` npm package, the Vite plugin and a
+  `resources/js/live.ts` entry in `vite.config`, `.air.toml` (live
+  templates are read from disk in development, so saving one doesn't
+  rebuild; a short `kill_delay`) and `.gitignore`;
+- then `npm install`, the `live` command at the same version, and
+  `go build ./...`.
+
+`--dry-run` shows each change as a diff and writes nothing. Run on an app
+that has it all, it says liveview is installed and changes nothing; on one
+set up part way, it finishes. What it can't do safely, such as choosing
+among several layouts, it prints to do by hand.
+
+`laravel live:doctor` (`live doctor`) checks the setup and changes
+nothing: the Go modules, the npm package and the `live` command at one
+version, npm's copy installed, and nothing left for `live install` to add.
+Each problem comes with the command that fixes it. `laravel live:init`
+does the frontend part alone, as before.
 
 Pages, layouts and components keep their `.html` beside their `.go`
 struct (see [Beside the struct](#beside-the-struct)). `resources/views`
