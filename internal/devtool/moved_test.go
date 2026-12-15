@@ -51,3 +51,18 @@ func TestMoveImportsToLiveforge(t *testing.T) {
 		t.Errorf("second run: %v %q", err, out.String())
 	}
 }
+
+// An option isn't a version: upgrade stops before it moves anything.
+func TestUpgradeRefusesAnOption(t *testing.T) {
+	root := t.TempDir()
+	mod := "module app\n\nrequire github.com/paulmanoni/laravel-go-liveview v0.18.12\n"
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte(mod), 0o644)
+	os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n\nimport _ \"github.com/paulmanoni/laravel-go-liveview\"\n"), 0o644)
+	err := upgrade(newOverlay(root), []string{"--help"})
+	if err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "go.mod")); string(got) != mod {
+		t.Errorf("go.mod changed:\n%s", got)
+	}
+}
