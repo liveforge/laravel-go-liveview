@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,7 +176,8 @@ func source(u unit, inTree bool) []byte {
 	}
 	if u.html {
 		fmt.Fprintf(&b, "%s%s\n\npackage %s\n\nimport (\n\t\"embed\"\n\n\t_live %q\n)\n\n", generatedHeader, where, u.pkg, livePath)
-		b.WriteString("// The templates beside this package's components.\n//\n//go:embed *.html\nvar _liveFiles embed.FS\n\nvar (\n\t_ = _live.Files(_liveFiles)\n")
+		embeds := strings.Join(append([]string{"*.html"}, setupScripts(u.dir)...), " ")
+		fmt.Fprintf(&b, "// The templates beside this package's components.\n//\n//go:embed %s\nvar _liveFiles embed.FS\n\nvar (\n\t_ = _live.Files(_liveFiles)\n", embeds)
 	} else {
 		fmt.Fprintf(&b, "%s%s\n\npackage %s\n\nimport _live %q\n\nvar (\n", generatedHeader, where, u.pkg, livePath)
 	}
@@ -219,6 +221,11 @@ func removeStale(root string, wanted map[string]bool) bool {
 			n := d.Name()
 			if p != root && (strings.HasPrefix(n, ".") || n == "vendor" || n == "node_modules") {
 				return filepath.SkipDir
+			}
+			if p != root {
+				if _, err := os.Stat(filepath.Join(p, "go.mod")); err == nil {
+					return filepath.SkipDir // another module's: its own register keeps them
+				}
 			}
 			return nil
 		}
@@ -494,6 +501,35 @@ func embedVar(path string) (name, pkg string) {
 		}
 	}
 	return "", ""
+}
+
+var setupSrc = regexp.MustCompile(`<script\s+setup\b[^>]*\ssrc="\./([^"/]+)"`)
+
+// setupScripts are the files beside dir's templates that a <script setup
+// src="./x.js"> names, embedded with them so a kit's scripts ship in its
+// Go module.
+func setupScripts(dir string) []string {
+	m, _ := filepath.Glob(filepath.Join(dir, "*.html"))
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range m {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, sm := range setupSrc.FindAllSubmatch(src, -1) {
+			name := string(sm[1])
+			if seen[name] {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // hasHTML reports whether dir holds a template.
