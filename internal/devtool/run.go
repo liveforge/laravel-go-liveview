@@ -12,7 +12,7 @@ import (
 )
 
 // Usage is the command line Run accepts.
-const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] | init [go args]"
+const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] | init | install [--dry-run] [--version v] | doctor | version [go args]"
 
 // ErrUsage is returned for an unknown command.
 var ErrUsage = errors.New("usage: " + Usage)
@@ -25,6 +25,14 @@ func Run(cmd string, args []string) error {
 	}
 	if cmd == "new" {
 		return Generate(args)
+	}
+	if cmd == "version" {
+		v := ownVersion()
+		if v == "" {
+			v = "(devel)"
+		}
+		fmt.Println("live " + v)
+		return nil
 	}
 	root, err := moduleRoot()
 	if err != nil {
@@ -63,26 +71,54 @@ func Run(cmd string, args []string) error {
 		return dev(ov, args)
 	case "upgrade":
 		return upgrade(ov, args)
+	case "install":
+		if installArgs(args) {
+			return install(root, args, os.Stdout)
+		}
+		return goCommand(ov, root, cmd, args)
+	case "doctor":
+		return doctor(root, os.Stdout)
 	case "init":
 		out, err := quiet(root, directEnv(), "go", "list", "-m", "-f", "{{.Version}}", modPath)
 		if err != nil || strings.TrimSpace(out) == "" {
 			return fmt.Errorf("live:init: the module doesn't require %s yet: go get %s/laravel first", modPath, modPath)
 		}
 		return initApp(root, gitRef(strings.TrimSpace(out)), true, os.Stdout)
-	case "build", "run", "test", "vet", "install", "list":
-		if _, err := ov.refresh(); err != nil {
-			return err
-		}
-		if cmd == "build" && !SkipAssets {
-			if err := buildAssets(root); err != nil {
-				return err
-			}
-		}
-		c := exec.Command("go", append([]string{cmd, "-overlay=" + ov.file()}, args...)...)
-		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-		return c.Run()
+	case "build", "run", "test", "vet", "list":
+		return goCommand(ov, root, cmd, args)
 	}
 	return ErrUsage
+}
+
+// goCommand runs a go command with the components registered through the
+// overlay.
+func goCommand(ov *overlay, root, cmd string, args []string) error {
+	if _, err := ov.refresh(); err != nil {
+		return err
+	}
+	if cmd == "build" && !SkipAssets {
+		if err := buildAssets(root); err != nil {
+			return err
+		}
+	}
+	c := exec.Command("go", append([]string{cmd, "-overlay=" + ov.file()}, args...)...)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return c.Run()
+}
+
+// installArgs says live install means the installer, not go install:
+// no arguments, or only the installer's own.
+func installArgs(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--dry-run" || a == "-n" || strings.HasPrefix(a, "--version="):
+		case a == "--version":
+			i++
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func moduleRoot() (string, error) {

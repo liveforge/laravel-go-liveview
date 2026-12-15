@@ -1320,6 +1320,15 @@ into your project.
   component package, so a package used only from templates needs no
   blank import.
 - `live clean` removes this project's overlay.
+- `live install [--dry-run] [--version v]` (`laravel live:install`) sets
+  liveview up in a go.laravel.com app, or finishes a setup left part done:
+  the Go modules, the package in `bootstrap/app.go`, a layout that loads
+  the live entry, the frontend setup of `live:init`, `npm install` and the
+  `live` command. A step already done is left alone; an app with nothing
+  missing is reported installed and not changed. `--dry-run` shows the
+  diffs.
+- `live doctor` (`laravel live:doctor`) checks the setup without changing
+  it and exits non-zero on a problem, naming the command that fixes it.
 - `live upgrade [version]` (`laravel live:upgrade` in an app) moves every
   liveview dependency to one version, the latest when none is given: the
   Go modules (`go get`), the `laravel-go-liveview` npm package when

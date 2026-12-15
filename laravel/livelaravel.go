@@ -241,7 +241,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.PageError = pageError
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -528,6 +528,35 @@ func (initCommand) Description() string {
 
 func (initCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("init", c.Args)
+}
+
+// installCommand is laravel live:install: finishes a liveview setup
+// left part done (the first install is live install, which needs no
+// registration to run).
+type installCommand struct{}
+
+func (installCommand) Name() string { return "live:install" }
+
+func (installCommand) Description() string {
+	return "Install liveview, or finish its setup: only what is missing is added (--dry-run shows it)"
+}
+
+func (installCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("install", append([]string{}, c.Args...))
+}
+
+// doctorCommand is laravel live:doctor: the setup checked, nothing
+// changed.
+type doctorCommand struct{}
+
+func (doctorCommand) Name() string { return "live:doctor" }
+
+func (doctorCommand) Description() string {
+	return "Check the liveview setup: Go modules, npm package and live command at one version, and nothing missing"
+}
+
+func (doctorCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("doctor", c.Args)
 }
 
 // buildCommand is laravel live:build: go build with every component
