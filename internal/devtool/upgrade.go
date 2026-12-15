@@ -31,6 +31,10 @@ func upgrade(ov *overlay, args []string) error {
 	root := ov.root
 	pinned := map[string]string{} // kit module → version asked for
 	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			// Not a version: "--help" read as one moved the app before go get failed.
+			return fmt.Errorf("usage: live:upgrade [version] [liveui@version] (no %s: it changes nothing until asked)", a)
+		}
 		name, v, isKit := strings.Cut(a, "@")
 		switch {
 		case isKit && name != "":
