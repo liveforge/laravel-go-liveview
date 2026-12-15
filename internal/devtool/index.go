@@ -39,7 +39,8 @@ type propInfo struct {
 	HasDefault        bool
 	Doc               string
 	Line, Col         int
-	File              string // where it is declared, when not the component's file
+	File              string       // where it is declared, when not the component's file
+	Options           []optionInfo // the values its type's Values method lists
 }
 
 // index reads every component struct in the module at root.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,8 @@ type lsp struct {
 	docs map[string]string // uri -> text
 
 	comps map[string]*compInfo
+	kits  map[string]*compInfo // a kit's component, by package dir and import name
+	dirs  map[string]string    // a package's dir, by import path
 	types map[string]*typeInfo
 	funcs []appFunc
 	sent  sendInfo
@@ -239,6 +242,8 @@ func (s *lsp) components() map[string]*compInfo {
 	}
 	if st := stamp(s.root, ".go"); st != s.stamp || s.comps == nil {
 		s.stamp, s.comps, s.types, s.sent = st, index(s.root), typesIndex(s.root), sends(s.root)
+		s.kits = nil
+		withOptions(s.comps, s.pkgDir)
 		s.funcs = appFuncs(s.root)
 	}
 	return s.comps
@@ -294,7 +299,7 @@ type diag struct {
 
 // diagnose reports what the template compiler would refuse at startup.
 func (s *lsp) diagnose(text string) []diag {
-	comps := s.components()
+	comps := s.componentsFor(text)
 	var out []diag
 	imported := map[string]bool{}
 	for _, im := range importsOf(text) {
@@ -305,8 +310,8 @@ func (s *lsp) diagnose(text string) []diag {
 		if name == "" || strings.HasPrefix(t.name, "x-") || builtin[t.name] {
 			continue // diagnoseImports, or built in
 		}
-		if ok, in := imported[t.name]; in && !ok {
-			continue // an island
+		if ok, in := imported[t.name]; in && !ok && comps[name] == nil {
+			continue // an island, or a kit's component the editor can't read
 		}
 		c, ok := comps[name]
 		if !ok {
@@ -326,6 +331,23 @@ func (s *lsp) diagnose(text string) []diag {
 		set := map[string]bool{}
 		for _, a := range t.attrs {
 			set[a.prop()] = true
+			if a.valAt < 0 || strings.HasPrefix(a.name, ":") {
+				continue
+			}
+			val := text[a.valAt:a.valTo]
+			if strings.Contains(val, "{{") {
+				continue
+			}
+			for _, p := range c.Props {
+				if p.Name == a.prop() && len(p.Options) > 0 && !slices.Contains(optionValues(p.Options), val) {
+					typ := p.Type[strings.LastIndex(p.Type, ".")+1:]
+					msg := fmt.Sprintf("%q isn't %s: it is %s", val, article(typ), orList(optionValues(p.Options)))
+					if dm := didYouMean(val, optionValues(p.Options)); dm != "" {
+						msg += fmt.Sprintf(" (did you mean %s?)", dm)
+					}
+					out = append(out, diag{a.valAt, a.valTo, msg})
+				}
+			}
 		}
 		for _, p := range c.Props {
 			if p.Required && !set[p.Name] {
@@ -398,7 +420,9 @@ func (s *lsp) completion(p docPos) any {
 		return sl
 	}
 
-	// A prop inside a component tag, outside any attribute value.
+	// A prop inside a component tag: its name, or the value of one
+	// with options.
+	comps = s.componentsFor(text)
 	for _, t := range scanTags(text) {
 		if off <= t.nameTo || off >= t.end && t.end != len(text) {
 			continue
@@ -409,7 +433,30 @@ func (s *lsp) completion(p docPos) any {
 		}
 		for _, a := range t.attrs {
 			if a.valAt >= 0 && off >= a.valAt && off <= a.valTo {
-				return items // inside a value
+				if strings.HasPrefix(a.name, ":") {
+					return items
+				}
+				for _, pr := range c.Props {
+					if pr.Name != a.prop() {
+						continue
+					}
+					r := rng{offsetPos(text, a.valAt), offsetPos(text, a.valTo)}
+					for i, o := range pr.Options {
+						detail := pr.Type
+						if o.Name != "" {
+							detail = o.Name + " " + pr.Type
+						}
+						if pr.HasDefault && pr.Default == o.Value {
+							detail += " (default)"
+						}
+						items = append(items, map[string]any{
+							"label": o.Value, "kind": 20, "detail": detail, "documentation": o.Doc,
+							"sortText": fmt.Sprintf("%03d", i), "filterText": o.Value,
+							"textEdit": map[string]any{"range": r, "newText": o.Value},
+						})
+					}
+				}
+				return items
 			}
 		}
 		set := map[string]bool{}
@@ -462,7 +509,7 @@ func propDetail(p propInfo) string {
 func (s *lsp) at(p docPos) (*compInfo, *propInfo, int, int) {
 	text := s.docs[p.TextDocument.URI]
 	off := posOffset(text, p.Position)
-	comps := s.components()
+	comps := s.componentsFor(text)
 	for _, t := range scanTags(text) {
 		if off < t.start || off > t.end {
 			continue
@@ -558,6 +605,16 @@ func (s *lsp) hover(p docPos) any {
 		}
 		if pr.HasDefault {
 			fmt.Fprintf(&b, "Default `%s`. ", pr.Default)
+		}
+		if len(pr.Options) > 0 {
+			b.WriteString("\n\nOne of:\n")
+			for _, o := range pr.Options {
+				fmt.Fprintf(&b, "- `%s`", o.Value)
+				if o.Doc != "" {
+					b.WriteString(" — " + o.Doc)
+				}
+				b.WriteString("\n")
+			}
 		}
 		if pr.Doc != "" {
 			b.WriteString("\n\n" + pr.Doc)

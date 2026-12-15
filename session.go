@@ -826,8 +826,20 @@ func lookup(args map[string]any, key string) (any, bool) {
 }
 
 // convert turns a JSON value (attributes and form fields arrive as
-// strings) into a value of type t.
+// strings) into a value of type t. A type that lists its values (see
+// optionsOf) takes only those.
 func convert(t reflect.Type, raw any) (reflect.Value, error) {
+	v, err := convertValue(t, raw)
+	if err != nil {
+		return v, err
+	}
+	if err := checkOption(v); err != nil {
+		return reflect.Value{}, err
+	}
+	return v, nil
+}
+
+func convertValue(t reflect.Type, raw any) (reflect.Value, error) {
 	if str, ok := raw.(string); ok {
 		switch t.Kind() {
 		case reflect.String:
