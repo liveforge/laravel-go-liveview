@@ -83,3 +83,29 @@ func TestValueSlotErrors(t *testing.T) {
 		}
 	}
 }
+
+type goLedger struct {
+	Orders []Order
+	Cols   []Col
+}
+
+func (p *goLedger) Template() string { return "goledger" }
+
+// A repeated slot's rows can come from Go as a prop instead of tags.
+func TestARepeatedSlotTakesItsRowsAsAProp(t *testing.T) {
+	e, err := engineWith(t, map[string]string{
+		"components/table.html": tableFiles["components/table.html"],
+		"goledger.html":         `<script setup>import Table from "./components/table"</script><Table :rows=".Orders" :cols=".Cols" />`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &goLedger{Orders: []Order{{1, "5"}}, Cols: []Col{{Label: "ID"}, {Label: "Total", Wide: true}}})
+	html, err := s.renderRoot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `<tr><th>ID</th><th class="wide">Total</th></tr><tr><td></td><td></td></tr>`; !strings.Contains(html, want) {
+		t.Fatalf("want\n%s\nin\n%s", want, html)
+	}
+}
