@@ -22,11 +22,21 @@ type About struct {
 	Title string
 }
 
+// Report is a page written in Go syntax, a prop and a bound attribute
+// included.
+type Report struct {
+	live.Component
+	Heading string
+	Note    string
+	Wide    bool
+}
+
 //go:embed *.html
 var files embed.FS
 
 var (
 	_ = live.Register[Dashboard]()
 	_ = live.Register[About]()
+	_ = live.Register[Report]()
 	_ = live.Files(files)
 )

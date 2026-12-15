@@ -42,6 +42,23 @@ func TestColocatedPages(t *testing.T) {
 	}
 }
 
+// A page beside its Go files is a component too, so its file is read
+// both ways: each is translated from Go syntax.
+func TestColocatedPageInGoSyntax(t *testing.T) {
+	for _, dev := range []bool{false, true} {
+		e, err := live.New(live.Config{Dev: dev})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := get(t, e, func() any { return &pages.Report{Heading: "Sales", Note: "draft", Wide: true} })
+		for _, want := range []string{`class="report wide"`, "<h1>Sales</h1>", `<p class="note">draft</p>`, `<p class="empty">Sales is empty</p>`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("dev=%v: report lacks %q:\n%s", dev, want, body)
+			}
+		}
+	}
+}
+
 type loose struct{}
 
 func TestColocatedPageMustBeAComponent(t *testing.T) {
