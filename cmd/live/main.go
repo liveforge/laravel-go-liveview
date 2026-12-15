@@ -13,9 +13,10 @@
 //	live test ./...        # also run, vet, install
 //	live overlay           # refresh it; prints the overlay file's path
 //	live clean             # remove this project's overlay
-//	live upgrade [v0.13.0] # move the go modules, npm package and this command to a version (latest)
+//	live upgrade [v0.13.0] [liveui@v0.2.0] # move the go modules, npm packages, kits and this command (latest)
 //	live install [--dry-run] # set liveview up in a go.laravel.com app; only what is missing
 //	live doctor            # check the setup: one version everywhere, nothing missing
+//	live add dialog menu   # copy a kit's components (liveui) into the app, to change
 //	live version           # this command's version
 //
 // The overlay is one small directory per project under the user cache

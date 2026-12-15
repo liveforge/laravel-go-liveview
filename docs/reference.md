@@ -1358,6 +1358,15 @@ into your project.
   diffs.
 - `live doctor` (`laravel live:doctor`) checks the setup without changing
   it and exits non-zero on a problem, naming the command that fixes it.
+- `live add <component>... [--dry-run] [--force] [--list] [--from module] [--dir handlers/components]`
+  (`laravel live:add`) copies components from a kit (liveui by default)
+  into the app, to change as its own. A component comes with its package
+  (`live add dialog` copies Dialog and ConfirmAction), the kit's packages
+  it imports and the scripts its templates load; the app's imports of
+  what was copied move to the copy. Each copied Go file starts with
+  `// live:add <module> <package> <version>`, which `live upgrade` and
+  `live doctor` read to say when the kit has changed what a copy came
+  from. `--force` replaces a copy (with `--dry-run`, it shows the diff).
 - `live upgrade [version]` (`laravel live:upgrade` in an app) moves every
   liveview dependency to one version, the latest when none is given: the
   Go modules (`go get`), the `laravel-go-liveview` npm package when
@@ -1365,7 +1374,11 @@ into your project.
   runs. Then it runs `live:init`. The library is fetched from GitHub
   (`GONOPROXY`), so a tag just pushed arrives at once, and it is still
   checked against the checksum database. Restart `live:dev` and reload
-  the editor after it.
+  the editor after it. Component kits move with it (one go.mod requires,
+  one npm installed, or one `live add` copied from): each to its newest
+  release whose go.mod accepts the new version, or to the one named as
+  `liveui@v0.2.0`. Copies are left alone; those the kit has since
+  changed are listed.
 - `live types` writes TypeScript types for component scripts into
   `.live/types` (gitignored), and `live dev` keeps them current from then
   on. See [Types](#types).

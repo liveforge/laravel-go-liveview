@@ -306,6 +306,14 @@ that has it all, it says liveview is installed and changes nothing; on one
 set up part way, it finishes. What it can't do safely, such as choosing
 among several layouts, it prints to do by hand.
 
+Components from a kit such as
+[liveui](https://github.com/paulmanoni/liveui) are imported by Go
+package (`import Dialog from "github.com/paulmanoni/liveui/dialog"`), or
+copied into the app to change as its own: `laravel live:add dialog`
+(`--list` shows what a kit has, `--dry-run` the diff).
+`laravel live:upgrade` moves the kits with liveview, and says when a kit
+has changed what a copy came from.
+
 `laravel live:doctor` (`live doctor`) checks the setup and changes
 nothing: the Go modules, the npm package and the `live` command at one
 version, npm's copy installed, and nothing left for `live install` to add.
