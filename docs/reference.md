@@ -472,11 +472,11 @@ var _ = live.Register[Button]() // optional with the live command
 - The import's name is the struct's name: `CartItem` for `cart_item.html`.
   A component may use its own tag without importing itself.
 - A component of another Go module, such as a kit's, is imported by its
-  package and its name: `import Dialog from "github.com/paulmanoni/liveui/dialog"`.
+  package and its name: `import Dialog from "github.com/liveforge/liveui/dialog"`.
   The app imports the package somewhere (a blank import, or the kit's
   package in `bootstrap/app.go`) so it registers. When the app has a
   `Dialog` of its own, the kit's is imported with its module's name in
-  front: `import LiveuiDialog from "github.com/paulmanoni/liveui/dialog"`.
+  front: `import LiveuiDialog from "github.com/liveforge/liveui/dialog"`.
   See [Component kits](#component-kits).
 - Props are kebab case, so `MaxLen` is `max-len`. A plain attribute is a
   string converted to the field's type (`id="row-{{.ID}}"`). A `:`
@@ -677,7 +677,7 @@ npm package from the same repository, holding a `live-kit.json` with its
 Go module:
 
 ```json
-{ "module": "github.com/paulmanoni/liveui" }
+{ "module": "github.com/liveforge/liveui" }
 ```
 
 The Vite plugin finds kits in `node_modules` by that file and bundles
@@ -1021,7 +1021,7 @@ resources/views/live/
 Once, add the plugin and load the app's scripts in the live layout:
 
 ```sh
-npm i -D github:paulmanoni/laravel-go-liveview react react-dom   # or vue
+npm i -D github:liveforge/laravel-go-liveview react react-dom   # or vue
 ```
 
 ```js
@@ -1112,7 +1112,7 @@ Live.island("Stars", (el, props, live) => {
 ## In a go.laravel.com app
 
 ```sh
-go get github.com/paulmanoni/laravel-go-liveview/laravel
+go get github.com/liveforge/laravel-go-liveview/laravel
 ```
 
 ```go
@@ -1310,7 +1310,7 @@ page.Find("#new").Click().AssertSee("New order")
 ## The live command
 
 ```sh
-go install github.com/paulmanoni/laravel-go-liveview/cmd/live@latest
+go install github.com/liveforge/laravel-go-liveview/cmd/live@latest
 live dev
 ```
 
@@ -1386,7 +1386,7 @@ into your project.
 ## Editor support (VS Code)
 
 ```sh
-go install github.com/paulmanoni/laravel-go-liveview/cmd/live@latest
+go install github.com/liveforge/laravel-go-liveview/cmd/live@latest
 cd editors/vscode && npm install
 ```
 

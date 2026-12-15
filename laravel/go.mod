@@ -1,10 +1,10 @@
-module github.com/paulmanoni/laravel-go-liveview/laravel
+module github.com/liveforge/laravel-go-liveview/laravel
 
 go 1.27
 
 require (
 	github.com/coder/websocket v1.8.16
-	github.com/paulmanoni/laravel-go-liveview v0.18.12
+	github.com/liveforge/laravel-go-liveview v0.18.12
 	github.com/redis/go-redis/v9 v9.23.0
 	go.laravel.com v0.3.0
 )
@@ -44,4 +44,4 @@ require (
 
 // Local builds use the checkout; apps that go get this module use the
 // version required above. Bump it when this module needs newer core API.
-replace github.com/paulmanoni/laravel-go-liveview => ../
+replace github.com/liveforge/laravel-go-liveview => ../

@@ -10,7 +10,7 @@ import (
 
 // register is a package's generated registration file.
 func register(pkg string, types ...string) string {
-	s := "package " + pkg + "\n\nimport (\n\t\"embed\"\n\n\t_live \"github.com/paulmanoni/laravel-go-liveview\"\n)\n\n//go:embed *.html\nvar _liveFiles embed.FS\n\nvar _ = _live.Files(_liveFiles)\n"
+	s := "package " + pkg + "\n\nimport (\n\t\"embed\"\n\n\t_live \"github.com/liveforge/laravel-go-liveview\"\n)\n\n//go:embed *.html\nvar _liveFiles embed.FS\n\nvar _ = _live.Files(_liveFiles)\n"
 	for _, t := range types {
 		s += "var _ = _live.Register[" + t + "]()\n"
 	}
@@ -27,19 +27,19 @@ func TestComponentKitModule(t *testing.T) {
 	liveRoot, _ := filepath.Abs(".")
 	sum, _ := os.ReadFile(filepath.Join(liveRoot, "go.sum"))
 	files := map[string]string{
-		"kit/go.mod":                     "module example.com/kit\n\ngo 1.26\n\nrequire github.com/paulmanoni/laravel-go-liveview v0.0.0\n\nreplace github.com/paulmanoni/laravel-go-liveview => " + liveRoot + "\n",
+		"kit/go.mod":                     "module example.com/kit\n\ngo 1.26\n\nrequire github.com/liveforge/laravel-go-liveview v0.0.0\n\nreplace github.com/liveforge/laravel-go-liveview => " + liveRoot + "\n",
 		"kit/go.sum":                     string(sum),
-		"kit/dialog/dialog.go":           "package dialog\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Dialog struct {\n\tlive.Component\n\tTitle    string\n\tChildren live.Node\n}\n\ntype Confirm struct{ live.Component }\n",
+		"kit/dialog/dialog.go":           "package dialog\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Dialog struct {\n\tlive.Component\n\tTitle    string\n\tChildren live.Node\n}\n\ntype Confirm struct{ live.Component }\n",
 		"kit/dialog/dialog.html":         `<section class="kit-dialog"><h2>{{ Title }}</h2>{{ Children }}</section>`,
 		"kit/dialog/confirm.html":        `<b>confirm</b>`,
 		"kit/dialog/zz_live_register.go": register("dialog", "Confirm", "Dialog"),
 
-		"app/go.mod":                         "module example.com/app\n\ngo 1.26\n\nrequire (\n\tgithub.com/paulmanoni/laravel-go-liveview v0.0.0\n\texample.com/kit v0.0.0\n)\n\nreplace (\n\tgithub.com/paulmanoni/laravel-go-liveview => " + liveRoot + "\n\texample.com/kit => ../kit\n)\n",
+		"app/go.mod":                         "module example.com/app\n\ngo 1.26\n\nrequire (\n\tgithub.com/liveforge/laravel-go-liveview v0.0.0\n\texample.com/kit v0.0.0\n)\n\nreplace (\n\tgithub.com/liveforge/laravel-go-liveview => " + liveRoot + "\n\texample.com/kit => ../kit\n)\n",
 		"app/go.sum":                         string(sum),
-		"app/components/dialog.go":           "package components\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Dialog struct{ live.Component }\n",
+		"app/components/dialog.go":           "package components\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Dialog struct{ live.Component }\n",
 		"app/components/dialog.html":         `<p class="app-dialog">mine</p>`,
 		"app/components/zz_live_register.go": register("components", "Dialog"),
-		"app/pages/home.go":                  "package pages\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Home struct{ live.Component }\n\ntype Wrong struct{ live.Component }\n",
+		"app/pages/home.go":                  "package pages\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Home struct{ live.Component }\n\ntype Wrong struct{ live.Component }\n",
 		"app/pages/home.html": `<main>
 <script setup>
 import Dialog from "@/components/dialog"
@@ -56,7 +56,7 @@ import (
 	"io"
 	"net/http/httptest"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 	_ "example.com/app/components"
 	_ "example.com/kit/dialog"
 	"example.com/app/pages"

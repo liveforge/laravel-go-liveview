@@ -8,8 +8,8 @@ import (
 	"embed"
 	"io/fs"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"
+	live "github.com/liveforge/laravel-go-liveview"
+	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
 	"go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/routing"

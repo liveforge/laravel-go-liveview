@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Client, island adapters and Vite plugin for laravel-go-liveview.",
   "type": "module",
-  "repository": "https://github.com/paulmanoni/laravel-go-liveview",
+  "repository": "https://github.com/liveforge/laravel-go-liveview",
   "files": [
     "client/"
   ],

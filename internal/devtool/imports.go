@@ -32,7 +32,7 @@ func importsOf(text string) []tplImport {
 }
 
 // goPackage reports whether spec is a Go package, such as a component
-// kit's: github.com/paulmanoni/liveui/dialog.
+// kit's: github.com/liveforge/liveui/dialog.
 func goPackage(spec string) bool {
 	first, rest, ok := strings.Cut(spec, "/")
 	return ok && rest != "" && strings.Contains(first, ".") && !strings.HasPrefix(first, ".")

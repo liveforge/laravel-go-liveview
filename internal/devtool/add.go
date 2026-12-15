@@ -13,7 +13,7 @@ import (
 )
 
 // defaultKit is the component kit live add copies from.
-const defaultKit = "github.com/paulmanoni/liveui"
+const defaultKit = "github.com/liveforge/liveui"
 
 // live add copies a kit's components into the app, shadcn-style: the
 // copy is the app's own, to change. A component comes with its package

@@ -36,7 +36,7 @@ func TestInitSetsUpAnInertiaApp(t *testing.T) {
 	if err := json.Unmarshal([]byte(read("package.json")), &pkg); err != nil {
 		t.Fatalf("package.json: %v\n%s", err, read("package.json"))
 	}
-	if pkg.DevDependencies["laravel-go-liveview"] != "github:paulmanoni/laravel-go-liveview#v0.18.5" || pkg.DevDependencies["vite"] == "" {
+	if pkg.DevDependencies["laravel-go-liveview"] != "github:liveforge/laravel-go-liveview#v0.18.5" || pkg.DevDependencies["vite"] == "" {
 		t.Errorf("package.json: %s", read("package.json"))
 	}
 	vite := read("vite.config.ts")

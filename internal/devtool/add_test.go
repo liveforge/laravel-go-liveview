@@ -15,18 +15,18 @@ func fakeKit(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"go.mod":                        "module example.com/liveui\n\ngo 1.26\n\nrequire github.com/paulmanoni/laravel-go-liveview v0.18.12\n",
+		"go.mod":                        "module example.com/liveui\n\ngo 1.26\n\nrequire github.com/liveforge/laravel-go-liveview v0.18.12\n",
 		"liveui.go":                     "// Package liveui is a kit.\npackage liveui\n",
 		"live-kit.json":                 `{"module": "example.com/liveui"}`,
 		"package.json":                  `{"name": "liveui", "repository": {"url": "https://github.com/acme/liveui.git"}, "dependencies": {"sweetalert2": "^11"}}`,
 		"internal/icon/icon.go":         "package icon\n\nfunc SVG(name string) string { return name }\n",
-		"dialog/dialog.go":              "package dialog\n\nimport (\n\tlive \"github.com/paulmanoni/laravel-go-liveview\"\n\n\t\"example.com/liveui/internal/icon\"\n)\n\ntype Dialog struct{ live.Component }\n\nfunc (d *Dialog) Close() string { return icon.SVG(\"close\") }\n",
+		"dialog/dialog.go":              "package dialog\n\nimport (\n\tlive \"github.com/liveforge/laravel-go-liveview\"\n\n\t\"example.com/liveui/internal/icon\"\n)\n\ntype Dialog struct{ live.Component }\n\nfunc (d *Dialog) Close() string { return icon.SVG(\"close\") }\n",
 		"dialog/dialog.html":            "<dialog>\n  <script setup>\n    import { openDialog } from \"../js/dialog\";\n  </script>\n</dialog>\n",
-		"dialog/confirm_action.go":      "package dialog\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype ConfirmAction struct{ live.LiveComponent }\n",
+		"dialog/confirm_action.go":      "package dialog\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype ConfirmAction struct{ live.LiveComponent }\n",
 		"dialog/confirm_action.html":    "<div></div>\n",
 		"dialog/zz_live_register.go":    "package dialog\n",
 		"dialog/dialog_test.go":         "package dialog\n",
-		"document/document_viewer.go":   "package document\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype DocumentViewer struct{ live.LiveComponent }\n",
+		"document/document_viewer.go":   "package document\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype DocumentViewer struct{ live.LiveComponent }\n",
 		"document/document_viewer.html": "<span>\n  <script setup>\n    import Dialog from \"example.com/liveui/dialog\"\n  </script>\n  <Dialog />\n</span>\n",
 		"js/dialog.ts":                  "import { a } from './util';\nexport const openDialog = a;\n",
 		"js/util.ts":                    "export const a = 1;\n",
@@ -54,7 +54,7 @@ func kitApp(t *testing.T) (root string, read func(string) string) {
 	files := map[string]string{
 		"go.mod":                        "module app\n\ngo 1.26\n\nrequire example.com/liveui v0.2.0\n",
 		"handlers/pages/live.go":        "package pages\n\nimport (\n\t_ \"example.com/liveui/dialog\"\n\t_ \"example.com/liveui/document\"\n)\n",
-		"handlers/pages/home/home.go":   "package home\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Home struct{ live.Component }\n",
+		"handlers/pages/home/home.go":   "package home\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Home struct{ live.Component }\n",
 		"handlers/pages/home/home.html": "<main>\n  <script setup>\n    import LiveuiDialog from \"example.com/liveui/dialog\"\n    import DocumentViewer from \"example.com/liveui/document\"\n  </script>\n  <LiveuiDialog :open=\"Open\">x</LiveuiDialog>\n  <DocumentViewer />\n</main>\n",
 		"package.json":                  "{\n  \"devDependencies\": {}\n}\n",
 	}
@@ -135,7 +135,7 @@ func TestLiveAddRefusesANameTheAppHas(t *testing.T) {
 	fakeKit(t)
 	root, _ := kitApp(t)
 	os.MkdirAll(filepath.Join(root, "handlers/components"), 0o755)
-	os.WriteFile(filepath.Join(root, "handlers/components/dialog.go"), []byte("package components\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Dialog struct{ live.Component }\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "handlers/components/dialog.go"), []byte("package components\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Dialog struct{ live.Component }\n"), 0o644)
 	os.WriteFile(filepath.Join(root, "handlers/components/zz_live_register.go"), []byte("package components\n\nvar _ = live.Register[Dialog]()\n"), 0o644)
 	err := add(root, []string{"confirm-action", "--from=" + kitMod}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "the app has a Dialog of its own (handlers/components)") {

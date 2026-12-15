@@ -33,11 +33,25 @@ http.ListenAndServe(":8080", nil)
 ```
 
 ```sh
-go get github.com/paulmanoni/laravel-go-liveview
+go get github.com/liveforge/laravel-go-liveview
 ```
 
 Every option, rule and edge case is in the
 [reference](docs/reference.md).
+
+> **Moved to the liveforge organization.** From v0.19.0 the module is
+> `github.com/liveforge/laravel-go-liveview` (and the component kit
+> `github.com/liveforge/liveui`). Versions up to v0.18.12 keep the old
+> `github.com/paulmanoni/...` path and get no more releases. Move an app
+> once with the new command, which rewrites its imports, `go.mod` and
+> `package.json`, then upgrades as usual:
+>
+> ```sh
+> go run github.com/liveforge/laravel-go-liveview/cmd/live@latest upgrade
+> ```
+>
+> After that, `laravel live:upgrade` works as before. `laravel live:doctor`
+> says so when an app still uses the old path.
 
 ## Events
 
@@ -281,7 +295,7 @@ mounts, so pages don't flicker.
 ## In a go.laravel.com app
 
 ```sh
-go run github.com/paulmanoni/laravel-go-liveview/cmd/live@latest install
+go run github.com/liveforge/laravel-go-liveview/cmd/live@latest install
 laravel live:dev
 ```
 
@@ -305,14 +319,6 @@ anything, and adds only what is missing:
 that has it all, it says liveview is installed and changes nothing; on one
 set up part way, it finishes. What it can't do safely, such as choosing
 among several layouts, it prints to do by hand.
-
-Components from a kit such as
-[liveui](https://github.com/paulmanoni/liveui) are imported by Go
-package (`import Dialog from "github.com/paulmanoni/liveui/dialog"`), or
-copied into the app to change as its own: `laravel live:add dialog`
-(`--list` shows what a kit has, `--dry-run` the diff).
-`laravel live:upgrade` moves the kits with liveview, and says when a kit
-has changed what a copy came from.
 
 `laravel live:doctor` (`live doctor`) checks the setup and changes
 nothing: the Go modules, the npm package and the `live` command at one
@@ -339,8 +345,9 @@ a permission name or a policy ability:
 templates for you, with Vite (`npm run dev`) beside it. `laravel live:build` builds it the same way. Restart
 `live:dev` after upgrading the library, so the new generator writes the
 registration files. `laravel live:upgrade` upgrades everything at once
-(Go modules, npm package, the `live` command): add a version, like
-`laravel live:upgrade v0.13.0`, or leave it out for the latest. It then runs
+(Go modules, npm package, component kits, the `live` command): add a
+version, like `laravel live:upgrade v0.19.0`, or leave it out for the
+latest. It then runs
 `live:init`, so setup a new version needs is added.
 
 Test a page as `webtest` tests a route
@@ -351,9 +358,53 @@ page := livetest.Visit(t, webtest.New(t, app), "/levels")
 page.Submit("Save", url.Values{"name": {""}}).AssertInvalid("name")
 ```
 
+### Component kits
+
+[liveui](https://github.com/liveforge/liveui) is a kit of ready-made
+components (Dialog, ConfirmAction, RowMenu, EmptyState, TableSkeleton,
+DocumentViewer). Use it in either of two ways:
+
+- **As a dependency**: `go get github.com/liveforge/liveui` and
+  `npm install github:liveforge/liveui`, add
+  `@import "liveui/css/theme.css"; @import "liveui/css";` to the app's CSS,
+  and import components by Go package:
+
+  ```html
+  <script setup>
+    import Dialog from "github.com/liveforge/liveui/dialog"
+  </script>
+  <Dialog :open="Open"><slot:title>Hello</slot:title>…</Dialog>
+  ```
+
+  A kit's component doesn't clash with one of the app's of the same name:
+  its tag is `liveui--dialog`, and the import can also be named
+  `LiveuiDialog`.
+
+- **Copied, to change as the app's own**:
+
+  ```sh
+  laravel live:add --list            # what the kit has
+  laravel live:add dialog --dry-run  # the diff, nothing written
+  laravel live:add dialog feedback   # copy into handlers/components
+  ```
+
+  A component comes with the rest of its package, the kit packages it
+  imports and the scripts its templates load, and the app's imports move
+  to the copy. Each copied Go file starts with
+  `// live:add <module> <package> <version>`. `--force` replaces a copy,
+  `--from` names another kit, `--dir` another folder.
+
+`laravel live:upgrade` moves kits with liveview: each to its newest
+release that works with the new version, or the one you name
+(`laravel live:upgrade v0.19.0 liveui@v0.2.0`), with its npm package at
+the same commit. Copies are never changed: it lists the ones whose source
+the kit has changed since, and `live add <package> --force --dry-run`
+shows how. `laravel live:doctor` checks the kit's Go and npm versions
+agree and lists the copies.
+
 ## Tools
 
-- `go install github.com/paulmanoni/laravel-go-liveview/cmd/live@latest`
+- `go install github.com/liveforge/laravel-go-liveview/cmd/live@latest`
   gives `live dev`, which builds and restarts on save, and registers
   components without `live.Register` lines.
 - The VS Code extension in `editors/vscode` completes tags, props, fields,

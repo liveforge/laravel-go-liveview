@@ -15,8 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	live "github.com/paulmanoni/laravel-go-liveview"
-	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"
+	live "github.com/liveforge/laravel-go-liveview"
+	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
 	"go.laravel.com"
 	"go.laravel.com/broadcast"
 	"go.laravel.com/config"

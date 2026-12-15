@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 	"go.laravel.com/config"
 	"go.laravel.com/web"
 )

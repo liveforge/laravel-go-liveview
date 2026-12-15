@@ -97,7 +97,7 @@ func TestBus(t *testing.T) {
 	Publish(context.Background(), "orders.1", shipped{N: 2})
 	select {
 	case data := <-ch:
-		if !strings.Contains(string(data), `"t":"github.com/paulmanoni/laravel-go-liveview.shipped"`) || !strings.Contains(string(data), `"d":{"N":2}`) {
+		if !strings.Contains(string(data), `"t":"github.com/liveforge/laravel-go-liveview.shipped"`) || !strings.Contains(string(data), `"d":{"N":2}`) {
 			t.Fatalf("on the bus: %s", data)
 		}
 	case <-time.After(time.Second):
@@ -105,7 +105,7 @@ func TestBus(t *testing.T) {
 	}
 	// Another process's message is decoded into the listener's type;
 	// one of a type nobody here listens for is dropped.
-	remote(t, b, "orders.1", "github.com/paulmanoni/laravel-go-liveview.other", map[string]int{"N": 100})
+	remote(t, b, "orders.1", "github.com/liveforge/laravel-go-liveview.other", map[string]int{"N": 100})
 	remote(t, b, "orders.1", typeKey(reflect.TypeOf(shipped{})), shipped{N: 3})
 	var got []string
 	for i := 0; i < 5 && !strings.Contains(strings.Join(got, ""), `"5"`); i++ {

@@ -5,7 +5,7 @@ import (
 
 	"go.laravel.com/redis"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 // RedisBus is a live.Bus on Redis pub/sub, so Listen and Publish reach

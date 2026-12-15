@@ -13,7 +13,7 @@ import (
 
 // modPath is the library's module; its laravel package is a module of
 // its own under it.
-const modPath = "github.com/paulmanoni/laravel-go-liveview"
+const modPath = "github.com/liveforge/laravel-go-liveview"
 
 // upgrade moves the project to version of the library (latest when
 // empty): the Go modules it requires, the npm package when package.json
@@ -47,6 +47,9 @@ func upgrade(ov *overlay, args []string) error {
 		default:
 			return fmt.Errorf("usage: live:upgrade [version] [liveui@version]")
 		}
+	}
+	if err := moveImports(root, os.Stdout); err != nil {
+		return err
 	}
 	kits := kitsOf(root)
 	for mod := range pinned {
@@ -93,7 +96,7 @@ func upgrade(ov *overlay, args []string) error {
 	npm := []string{}
 	pkg, _ := os.ReadFile(filepath.Join(root, "package.json"))
 	if strings.Contains(string(pkg), `"laravel-go-liveview"`) {
-		npm = append(npm, "github:paulmanoni/laravel-go-liveview#"+gitRef(got))
+		npm = append(npm, "github:liveforge/laravel-go-liveview#"+gitRef(got))
 	}
 	var behind []string
 	for _, k := range kits {

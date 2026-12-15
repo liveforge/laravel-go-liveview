@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 // manifests are where a Vite build writes its manifest, under public/.

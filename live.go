@@ -39,7 +39,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/paulmanoni/laravel-go-liveview/internal/testhook"
+	"github.com/liveforge/laravel-go-liveview/internal/testhook"
 )
 
 // Mounter is implemented by a page that loads its state from the

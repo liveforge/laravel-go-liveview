@@ -117,7 +117,7 @@ const jsTypes = new Set(["", "module", "text/javascript", "application/javascrip
 const goImport = /(^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"'.@/][^"']*)["']/gm;
 
 // goPackage reports whether spec is a Go package path: its first element
-// is a domain (github.com/paulmanoni/liveui/dialog).
+// is a domain (github.com/liveforge/liveui/dialog).
 export function goPackage(spec) {
   const i = spec.indexOf("/");
   const first = spec.slice(0, i);
@@ -125,7 +125,7 @@ export function goPackage(spec) {
 }
 
 // kitName is a Go module's name in its components' tags, as the server
-// spells it: liveui for github.com/paulmanoni/liveui, ui for
+// spells it: liveui for github.com/liveforge/liveui, ui for
 // example.com/ui/v2.
 export function kitName(mod) {
   const parts = mod.split("/");

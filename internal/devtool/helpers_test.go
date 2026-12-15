@@ -9,7 +9,7 @@ import (
 
 func TestHelperCompletionAndHover(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n\nrequire github.com/paulmanoni/laravel-go-liveview/laravel v0.11.0\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n\nrequire github.com/liveforge/laravel-go-liveview/laravel v0.11.0\n"), 0o644)
 	s := &lsp{root: root}
 
 	text := `<a {{if request.Ro}}aria-current="page"{{end}}>`

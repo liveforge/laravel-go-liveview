@@ -7,7 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 // A binary deployed without public/ reads the manifest from the embedded

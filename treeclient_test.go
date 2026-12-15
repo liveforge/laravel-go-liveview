@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/paulmanoni/laravel-go-liveview/internal/treeclient"
+	"github.com/liveforge/laravel-go-liveview/internal/treeclient"
 )
 
 // browser is what client/live.js does with trees, in Go: it applies

@@ -17,8 +17,8 @@ import (
 	"go.laravel.com/web"
 	"go.laravel.com/webtest"
 
-	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"
-	"github.com/paulmanoni/laravel-go-liveview/laravel/livetest"
+	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
+	"github.com/liveforge/laravel-go-liveview/laravel/livetest"
 )
 
 type Records struct{}

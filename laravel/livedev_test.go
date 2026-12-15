@@ -12,7 +12,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	livelaravel "github.com/paulmanoni/laravel-go-liveview/laravel"
+	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
 	"go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/console"
@@ -127,8 +127,8 @@ func TestLiveBuild(t *testing.T) {
 func TestLiveUpgrade(t *testing.T) {
 	dir, bin := t.TempDir(), t.TempDir()
 	log := filepath.Join(t.TempDir(), "log")
-	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n\nrequire (\n\tgithub.com/paulmanoni/laravel-go-liveview v0.12.4\n\tgithub.com/paulmanoni/laravel-go-liveview/laravel v0.12.4\n)\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"dependencies":{"laravel-go-liveview":"github:paulmanoni/laravel-go-liveview#v0.12.4"}}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n\nrequire (\n\tgithub.com/liveforge/laravel-go-liveview v0.12.4\n\tgithub.com/liveforge/laravel-go-liveview/laravel v0.12.4\n)\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"dependencies":{"laravel-go-liveview":"github:liveforge/laravel-go-liveview#v0.12.4"}}`), 0o644)
 	fake := "#!/bin/sh\ncase \"$1 $2\" in\n\"env GOMOD\") echo \"$PWD/go.mod\";;\n\"env GONOPROXY\") echo;;\n\"list -m\") echo v0.13.0;;\n*) echo \"$(basename $0) $* GONOPROXY=$GONOPROXY GOPRIVATE=$GOPRIVATE\" >> " + log + ";;\nesac\n"
 	for _, name := range []string{"go", "npm"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(fake), 0o755); err != nil {
@@ -155,9 +155,9 @@ func TestLiveUpgrade(t *testing.T) {
 		t.Fatalf("live:upgrade: %v\n%s", err, stdout.String())
 	}
 	got, _ := os.ReadFile(log)
-	want := "go get github.com/paulmanoni/laravel-go-liveview@latest github.com/paulmanoni/laravel-go-liveview/laravel@latest GONOPROXY=github.com/paulmanoni/laravel-go-liveview GOPRIVATE=\n" +
-		"npm install github:paulmanoni/laravel-go-liveview#v0.13.0 GONOPROXY= GOPRIVATE=\n" +
-		"go install github.com/paulmanoni/laravel-go-liveview/cmd/live@v0.13.0 GONOPROXY=github.com/paulmanoni/laravel-go-liveview GOPRIVATE=\n"
+	want := "go get github.com/liveforge/laravel-go-liveview@latest github.com/liveforge/laravel-go-liveview/laravel@latest GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n" +
+		"npm install github:liveforge/laravel-go-liveview#v0.13.0 GONOPROXY= GOPRIVATE=\n" +
+		"go install github.com/liveforge/laravel-go-liveview/cmd/live@v0.13.0 GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n"
 	if string(got) != want {
 		t.Fatalf("ran:\n%s\nwant:\n%s", got, want)
 	}

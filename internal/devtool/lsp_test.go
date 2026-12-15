@@ -55,7 +55,7 @@ func TestLSP(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "data.go"), []byte(`package live
 
-import live "github.com/paulmanoni/laravel-go-liveview"
+import live "github.com/liveforge/laravel-go-liveview"
 
 // Data shows a title.
 type Data struct {
@@ -291,7 +291,7 @@ func TestLSPStreams(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "feed.go"), []byte(`package views
 
-import live "github.com/paulmanoni/laravel-go-liveview"
+import live "github.com/liveforge/laravel-go-liveview"
 
 type Feed struct {
 	Posts live.Stream[Post]
@@ -349,7 +349,7 @@ func TestLSPHelpersAndTemplates(t *testing.T) {
 	dir := filepath.Join(root, "resources", "views", "live")
 	os.MkdirAll(filepath.Join(root, "resources", "views", "posts"), 0o755)
 	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n\nrequire github.com/paulmanoni/laravel-go-liveview/laravel v0.5.0\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n\nrequire github.com/liveforge/laravel-go-liveview/laravel v0.5.0\n"), 0o644)
 	os.WriteFile(filepath.Join(root, "resources", "views", "posts", "teaser.html"), []byte(`<b>{{.}}</b>{{define "orders.row"}}{{end}}`), 0o644)
 	os.WriteFile(filepath.Join(dir, "counter.go"), []byte("package live\n\ntype Counter struct{ Clicks int }\n"), 0o644)
 	c := start(t, root)
@@ -383,7 +383,7 @@ func TestLSPCodeActions(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "counter.go"), []byte("package live\n\ntype Counter struct{ N int }\n\nfunc (c *Counter) Add(ctx context.Context) error { return nil }\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "card.go"), []byte("package live\n\nimport live \"github.com/paulmanoni/laravel-go-liveview\"\n\ntype Card struct {\n\tlive.Component\n\tTitle string\n}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "card.go"), []byte("package live\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Card struct {\n\tlive.Component\n\tTitle string\n}\n"), 0o644)
 	c := start(t, root)
 	uri := pathURI(filepath.Join(dir, "counter.html"))
 	text := "<button @click=\"Remove(.Row.ID, 2, 'x')\">x</button>\n<button @click=\"Add\">+</button>\n<Card title=\"a\" is-open=\"yes\" class=\"c\"></Card>"
@@ -423,7 +423,7 @@ func TestLSPComponentProps(t *testing.T) {
 import (
 	"context"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 type Table struct {

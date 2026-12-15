@@ -121,15 +121,15 @@ fs.rmSync(root, { recursive: true });
 }
 
 {
-  check(goPackage("github.com/paulmanoni/liveui/dialog") && !goPackage("lodash") && !goPackage("./x") && !goPackage("@scope/x"), "Go package paths");
-  check(kitName("github.com/paulmanoni/liveui") === "liveui" && kitName("example.com/UI_Kit/v2") === "ui-kit", "kit names as the server spells them");
+  check(goPackage("github.com/liveforge/liveui/dialog") && !goPackage("lodash") && !goPackage("./x") && !goPackage("@scope/x"), "Go package paths");
+  check(kitName("github.com/liveforge/liveui") === "liveui" && kitName("example.com/UI_Kit/v2") === "ui-kit", "kit names as the server spells them");
 
   // A kit npm installed: its components' tags carry its name, and a
   // template's Go-package import is the server's, not Vite's.
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "live-kit-"));
   const kit = path.join(root, "node_modules/liveui");
   fs.mkdirSync(path.join(kit, "dialog"), { recursive: true });
-  fs.writeFileSync(path.join(kit, "live-kit.json"), '{"module": "github.com/paulmanoni/liveui"}');
+  fs.writeFileSync(path.join(kit, "live-kit.json"), '{"module": "github.com/liveforge/liveui"}');
   fs.writeFileSync(path.join(kit, "dialog/dialog.go"), "package dialog");
   fs.writeFileSync(path.join(kit, "dialog/dialog.html"), "<dialog><script setup>const open = 1</script></dialog>");
   fs.mkdirSync(path.join(root, "node_modules/other"));
@@ -141,7 +141,7 @@ fs.rmSync(root, { recursive: true });
   plugin.configResolved({ root });
   check(plugin.load("\0virtual:live-islands").includes('"liveui--dialog"'), "kit scripts are registered");
 
-  const src = '<div><script setup>import Dialog from "github.com/paulmanoni/liveui/dialog"\nimport x from "lodash"\nconst a = x</script></div>';
+  const src = '<div><script setup>import Dialog from "github.com/liveforge/liveui/dialog"\nimport x from "lodash"\nconst a = x</script></div>';
   const code = componentModule(src, path.join(root, "page.html"), [root]).code;
   check(!code.includes("github.com") && code.includes('"lodash"'), "Go-package imports go, npm ones stay: " + code);
   fs.mkdirSync(path.join(root, "node_modules/socket.io"));

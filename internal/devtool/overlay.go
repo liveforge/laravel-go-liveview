@@ -17,7 +17,7 @@ import (
 	"strings"
 )
 
-const livePath = "github.com/paulmanoni/laravel-go-liveview"
+const livePath = "github.com/liveforge/laravel-go-liveview"
 
 // overlay is a project's registration files and the go overlay file that
 // maps them into its packages.

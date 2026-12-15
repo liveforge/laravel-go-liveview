@@ -4,7 +4,7 @@ package components
 import (
 	"embed"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
+	live "github.com/liveforge/laravel-go-liveview"
 )
 
 // EmptyState is a stateless component beside its template.

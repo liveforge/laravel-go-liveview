@@ -14,7 +14,7 @@ function serverCommand() {
     execFileSync(process.platform === "win32" ? "where" : "which", ["live"], { stdio: "ignore" });
     return ["live", "lsp"];
   } catch {
-    return ["go", "run", "github.com/paulmanoni/laravel-go-liveview/cmd/live@latest", "lsp"];
+    return ["go", "run", "github.com/liveforge/laravel-go-liveview/cmd/live@latest", "lsp"];
   }
 }
 
@@ -34,7 +34,7 @@ function activate(context) {
   client.start().catch((err) => {
     vscode.window.showErrorMessage(
       `Go LiveView: could not start ${command} ${args.join(" ")}: ${err.message}. ` +
-        "Install it with: go install github.com/paulmanoni/laravel-go-liveview/cmd/live@latest",
+        "Install it with: go install github.com/liveforge/laravel-go-liveview/cmd/live@latest",
     );
   });
   context.subscriptions.push({ dispose: () => client && client.stop() });

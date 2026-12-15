@@ -25,7 +25,7 @@ import (
 // A component of another module, such as a kit's, is imported by its Go
 // package and its name:
 //
-//	import Dialog from "github.com/paulmanoni/liveui/dialog"
+//	import Dialog from "github.com/liveforge/liveui/dialog"
 //
 // When the app has a Dialog of its own, the kit's is imported with its
 // module's name before it: import LiveuiDialog from "…/liveui/dialog".
@@ -154,7 +154,7 @@ func (r *importResolver) resolve(file, spec string, ln int) (string, bool, error
 }
 
 // goPackage reports whether spec names a Go package: a path whose first
-// element is a domain, github.com/paulmanoni/liveui/dialog.
+// element is a domain, github.com/liveforge/liveui/dialog.
 func goPackage(spec string) bool {
 	first, rest, ok := strings.Cut(spec, "/")
 	return ok && rest != "" && strings.Contains(first, ".") && !strings.HasPrefix(first, ".")

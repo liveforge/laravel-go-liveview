@@ -26,8 +26,8 @@ import (
 	"sync/atomic"
 	"unicode"
 
-	live "github.com/paulmanoni/laravel-go-liveview"
-	"github.com/paulmanoni/laravel-go-liveview/internal/devtool"
+	live "github.com/liveforge/laravel-go-liveview"
+	"github.com/liveforge/laravel-go-liveview/internal/devtool"
 	"go.laravel.com"
 	"go.laravel.com/broadcast"
 	"go.laravel.com/config"
