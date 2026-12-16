@@ -259,7 +259,15 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
 		translated[f.name] = cf.ct.typ
-		src, root, err := injectRoot(f.name, goSrc, cf.ct.live, setup, setup != "" && f.script.hasSetup)
+		props := ""
+		if setup != "" && f.script.hasSetup {
+			props = "(lvProps $"
+			for _, k := range f.script.propsRead() {
+				props += " " + strconv.Quote(k)
+			}
+			props += ")"
+		}
+		src, root, err := injectRoot(f.name, goSrc, cf.ct.live, setup, props)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
@@ -558,7 +566,7 @@ func pageName(p string) string { return strings.TrimSuffix(path.Base(p), ".html"
 // merge into it, and returns the element's tag name. With several root
 // elements and no attrs marker, it returns "": the component takes no
 // extra attributes.
-func injectRoot(file, src string, sole bool, setup string, props bool) (string, string, error) {
+func injectRoot(file, src string, sole bool, setup string, props string) (string, string, error) {
 	at, tag := -1, (*tagToken)(nil)
 	// An element marked attrs wins, unless the root must be the sole one.
 	for i := 0; i < len(src) && !sole; i++ {
@@ -630,8 +638,8 @@ func injectRoot(file, src string, sole bool, setup string, props bool) (string, 
 	if setup != "" {
 		args = append(args, `"data-lv-setup"`, strconv.Quote(setup))
 	}
-	if props {
-		args = append(args, `"data-lv-props"`, "(lvProps $)")
+	if props != "" {
+		args = append(args, `"data-lv-props"`, props)
 	}
 	var verbatim []string
 	for _, a := range tag.attrs {
