@@ -95,6 +95,12 @@ type Badge struct {
 	if !strings.Contains(got, `"newText":"Col"`) || strings.Contains(got, `"label":"Row"`) || strings.Contains(got, "Badge") || !strings.Contains(got, `"character":16`) {
 		t.Errorf("in braces: %s", got)
 	}
+	// Right after { or ", ", as the editor asks when they are typed: the names, nothing typed yet.
+	for _, ch := range []int{10, 16} {
+		if got := string(c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": nuri}, "position": position{2, ch}}, nil)); !strings.Contains(got, `"label":"Col"`) {
+			t.Errorf("at %d in braces: %s", ch, got)
+		}
+	}
 	if got := string(c.call("textDocument/definition", map[string]any{"textDocument": map[string]any{"uri": nuri}, "position": position{2, 12}}, nil)); !strings.Contains(got, "kit/components/row.html") {
 		t.Errorf("definition of a name in braces: %s", got)
 	}
