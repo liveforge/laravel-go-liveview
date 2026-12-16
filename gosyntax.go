@@ -38,6 +38,9 @@ type goSyntax struct {
 	// strict reports names the data's type lacks (Config.Dev); else the
 	// field check warns of them, as of the template language's.
 	strict bool
+	// helpers are the Go helpers the template imports, by the name it
+	// writes: Commas, format.Date, Tone.Success.
+	helpers map[string]importedHelper
 	// scopes are the open blocks: their variables (with their types,
 	// nil when unknown) and the type of $ in them (nil when unknown).
 	scopes []goScope
@@ -60,10 +63,16 @@ var templateBuiltins = []string{"and", "or", "not", "len", "index", "slice", "pr
 // is the type of the template's data (a component's struct), or nil when
 // it isn't known (a page's); funcs are the template functions.
 func translateGo(file, src string, root reflect.Type, funcs map[string]bool, strict bool) (string, error) {
+	return translateGoWith(file, src, root, funcs, nil, strict)
+}
+
+// translateGoWith is translateGo for a template that imports Go helpers:
+// helpers are those, by the name the template writes.
+func translateGoWith(file, src string, root reflect.Type, funcs map[string]bool, helpers map[string]importedHelper, strict bool) (string, error) {
 	if !strings.Contains(src, "{{") && !strings.ContainsAny(src, ":@") && !strings.Contains(src, "v-bind") {
 		return src, nil
 	}
-	g := &goSyntax{file: file, src: src, funcs: funcs, strict: strict, scopes: []goScope{{vars: map[string]reflect.Type{}, root: root}}}
+	g := &goSyntax{file: file, src: src, funcs: funcs, helpers: helpers, strict: strict, scopes: []goScope{{vars: map[string]reflect.Type{}, root: root}}}
 	if err := g.run(); err != nil {
 		return "", err
 	}
@@ -818,6 +827,9 @@ func (g *goSyntax) expr(e ast.Expr) (string, bool, error) {
 		if _, ok := g.lookup(e.Name); ok {
 			return "$" + e.Name, true, nil
 		}
+		if h, ok := g.helper(e.Name); ok {
+			return g.helperValue(e.Name, h)
+		}
 		if !exportedName(e.Name) {
 			return e.Name, false, nil
 		}
@@ -839,6 +851,9 @@ func (g *goSyntax) expr(e ast.Expr) (string, bool, error) {
 	case *ast.StarExpr:
 		return g.expr(e.X) // templates follow pointers themselves
 	case *ast.SelectorExpr:
+		if name, h, ok := g.qualified(e); ok {
+			return g.helperValue(name, h)
+		}
 		x, atom, err := g.expr(e.X)
 		if err != nil {
 			return "", false, err
@@ -987,6 +1002,18 @@ func (g *goSyntax) call(e *ast.CallExpr) (string, bool, error) {
 	args, err := g.args(e.Args)
 	if err != nil {
 		return "", false, err
+	}
+	if name, h, ok := g.calledHelper(e.Fun); ok {
+		if h.value {
+			return "", false, fmt.Errorf("%s is a value, not a function: write %s", name, name)
+		}
+		if err := helperArgs(name, h, len(e.Args)); err != nil {
+			return "", false, err
+		}
+		if args == "" {
+			return h.fn, true, nil
+		}
+		return h.fn + args, false, nil
 	}
 	switch f := e.Fun.(type) {
 	case *ast.Ident:
@@ -1387,4 +1414,81 @@ func isGoName(s string) bool {
 		}
 	}
 	return s != ""
+}
+
+// helper is the imported helper name, unless a variable hides it.
+func (g *goSyntax) helper(name string) (importedHelper, bool) {
+	if g.helpers == nil {
+		return importedHelper{}, false
+	}
+	if _, ok := g.lookup(name); ok {
+		return importedHelper{}, false
+	}
+	h, ok := g.helpers[name]
+	return h, ok
+}
+
+// qualified is a helper read through its namespace or enum type:
+// format.Date, Tone.Success.
+func (g *goSyntax) qualified(e *ast.SelectorExpr) (string, importedHelper, bool) {
+	if g.helpers == nil {
+		return "", importedHelper{}, false
+	}
+	name, first := e.Sel.Name, ast.Expr(e.X)
+	for {
+		if s, ok := first.(*ast.SelectorExpr); ok {
+			name, first = s.Sel.Name+"."+name, s.X
+			continue
+		}
+		break
+	}
+	id, ok := first.(*ast.Ident)
+	if !ok {
+		return "", importedHelper{}, false
+	}
+	if _, ok := g.lookup(id.Name); ok {
+		return "", importedHelper{}, false
+	}
+	name = id.Name + "." + name
+	if h, ok := g.helpers[name]; ok {
+		return name, h, true
+	}
+	return "", importedHelper{}, false
+}
+
+func (g *goSyntax) calledHelper(fun ast.Expr) (string, importedHelper, bool) {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		h, ok := g.helper(f.Name)
+		return f.Name, h, ok
+	case *ast.SelectorExpr:
+		return g.qualified(f)
+	}
+	return "", importedHelper{}, false
+}
+
+// helperValue is a helper read without a call: a constant or variable.
+func (g *goSyntax) helperValue(name string, h importedHelper) (string, bool, error) {
+	if !h.value {
+		if h.typ.NumIn() == 0 {
+			return h.fn, true, nil
+		}
+		return "", false, fmt.Errorf("%s is a function: call it, %s(…)", name, name)
+	}
+	return h.fn, true, nil
+}
+
+func helperArgs(name string, h importedHelper, n int) error {
+	t := h.typ
+	want := t.NumIn()
+	if t.IsVariadic() {
+		if n < want-1 {
+			return fmt.Errorf("%s takes at least %d arguments, given %d", name, want-1, n)
+		}
+		return nil
+	}
+	if n != want {
+		return fmt.Errorf("%s takes %d arguments, given %d", name, want, n)
+	}
+	return nil
 }

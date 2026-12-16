@@ -94,6 +94,9 @@ var (
 	defaultImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"']+)["']`)
 	// namedImport brings several of a Go package's components:
 	// import { Row, Col } from "github.com/liveforge/liveui/components".
+	// spaceImport brings a whole package or folder under a name:
+	// import ui from "github.com/liveforge/liveui/components".
+	spaceImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s+([a-z_][\w$]*)\s+from\s*["']([^"']+)["']`)
 	namedImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']`)
 )
 
@@ -215,6 +218,12 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 			return err
 		}
 		if !ok {
+			if goModulePath(spec) {
+				if _, set := helperPackage(spec, ""); set.has(name) {
+					return fmt.Errorf("%s:%d: import %s from %q: %s is a helper; import it in braces, import { %s } from %q", cs.file, ln, name, spec, name, name, spec)
+				}
+				return fmt.Errorf("%s:%d: import %s from %q: that package has no components or helpers the app registered; run laravel live:dev or live register, and import the package in Go so it registers", cs.file, ln, name, spec)
+			}
 			continue
 		}
 		if err := cs.addImport(r, name, spec, tag, ln); err != nil {
@@ -225,8 +234,8 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 	for _, m := range namedImport.FindAllStringSubmatchIndex(body, -1) {
 		spec := body[m[4]:m[5]]
 		ln := cs.setupLine + strings.Count(body[:m[0]], "\n")
-		if dir, ok := r.folder(cs.file, spec); ok {
-			took, err := cs.takeFolder(r, body[m[2]:m[3]], spec, dir, ln)
+		if dir, local, templates := r.folder(cs.file, spec); local {
+			took, err := cs.takeFolder(r, body[m[2]:m[3]], spec, dir, templates, ln)
 			if err != nil {
 				return err
 			}
@@ -238,6 +247,7 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 		if !goPackage(spec) {
 			continue // a script's: import { ref } from "vue"
 		}
+		hpkg, set := helperPackage(spec, "")
 		type named struct{ name, tag string }
 		var names []named
 		kit := true
@@ -247,14 +257,27 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 				continue
 			}
 			if !reGoName.MatchString(n) {
-				return fmt.Errorf("%s:%d: import { %s } from %q: name each component as it is, like import { Row, Col } from %q", cs.file, ln, n, spec, spec)
+				return fmt.Errorf("%s:%d: import { %s } from %q: name each component or helper as it is, like import { Row, Col } from %q", cs.file, ln, n, spec, spec)
+			}
+			if set.has(n) && !r.hasComponent(spec, n) {
+				names = append(names, named{n, ""})
+				continue
 			}
 			tag, ok, err := r.resolveGo(cs.file, n, spec, ln)
 			if err != nil {
+				if set != nil {
+					return fmt.Errorf("%s:%d: import { %s } from %q: that package's components are %s, and its helpers %s", cs.file, ln, n, spec, strings.Join(r.componentsOf(spec), ", "), strings.Join(set.names(), ", "))
+				}
 				return err
 			}
+			if !ok && set != nil {
+				return fmt.Errorf("%s:%d: import { %s } from %q: that package's helpers are %s", cs.file, ln, n, spec, strings.Join(set.names(), ", "))
+			}
 			if !ok {
-				kit = false // a package with no components: left to Vite
+				if goModulePath(spec) {
+					return fmt.Errorf("%s:%d: import { %s } from %q: that package has no components or helpers the app registered; run laravel live:dev or live register, and import the package in Go so it registers", cs.file, ln, n, spec)
+				}
+				kit = false // npm's, left to Vite
 				break
 			}
 			names = append(names, named{n, tag})
@@ -263,10 +286,43 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 			continue
 		}
 		for _, n := range names {
+			if n.tag == "" {
+				cs.addHelpers(hpkg, set, n.name, n.name, spec, ln)
+				continue
+			}
 			if err := cs.addImport(r, n.name, spec, n.tag, ln); err != nil {
 				return err
 			}
 		}
+		cut = append(cut, [2]int{m[0], m[1]})
+	}
+	for _, m := range spaceImport.FindAllStringSubmatchIndex(body, -1) {
+		name, spec := body[m[2]:m[3]], body[m[4]:m[5]]
+		ln := cs.setupLine + strings.Count(body[:m[0]], "\n")
+		dir, folder, templates := r.folder(cs.file, spec)
+		if !folder && !goPackage(spec) {
+			continue // a script's: import axios from "axios"
+		}
+		hpkg, set := helperPackage(spec, "")
+		if folder {
+			hpkg, set = helperPackage("", r.folderPackage(dir))
+		}
+		comps := templates && r.folderHasComponents(dir) || !folder && len(r.componentsOf(spec)) > 0
+		if !comps && set == nil {
+			if templates || goModulePath(spec) {
+				return fmt.Errorf("%s:%d: import %s from %q: that %s has no components or helpers the app registered; run laravel live:dev or live register", cs.file, ln, name, spec, map[bool]string{true: "folder", false: "package"}[folder])
+			}
+			continue // npm's, left to Vite
+		}
+		for _, sp := range cs.spaces {
+			if sp.name == name {
+				return fmt.Errorf("%s:%d: %s is imported twice", cs.file, ln, name)
+			}
+		}
+		if set != nil {
+			cs.addHelpers(hpkg, set, "", name, spec, ln)
+		}
+		cs.spaces = append(cs.spaces, importedSpace{name: name, spec: spec, dir: map[bool]string{true: dir}[templates], line: ln})
 		cut = append(cut, [2]int{m[0], m[1]})
 	}
 	sort.Slice(cut, func(i, j int) bool { return cut[i][0] < cut[j][0] })
@@ -285,26 +341,78 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 
 var reGoName = regexp.MustCompile(`^[A-Z][\w$]*$`)
 
-// folder is the folder spec names, when it is one of the app's: ./x,
-// ../x or @/x.
-func (r *importResolver) folder(file, spec string) (string, bool) {
-	var p string
+// goModulePath says spec is a Go package path as no npm package spells
+// one: host/owner/repo at least.
+func goModulePath(spec string) bool { return goPackage(spec) && strings.Count(spec, "/") >= 2 }
+
+// componentsOf are the components of the Go package pkg, sorted.
+func (r *importResolver) componentsOf(pkg string) []string {
+	var out []string
+	for tag, ct := range r.comps {
+		if _, placed := r.paths[tag]; placed && ct.typ.PkgPath() == pkg {
+			out = append(out, ct.typ.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (r *importResolver) hasComponent(pkg, name string) bool {
+	for _, n := range r.componentsOf(pkg) {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// folderComponents are the components whose templates are in dir, sorted.
+func (r *importResolver) folderComponents(dir string) []string {
+	var out []string
+	ents, _ := fs.ReadDir(r.fsys, dir)
+	for _, e := range ents {
+		if t, ok := r.files[path.Join(dir, e.Name())]; ok {
+			out = append(out, r.comps[t].typ.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (r *importResolver) folderHasComponents(dir string) bool {
+	return len(r.folderComponents(dir)) > 0
+}
+
+// folderPackage is a folder's place in the app, for finding its Go
+// package's helpers by the end of its import path: handlers/shared.
+func (r *importResolver) folderPackage(dir string) string {
+	if r.app != "" {
+		if rest, ok := strings.CutPrefix(dir, r.app+"/"); ok {
+			return rest
+		}
+	}
+	return dir
+}
+
+// folder is the place in the app spec names, when it is one of the
+// app's (./x, ../x or @/x), and whether templates are there.
+func (r *importResolver) folder(file, spec string) (dir string, local, templates bool) {
 	switch {
 	case strings.HasPrefix(spec, "@/"):
-		p = r.atPath(spec[2:])
+		dir = r.atPath(spec[2:])
 	case strings.HasPrefix(spec, "./"), strings.HasPrefix(spec, "../"):
-		p = path.Join(path.Dir(file), spec)
+		dir = path.Join(path.Dir(file), spec)
 	default:
-		return "", false
+		return "", false, false
 	}
-	st, err := fs.Stat(r.fsys, p)
-	return p, err == nil && st.IsDir()
+	st, err := fs.Stat(r.fsys, dir)
+	return dir, true, err == nil && st.IsDir()
 }
 
 // takeFolder takes import { A, B } from a folder of templates: each name
 // is the folder's template of that name, A from a.html. Names that aren't
 // all components' (import { a } from "./js") leave it to the script.
-func (cs *componentScript) takeFolder(r *importResolver, list, spec, dir string, ln int) (bool, error) {
+func (cs *componentScript) takeFolder(r *importResolver, list, spec, dir string, templates bool, ln int) (bool, error) {
 	var names []string
 	for _, n := range strings.Split(list, ",") {
 		if n = strings.TrimSpace(n); n == "" {
@@ -318,18 +426,24 @@ func (cs *componentScript) takeFolder(r *importResolver, list, spec, dir string,
 	if len(names) == 0 {
 		return false, nil
 	}
+	hpkg, set := helperPackage("", r.folderPackage(dir))
+	if !templates && set == nil {
+		return false, nil // a script's: import { Chart } from "./chart"
+	}
 	for _, n := range names {
 		one := strings.TrimSuffix(spec, "/") + "/" + strings.ReplaceAll(kebab(n), "-", "_")
+		if set.has(n) {
+			if _, err := fs.Stat(r.fsys, path.Join(dir, path.Base(one)+".html")); err != nil {
+				cs.addHelpers(hpkg, set, n, n, spec, ln)
+				continue
+			}
+		}
 		tag, ok, err := r.resolve(cs.file, one, ln)
 		if err != nil {
-			var have []string
-			ents, _ := fs.ReadDir(r.fsys, dir)
-			for _, e := range ents {
-				if t, ok := r.files[path.Join(dir, e.Name())]; ok {
-					have = append(have, r.comps[t].typ.Name())
-				}
+			if set != nil {
+				return false, fmt.Errorf("%s:%d: import { %s } from %q: that folder's components are %s, and its helpers %s", cs.file, ln, n, spec, strings.Join(r.folderComponents(dir), ", "), strings.Join(set.names(), ", "))
 			}
-			sort.Strings(have)
+			have := r.folderComponents(dir)
 			if len(have) == 0 {
 				return false, fmt.Errorf("%s:%d: import { %s } from %q: that folder has no components", cs.file, ln, n, spec)
 			}
@@ -381,6 +495,38 @@ func (cs *componentScript) useImports(text, self string, r *importResolver, page
 			return "", nil, fmt.Errorf("%s:%d: import %s from %q is unused; write <%s>, or remove the import", cs.file, c.line, c.name, c.spec, c.name)
 		}
 		uses = append(uses, use{c.name, "x-" + c.tag})
+	}
+	for _, h := range cs.helperNames {
+		if !regexp.MustCompile(`(^|[^\w.$])` + regexp.QuoteMeta(h.name) + `\b`).MatchString(text) {
+			return "", nil, fmt.Errorf("%s:%d: import %s from %q is unused; use %s, or take it out of the braces", cs.file, h.line, h.name, h.spec, h.name)
+		}
+	}
+	for _, sp := range cs.spaces {
+		if !strings.Contains(text, sp.name+".") {
+			return "", nil, fmt.Errorf("%s:%d: import %s from %q is unused; write <%s.Name> or %s.Name, or remove the import", cs.file, sp.line, sp.name, sp.spec, sp.name, sp.name)
+		}
+		seen := map[string]bool{}
+		for _, m := range regexp.MustCompile(`<`+regexp.QuoteMeta(sp.name)+`\.([A-Za-z_$][\w$]*)[\s/>]`).FindAllStringSubmatch(text, -1) {
+			n := m[1]
+			if seen[n] {
+				continue
+			}
+			seen[n] = true
+			var tag string
+			if sp.dir != "" {
+				tag = r.files[path.Join(sp.dir, strings.ReplaceAll(kebab(n), "-", "_")+".html")]
+			} else if t, ok, _ := r.resolveGo(cs.file, n, sp.spec, sp.line); ok {
+				tag = t
+			}
+			if tag == "" || r.comps[tag].typ.Name() != n {
+				have := r.componentsOf(sp.spec)
+				if sp.dir != "" {
+					have = r.folderComponents(sp.dir)
+				}
+				return "", nil, fmt.Errorf("%s: <%s.%s>: %q has no component %s; its components are %s", cs.file, sp.name, n, sp.spec, n, strings.Join(have, ", "))
+			}
+			uses = append(uses, use{sp.name + "." + n, "x-" + tag})
+		}
 	}
 	for _, is := range cs.islands {
 		if !usesTag(text, is.name) {

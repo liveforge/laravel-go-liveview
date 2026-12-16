@@ -640,11 +640,15 @@ func (s *lsp) diagnoseFields(uri, text string) []diag {
 		return nil
 	}
 	var out []diag
+	hs := s.importedHelpers(uri, text)
 	for _, a := range actions(text, root, s.types) {
 		if a.open {
 			continue
 		}
 		for _, c := range chains(text, a) {
+			if c.v == "" && len(c.segs) > 0 && isHelperName(hs, c.segs[0]) {
+				continue // an imported helper: Commas(x), Tone.Success
+			}
 			t, known := a.start(c, root, s.types)
 			for i, seg := range c.segs {
 				if !known || t == nil {

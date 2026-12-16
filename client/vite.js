@@ -133,7 +133,20 @@ export function snakeName(name) {
 const leadingImport = /^\s*import\s*(?:[\w$*{][^;'"]*?\bfrom\s*)?["']([^"']+)["']\s*;?/;
 const jsTypes = new Set(["", "module", "text/javascript", "application/javascript"]);
 
-const goImport = /(^|;)[ \t]*import(?:\s+[A-Z][\w$]*|\s*\{[^}]*\})\s*from\s*["']([^"'.@/][^"']*)["']/gm;
+const goImport = /(^|;)[ \t]*import(\s+[A-Za-z_][\w$]*|\s*\{[^}]*\})\s*from\s*["']([^"'.@/][^"']*)["']/gm;
+// A whole folder of the app's, under a name: import ui from "@/components"
+// (<ui.Card>), import format from "./format" (format.Date(x)).
+const localSpaceImport = /(^|;)[ \t]*import\s+([a-z_][\w$]*)\s+from\s*["']((?:\.{1,2}|@)\/[^"']*)["']/gm;
+
+// liveFolder says dir holds Go code or templates: live's, not a script's.
+function liveFolder(dir) {
+  if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return false;
+  return fs.readdirSync(dir).some((f) => f.endsWith(".go") || f.endsWith(".html"));
+}
+
+function folderOf(spec, file, roots) {
+  return spec.startsWith("@/") ? atFile(spec.slice(2), roots) : path.resolve(path.dirname(file), spec);
+}
 
 // goPackage reports whether spec is a Go package path: its first element
 // is a domain (github.com/liveforge/liveui/dialog).
@@ -242,18 +255,27 @@ export function readComponent(src, file, root) {
       if (!file) return s;
       const names = list.split(",").map((n) => n.trim()).filter(Boolean);
       if (!names.length || names.some((n) => !/^[A-Z][\w$]*$/.test(n))) return s; // a script's
-      const dir = spec.startsWith("@/") ? atFile(spec.slice(2), roots) : path.resolve(path.dirname(file), spec);
+      const dir = folderOf(spec, file, roots);
       if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return s;
-      if (names.some((n) => !fs.existsSync(path.join(dir, snakeName(n) + ".html")))) return s;
+      // Go helpers, or components: the server says which, and what's missing.
+      const goCode = fs.readdirSync(dir).some((f) => f.endsWith(".go"));
+      if (!goCode && names.some((n) => !fs.existsSync(path.join(dir, snakeName(n) + ".html")))) return s;
+      return lead + "\n".repeat(s.split("\n").length - 1);
+    });
+    out.setup = out.setup.replace(localSpaceImport, (s, lead, name, spec) => {
+      if (!file || !liveFolder(folderOf(spec, file, roots))) return s;
       return lead + "\n".repeat(s.split("\n").length - 1);
     });
     // A Go package's component (import Dialog from "github.com/x/kit/dialog"),
     // or several (import { Row, Col } from "github.com/x/kit/components"),
     // unless node_modules has a package of that name. Braces need a path of
     // at least host/owner/repo: npm's import { Chart } from "chart.js/auto" stays.
-    out.setup = out.setup.replace(goImport, (s, lead, spec) => {
+    out.setup = out.setup.replace(goImport, (s, lead, what, spec) => {
       if (!goPackage(spec) || fs.existsSync(path.join(roots[0] || ".", "node_modules", spec.split("/")[0]))) return s;
       if (s.includes("{") && spec.split("/").length < 3) return s;
+      // A package under a lowercase name (import ui from "github.com/x/kit"):
+      // only a path that starts with a domain, as no npm package's does.
+      if (/^\s+[a-z_]/.test(what) && !/^[^/]+\.[^/]+\/[^/]+\/[^/]/.test(spec)) return s;
       return lead + "\n".repeat(s.split("\n").length - 1);
     });
     if (!out.setup.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").replace(/;/g, "").trim()) out.setup = null;

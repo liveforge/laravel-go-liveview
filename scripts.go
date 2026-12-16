@@ -36,9 +36,19 @@ type componentScript struct {
 	setupLine    int
 	plainLine    int
 	hasSetup     bool
-	setupSrc     string              // <script setup src="./x.js">: the file, in the templates
-	islands      []importedIsland    // islands setup imports, by tag
-	comps        []importedComponent // components setup imports
+	setupSrc     string                    // <script setup src="./x.js">: the file, in the templates
+	islands      []importedIsland          // islands setup imports, by tag
+	comps        []importedComponent       // components setup imports
+	helpers      map[string]importedHelper // Go helpers setup imports, by the name the template writes
+	spaces       []importedSpace           // import ui from "…": <ui.Card> and ui.Helper
+	helperNames  []importedSpace           // helpers imported in braces, for the unused check
+}
+
+// importedSpace is a package or folder imported whole under a name.
+type importedSpace struct {
+	name, spec string
+	dir        string // the folder of templates, for one of the app's
+	line       int
 }
 
 // importedIsland is an island a setup script imports: its tag exists
@@ -202,7 +212,7 @@ func extractScripts(file, tag, src string, r *importResolver) (string, *componen
 		return "", nil, nil, fmt.Errorf("%s:%d: import %s from %q: importing an island needs the Vite plugin (Config.Vite)", file, is.line, is.name, is.spec)
 	}
 	if page || !cs.hasScript() {
-		return text, nil, names, nil
+		return text, pageHelpers(cs), names, nil
 	}
 	return text, cs, names, nil
 }
