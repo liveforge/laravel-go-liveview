@@ -331,3 +331,28 @@ func TestADevPageWithALayoutRegistersWithABrokenTemplate(t *testing.T) {
 		t.Fatalf("render answered %d", res.Code)
 	}
 }
+
+// A loop variable that a component's children use only in a tag's
+// :prop reaches them too.
+func TestChildrenReadACallersVariableInAProp(t *testing.T) {
+	files := fstest.MapFS{
+		"components/gs_card.html": gsFiles["components/gs_card.html"],
+		"gs.html": {Data: []byte(`<script setup>import GsCard from "./components/gs_card"</script><main>` +
+			`{{ for _, r := range Rows }}<GsCard :title="Title"><GsCard :title="r.Name" /></GsCard>{{ end }}</main>`)},
+	}
+	e, err := New(Config{Templates: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newSession(e, &gsPage{Title: "T", Rows: []gsRow{{ID: 5, Name: "one"}, {ID: 6, Name: "two"}}})
+	out, err := s.renderRoot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := stripMarkers(out)
+	for _, want := range []string{`<h3>one (0)</h3>`, `<h3>two (0)</h3>`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in\n%s", want, got)
+		}
+	}
+}
