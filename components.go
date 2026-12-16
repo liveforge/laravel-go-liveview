@@ -80,7 +80,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	if fo.context != nil {
 		t = t.Funcs(fo.context(context.Background()))
 	}
-	t = t.Funcs(fo.funcs).Funcs(goSyntaxFuncs)
+	t = t.Funcs(fo.funcs).Funcs(goSyntaxFuncs).Funcs(helperFuncs())
 	// The function names, for Go syntax to tell a call from a field.
 	goFuncs := map[string]bool{"dump": true}
 	for _, m := range []map[string]any{builtinFuncs, skipFuncs, partialFuncs, set.funcs(), fo.pure, fo.funcs, goSyntaxFuncs} {
@@ -251,7 +251,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		// Go syntax first: injectRoot moves the root tag's attributes into
 		// a template-language action, where it would no longer be read.
-		goSrc, err := translateGo(f.name, f.src, cf.ct.typ, goFuncs, fo.dev)
+		goSrc, err := translateGoWith(f.name, f.src, cf.ct.typ, goFuncs, f.script.importedHelpers(), fo.dev)
 		if err == nil {
 			goSrc, err = bindAttrs(f.name, goSrc)
 		}
@@ -270,7 +270,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			}
 			return nil, nil, nil, nil, fmt.Errorf("live: %s:%d: a component's %s loads with its root element, and the template has several; wrap them in one element, or mark one with attrs", f.name, ln, which)
 		}
-		if f.script != nil {
+		if f.script.hasScript() {
 			scripts = append(scripts, f.script)
 		}
 		if cf.ct.live && root == "" {
@@ -298,7 +298,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if st := structs[dir]; len(st) > 0 && !st[strings.ReplaceAll(pageName(p), "_", "")] && !hasDefine(string(src)) {
 			continue
 		}
-		text, _, names, err := extractScripts(p, "", string(src), r)
+		text, script, names, err := extractScripts(p, "", string(src), r)
 		if err == nil {
 			err = checkBuiltins(p, text)
 		}
@@ -310,7 +310,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
-		files = append(files, file{name: p, src: text, names: names, copy: copies[p]})
+		files = append(files, file{name: p, src: text, script: script, names: names, copy: copies[p]})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
 
@@ -342,7 +342,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			root = translated[f.name]
 		}
 		if translated[f.name] == nil || f.copy {
-			src, err = translateGo(f.name, f.src, root, goFuncs, fo.dev)
+			src, err = translateGoWith(f.name, f.src, root, goFuncs, f.script.importedHelpers(), fo.dev)
 			if err == nil {
 				src, err = bindAttrs(f.name, src)
 			}
@@ -354,7 +354,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			continue
 		}
 		if f.defs != "" {
-			if f.defs, err = translateGo(f.name, f.defs, nil, goFuncs, fo.dev); err == nil {
+			if f.defs, err = translateGoWith(f.name, f.defs, nil, goFuncs, f.script.importedHelpers(), fo.dev); err == nil {
 				f.defs, err = bindAttrs(f.name, f.defs)
 			}
 			if err != nil {
@@ -381,7 +381,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			key = path.Base(f.name) // a page's, by its template name
 		}
 		handlers[key] = c.handlers
-		if f.script != nil {
+		if f.script.hasScript() && f.tag != "" {
 			uses := handlers[key]
 			if err := f.script.check(files2[f.tag].ct, &uses); err != nil {
 				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)

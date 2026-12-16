@@ -496,6 +496,11 @@ var _ = live.Register[Button]() // optional with the live command
   in front: `import LiveuiDialog from "github.com/liveforge/liveui/components"`,
   or `import { LiveuiDialog }`.
   See [Component kits](#component-kits).
+- A whole folder or package comes under a lowercase name, its components
+  written as `<name.Component>`:
+  `import ui from "github.com/liveforge/liveui/components"` is
+  `<ui.Card>`, `<ui.Badge>`; `import shared from "@/handlers/components"`
+  is `<shared.PageHeader>`. A name the folder lacks fails, with its list.
 - Props are kebab case, so `MaxLen` is `max-len`. A plain attribute is a
   string converted to the field's type (`id="row-{{.ID}}"`). A `:`
   attribute is a template expression in the caller (`:title=".Title"`).
@@ -512,6 +517,50 @@ var _ = live.Register[Button]() // optional with the live command
 - Mistakes fail when templates load, with the file, the line and a
   did-you-mean. That covers a tag without its import, an unused import,
   unknown props and slots, and missing required props.
+
+### Go helpers
+
+A template imports a Go package's exported functions, constants and
+variables the same way, and uses them in its actions, `:prop` values and
+event arguments. They exist in that file only, so global template
+functions (`route`, `can`, `feature`) stay few.
+
+```html
+<script setup>
+  import { Commas, Tone } from "@/handlers/shared"
+  import format from "@/handlers/format"
+</script>
+
+<td>{{ Commas(Total) }}</td>
+<td>{{ format.Date(row.Created) }}</td>
+<Badge :tone="Tone.Success">Paid</Badge>
+```
+
+- In braces, each name is one helper; under a lowercase name, the whole
+  package is there as `format.X`. The path is the package's: `@/`, `./`
+  or `../` for the app's own, a Go import path for another module's.
+  A name in braces may be a component or a helper of the same package.
+- A helper is an exported function that isn't generic and returns a
+  value, or a value and an error (the error stops the render, as a
+  method's does); an exported variable (read when the template runs); or
+  a typed constant. A constant named after its type, `ToneSuccess` of
+  `type Tone`, is also `Tone.Success`, so `import { Tone }` brings the
+  set. An untyped number constant is left out: give it a type.
+- Registration is generated: `laravel live:dev` and the `live` command
+  add a `live.Helpers(…)` call to the generated registration of the
+  template's own package, in the build overlay (in the packages
+  themselves under vuka or `live register`). That package imports the
+  helper package, so it is linked in, and nothing is written into it,
+  so a kit's or another module's package needs nothing from its author.
+- Mistakes fail when templates load: a name the package doesn't have
+  (with its components and helpers), a call with the wrong number of
+  arguments, a constant called as a function or a function read without
+  a call, an unused import, and a Go package with nothing registered,
+  which otherwise would be dropped without a word.
+- `live lsp` completes the names in braces and after `format.` or
+  `Tone.`, shows a helper's signature and doc on hover, and goes to its
+  Go source.
+
 
 ### Slots that take a value
 

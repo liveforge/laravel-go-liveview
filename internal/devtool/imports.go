@@ -173,7 +173,11 @@ func (s *lsp) diagnoseImports(uri, text string) []diag {
 		}
 		out = append(out, diag{t.nameAt, t.nameTo, msg})
 	}
+	hs := s.importedHelpers(uri, text)
 	for _, im := range imps {
+		if im.named && isHelperName(hs, im.name) {
+			continue // diagnoseHelperImports'
+		}
 		if !used[im.name] && (isIslandSpec(im.spec) || goPackage(im.spec) || strings.HasPrefix(im.spec, ".") && (path.Ext(im.spec) == "" || path.Ext(im.spec) == ".html")) {
 			msg := fmt.Sprintf("import %s from %q is unused; write <%s>, or remove the import", im.name, im.spec, im.name)
 			if im.named {

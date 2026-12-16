@@ -253,6 +253,26 @@ func (s *lsp) bracedNameCompletion(uri, text string, from, off int) ([]map[strin
 	}
 	r := rng{offsetPos(text, start), offsetPos(text, end)}
 	items := []map[string]any{}
+	if given != "" {
+		_, dir := helperTarget(s.root, modulePath(s.root), uriPath(uri), given)
+		seen := map[string]bool{}
+		for name, h := range packageHelperInfo(dir) {
+			name, _, _ = strings.Cut(name, ".") // Tone, for Tone.Success
+			if taken[name] || seen[name] {
+				continue
+			}
+			seen[name] = true
+			kind := 3
+			if h.value {
+				kind = 21
+			}
+			if name != h.goName {
+				kind, h.sig = 13, "type "+name
+			}
+			items = append(items, map[string]any{"label": name, "kind": kind, "detail": h.sig, "sortText": "~" + name,
+				"documentation": h.doc, "textEdit": map[string]any{"range": r, "newText": name}})
+		}
+	}
 	if localSpec(given) {
 		for _, c := range s.folderComponents(uri, given) {
 			if !taken[c.Name] {

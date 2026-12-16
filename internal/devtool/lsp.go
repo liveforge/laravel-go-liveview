@@ -266,6 +266,7 @@ func (s *lsp) publish(uri, text string) {
 	if text != "" {
 		ds := append(s.diagnose(text), s.diagnoseEvents(uri, text)...)
 		ds = append(ds, s.diagnoseImports(uri, text)...)
+		ds = append(ds, s.diagnoseHelperImports(uri, text)...)
 		ds = append(ds, s.diagnoseSetup(uri, text)...)
 		ds = append(ds, s.diagnoseRanges(uri, text)...)
 		errs, warns := s.diagnoseComponentEvents(text)
@@ -373,6 +374,12 @@ func (s *lsp) completion(p docPos) any {
 	}
 	if cs, ok := s.choiceCompletion(text, off); ok {
 		return cs
+	}
+	if hs, ok := s.importedHelperCompletion(p.TextDocument.URI, text, off); ok {
+		return hs
+	}
+	if ts, ok := s.spaceTagCompletion(p.TextDocument.URI, text, off); ok {
+		return ts
 	}
 	if ms, ok := s.helperMemberCompletion(text, off); ok {
 		return ms
@@ -544,6 +551,13 @@ func (s *lsp) hover(p docPos) any {
 			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
 		}
 	}
+	if v, at, to, ok := s.importedHelperHover(p.TextDocument.URI, s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); ok {
+		text := s.docs[p.TextDocument.URI]
+		return map[string]any{
+			"contents": map[string]any{"kind": "markdown", "value": v},
+			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+		}
+	}
 	if v, at, to, ok := s.helperHover(s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); ok {
 		text := s.docs[p.TextDocument.URI]
 		return map[string]any{
@@ -644,6 +658,10 @@ func (s *lsp) hover(p docPos) any {
 
 func (s *lsp) definition(p docPos) any {
 	if text := s.docs[p.TextDocument.URI]; text != "" {
+		if _, h, _, _, ok := s.importedHelperAt(p.TextDocument.URI, text, posOffset(text, p.Position)); ok {
+			pos := position{h.line, 0}
+			return map[string]any{"uri": pathURI(h.file), "range": rng{pos, pos}}
+		}
 		if f := s.importTarget(p.TextDocument.URI, text, posOffset(text, p.Position)); f != "" {
 			return map[string]any{"uri": pathURI(f), "range": rng{}}
 		}

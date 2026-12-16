@@ -70,6 +70,11 @@ type unit struct {
 	// sends are the type names the module's live.Send calls send, when
 	// the scan read every one (live.Sends): nil when it couldn't.
 	sends []string
+	// helpers are the Go helpers its folder's templates import, and
+	// self, the import path of its own package (whose helpers it reads
+	// without importing itself).
+	helpers []helperUse
+	self    string
 }
 
 // refresh rescans the module and brings the overlay up to date. It
@@ -85,6 +90,19 @@ func (o *overlay) refresh() (bool, error) {
 		for i := range units {
 			units[i].sends = names
 		}
+	}
+	modPath := modulePath(o.root)
+	for i := range units {
+		u := &units[i]
+		if !u.html || modPath == "" {
+			continue
+		}
+		rel, _ := filepath.Rel(o.root, u.dir)
+		u.self = modPath
+		if rel != "." {
+			u.self += "/" + filepath.ToSlash(rel)
+		}
+		u.helpers = helperUses(o.root, modPath, u.dir, u.self)
 	}
 	if err := os.MkdirAll(o.dir, 0o755); err != nil {
 		return false, err
@@ -174,8 +192,17 @@ func source(u unit, inTree bool) []byte {
 	if inTree {
 		where = "\n// laravel live:dev and live:build keep it current; commit it, so any build registers the components."
 	}
+	var imports strings.Builder
+	alias := map[string]string{}
+	for i, h := range u.helpers {
+		if h.path == u.self {
+			continue
+		}
+		alias[h.path] = fmt.Sprintf("_lh%d", i)
+		fmt.Fprintf(&imports, "\t%s %q\n", alias[h.path], h.path)
+	}
 	if u.html {
-		fmt.Fprintf(&b, "%s%s\n\npackage %s\n\nimport (\n\t\"embed\"\n\n\t_live %q\n)\n\n", generatedHeader, where, u.pkg, livePath)
+		fmt.Fprintf(&b, "%s%s\n\npackage %s\n\nimport (\n\t\"embed\"\n\n\t_live %q\n%s)\n\n", generatedHeader, where, u.pkg, livePath, imports.String())
 		embeds := strings.Join(append([]string{"*.html"}, setupScripts(u.dir)...), " ")
 		fmt.Fprintf(&b, "// The templates beside this package's components.\n//\n//go:embed %s\nvar _liveFiles embed.FS\n\nvar (\n\t_ = _live.Files(_liveFiles)\n", embeds)
 	} else {
@@ -193,6 +220,22 @@ func source(u unit, inTree bool) []byte {
 			q = append(q, strconv.Quote(n))
 		}
 		fmt.Fprintf(&b, "\t_ = _live.Sends(%s) // what the module's live.Send calls send, for on(\"Name\") in <script setup>\n", strings.Join(q, ", "))
+	}
+	for _, h := range u.helpers {
+		prefix := ""
+		if a := alias[h.path]; a != "" {
+			prefix = a + "."
+		}
+		names := make([]string, 0, len(h.names))
+		for n := range h.names {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		fmt.Fprintf(&b, "\t_ = _live.Helpers(%q, map[string]any{ // what this folder's templates import\n", h.path)
+		for _, n := range names {
+			fmt.Fprintf(&b, "\t\t%q: %s%s,\n", n, prefix, h.names[n])
+		}
+		b.WriteString("\t})\n")
 	}
 	b.WriteString(")\n")
 	return b.Bytes()

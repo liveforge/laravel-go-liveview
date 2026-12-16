@@ -358,6 +358,23 @@ page := livetest.Visit(t, webtest.New(t, app), "/levels")
 page.Submit("Save", url.Values{"name": {""}}).AssertInvalid("name")
 ```
 
+### Go helpers in templates
+
+A template imports a Go package's functions, constants and variables
+as it imports components, and calls them in its actions:
+
+```html
+<script setup>
+  import { Commas, Tone } from "@/handlers/shared"
+  import format from "@/handlers/format"
+</script>
+<td>{{ Commas(Total) }} {{ format.Date(row.Created) }}</td>
+<Badge :tone="Tone.Success">Paid</Badge>
+```
+
+`laravel live:dev` generates the registration in the build overlay;
+see [Go helpers](docs/reference.md#go-helpers).
+
 ### Component kits
 
 [liveui](https://github.com/liveforge/liveui) is a kit of ready-made
@@ -380,6 +397,9 @@ Use it in either of two ways:
   A kit's component doesn't clash with one of the app's of the same name:
   its tag is `liveui--dialog`, and the import can also be named
   `LiveuiDialog`.
+
+  Or the whole package under a name: `import ui from "github.com/liveforge/liveui/components"`,
+  then `<ui.Card>`, `<ui.Row>`.
 
 - **Copied, to change as the app's own**:
 
