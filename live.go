@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"html/template"
 	"io/fs"
 	"log"
@@ -284,6 +285,12 @@ type Engine struct {
 	statics staticTable // every frame's statics, once per process
 
 	scriptsMu sync.Mutex
+	// In development the templates parsed last, kept until a template
+	// file changes (devSum) or a page adds names they read (devStale).
+	devMu     sync.Mutex
+	devTmpl   *template.Template
+	devSum    uint64
+	devStale  bool
 	layout    *componentType // nil: the built-in document
 	layoutErr error          // several layouts, none named: each page names its own
 	brokenMu  sync.Mutex
@@ -456,11 +463,56 @@ func dict(pairs ...any) (map[string]any, error) {
 
 func (e *Engine) templates() (*template.Template, error) {
 	if e.cfg.Dev {
-		return e.parse()
+		return e.devTemplates()
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.tmpl, nil
+}
+
+// devTemplates are the templates as their files are now: parsed again
+// only when a file changed since the last parse, so a page view in
+// development doesn't pay for compiling every template.
+func (e *Engine) devTemplates() (*template.Template, error) {
+	fsys, _ := templateFS(e.cfg.Templates, true)
+	sum := filesSum(fsys)
+	e.devMu.Lock()
+	defer e.devMu.Unlock()
+	if e.devTmpl != nil && !e.devStale && sum == e.devSum {
+		return e.devTmpl, nil
+	}
+	t, err := e.parse()
+	if err != nil {
+		e.devTmpl = nil // a broken template fails each render until it is fixed
+		return nil, err
+	}
+	e.devTmpl, e.devSum, e.devStale = t, sum, false
+	return t, nil
+}
+
+// devChanged makes the next render in development parse again.
+func (e *Engine) devChanged() {
+	e.devMu.Lock()
+	e.devStale = true
+	e.devMu.Unlock()
+}
+
+// filesSum is a fingerprint of fsys's files: each one's name, size and
+// modification time.
+func filesSum(fsys fs.FS) uint64 {
+	h := fnv.New64a()
+	fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00%d\n", p, info.Size(), info.ModTime().UnixNano())
+		return nil
+	})
+	return h.Sum64()
 }
 
 // templateOf is the template a page renders: templateName, or for a
