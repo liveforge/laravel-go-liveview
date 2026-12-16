@@ -2018,15 +2018,20 @@
   // (on the page's top element, or around its root, in the layout):
   // NAME-leave-from/active/to and NAME-enter-from/active/to classes, or
   // Live.transition(NAME, {leave(el, done), enter(el, done)}) hooks.
-  // The default, lv-page, fades; lv-transition="none" turns it off.
+  // The default, lv-page, keeps the old page on screen until the next one
+  // is in hand, dimmed once the wait shows (as the progress bar does), and
+  // fades the new one in from that; a quick reply swaps with no fade.
+  // lv-transition="none" turns it off.
   const transitions = new Map();
   Live.transition = (name, hooks) => transitions.set(name, hooks);
   if (!document.getElementById("lv-transitions")) {
     const style = document.createElement("style");
     style.id = "lv-transitions";
     style.textContent =
-      ".lv-page-enter-active,.lv-page-leave-active{transition:opacity .15s ease}" +
-      ".lv-page-enter-from,.lv-page-leave-to{opacity:0}";
+      ".lv-navigating .lv-page-wait{opacity:.6}" +
+      ".lv-page-wait,.lv-page-enter-active{transition:opacity .15s ease}" +
+      ".lv-page-enter-from{opacity:.6}" +
+      "@media (prefers-reduced-motion:reduce){.lv-page-wait,.lv-page-enter-active{transition:none}}";
     (document.head || document.documentElement).appendChild(style);
   }
 
@@ -2046,13 +2051,23 @@
   }
 
   // transition runs el's leave or enter; it resolves when it is over. A
-  // leave stays at its -to classes until the enter that follows.
-  function transition(el, dir) {
+  // leave stays at its -to classes until the enter that follows. waited
+  // says the visit took long enough to show it waited: the default lv-page
+  // enters with a fade only then.
+  function transition(el, dir, waited) {
     const name = transitionName(el);
     for (const c of el.lvTransition || []) el.classList.remove(c);
     el.lvTransition = [];
     if (!name || name === "none") return Promise.resolve();
-    if (name === "lv-page" && matchMedia("(prefers-reduced-motion: reduce)").matches) return Promise.resolve();
+    if (name === "lv-page") {
+      if (dir === "leave") {
+        // The page stays: html.lv-navigating dims it once the wait shows.
+        el.classList.add("lv-page-wait");
+        el.lvTransition = ["lv-page-wait"];
+        return Promise.resolve();
+      }
+      if (!waited || matchMedia("(prefers-reduced-motion: reduce)").matches) return Promise.resolve();
+    }
     const hooks = transitions.get(name);
     if (hooks) {
       const fn = hooks[dir];
@@ -2165,10 +2180,11 @@
       else history.pushState({ lv: true }, "", final.href);
     }
     if (patch) held.lvReceive(patch);
+    const waited = document.documentElement.classList.contains("lv-navigating");
     progress(false);
     boot();
     releaseParked();
-    for (const r of roots) if (r.isConnected) transition(r, "enter");
+    for (const r of roots) if (r.isConnected) transition(r, "enter", waited);
     const target = final.hash && document.getElementById(decodeURIComponent(final.hash.slice(1)));
     if (how.pop && how.scroll != null) scrollTo(0, how.scroll);
     else if (target) target.scrollIntoView();
