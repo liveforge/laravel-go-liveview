@@ -22,6 +22,9 @@ func (s *lsp) importPathCompletion(uri, text string, from, off int) ([]map[strin
 	typed := text[from+m[2] : off]
 	file := uriPath(uri)
 	items := []map[string]any{}
+	if !strings.HasPrefix(typed, "./") && !strings.HasPrefix(typed, "../") && !strings.HasPrefix(typed, "@/") {
+		items = append(items, s.packageItems(text, off-len(typed), off, typed)...)
+	}
 	if !strings.Contains(typed, "/") {
 		for _, p := range []struct{ label, doc string }{
 			{"./", "from this template's folder"},
@@ -151,6 +154,8 @@ func (s *lsp) importTarget(uri, text string, off int) string {
 			p = atTarget(s.root, file, im.spec[2:])
 		case strings.HasPrefix(im.spec, "./"), strings.HasPrefix(im.spec, "../"):
 			p = filepath.Join(filepath.Dir(file), filepath.FromSlash(im.spec))
+		case goPackage(im.spec):
+			return s.kitTemplate(im.name, im.spec)
 		default:
 			return ""
 		}

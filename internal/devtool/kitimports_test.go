@@ -1,0 +1,88 @@
+package devtool
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLSPCompletesKitImports(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, src string) {
+		p := filepath.Join(root, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(src), 0o644)
+	}
+	write("go.mod", "module app\n\ngo 1.26\n\nrequire (\n\texample.com/kit v0.0.0\n\t"+modPath+" v0.20.3\n\t"+modPath+"/laravel v0.20.3\n)\n\nreplace example.com/kit => ./kit\n")
+	write("kit/go.mod", "module example.com/kit\n\ngo 1.26\n\nrequire "+modPath+" v0.20.3\n")
+	write("kit/components/grid.go", `package components
+
+import live "github.com/liveforge/laravel-go-liveview"
+
+// Row lays its Cols on twelve columns.
+type Row struct {
+	live.Component
+	Children live.Node
+}
+
+// Col is a column of a Row.
+type Col struct {
+	live.Component
+	Children live.Node
+}
+`)
+	write("kit/components/row.html", "<div>{{ Children }}</div>\n")
+	write("kit/components/col.html", "<div>{{ Children }}</div>\n")
+	write("kit/internal/icon/icon.go", "package icon\n")
+	write("handlers/components/badge/badge.go", `package badge
+
+import live "github.com/liveforge/laravel-go-liveview"
+
+// Badge is a status.
+type Badge struct {
+	live.Component
+}
+`)
+	write("handlers/components/badge/badge.html", "<span></span>\n")
+
+	c := start(t, root)
+	uri := pathURI(filepath.Join(root, "handlers", "pages", "home", "home.html"))
+	text := "<main></main>\n<script setup>\n  import Row from \"example.com/kit/components\"\n  import \n  import C\n  import B from \"@/handlers/components/badge/badge\"\n  import X from \"example.com/k\n  import Co from \"example.com/kit/components\"\n</script>\n"
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": text}})
+	at := func(line, ch int) string {
+		return string(c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{line, ch}}, nil))
+	}
+
+	// After import: every component, written with the path that imports it.
+	got := at(3, 9)
+	for _, want := range []string{`"label":"Col"`, `"newText":"Col from \"example.com/kit/components\""`, `"label":"Badge"`, `"newText":"Badge from \"@/handlers/components/badge/badge\""`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("import names lack %s: %s", want, got)
+		}
+	}
+	if strings.Contains(got, `"label":"Row"`) {
+		t.Errorf("Row is imported already: %s", got)
+	}
+	// A name being typed is replaced, path and all.
+	if got := at(4, 10); !strings.Contains(got, `"newText":"Col from \"example.com/kit/components\""`) || !strings.Contains(got, `"character":9`) {
+		t.Errorf("import C: %s", got)
+	}
+	// The path is written already: only its components, and only the name.
+	if got := at(7, 11); !strings.Contains(got, `"newText":"Col"`) || strings.Contains(got, `"label":"Badge"`) {
+		t.Errorf("import Co from the kit: %s", got)
+	}
+
+	// After from ": the kits' component packages, listing their components.
+	got = at(6, 30)
+	if !strings.Contains(got, `"label":"example.com/kit/components"`) || !strings.Contains(got, `"detail":"Col, Row"`) || strings.Contains(got, "internal") || strings.Contains(got, modPath) {
+		t.Errorf("kit packages: %s", got)
+	}
+
+	// Clicking a kit import opens the component's template.
+	if got := string(c.call("textDocument/definition", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{2, 10}}, nil)); !strings.Contains(got, "kit/components/row.html") {
+		t.Errorf("definition of a kit import: %s", got)
+	}
+	c.call("shutdown", nil, nil)
+	c.notify("exit", nil)
+}

@@ -33,6 +33,7 @@ type lsp struct {
 	comps map[string]*compInfo
 	kits  map[string]*compInfo // a kit's component, by package dir and import name
 	dirs  map[string]string    // a package's dir, by import path
+	pkgs  []kitPkg             // the component packages of the modules go.mod requires
 	types map[string]*typeInfo
 	funcs []appFunc
 	sent  sendInfo
@@ -242,7 +243,7 @@ func (s *lsp) components() map[string]*compInfo {
 	}
 	if st := stamp(s.root, ".go"); st != s.stamp || s.comps == nil {
 		s.stamp, s.comps, s.types, s.sent = st, index(s.root), typesIndex(s.root), sends(s.root)
-		s.kits = nil
+		s.kits, s.pkgs = nil, nil
 		withOptions(s.comps, s.pkgDir)
 		s.funcs = appFuncs(s.root)
 	}
