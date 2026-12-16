@@ -1637,7 +1637,10 @@ func (p *Users) HandleParams(u *url.URL) { p.Page, _ = strconv.Atoi(u.Query().Ge
 
 ### Page transitions
 
-A navigation fades the page out and the next one in. Name another
+A navigation keeps the page on screen until the next one is in hand,
+so the screen never goes blank while the server answers. Once the wait
+shows (150ms, when the progress bar appears) the page dims, and the next
+one fades in from there; a quick reply swaps with no fade. Name another
 transition with `lv-transition`, on the page's top element or anything
 around it in the layout, and write its classes as for Vue's
 `<Transition>`:
@@ -1657,9 +1660,13 @@ around it in the layout, and write its classes as for Vue's
 - JavaScript hooks instead of classes:
   `Live.transition("slide", { leave(el, done) { … }, enter(el, done) { … } })`
   (or return a promise).
-- `lv-transition="none"` turns it off. The default, `lv-page`, is off when
-  the user prefers reduced motion; restyle it with `.lv-page-enter-active`
-  and the rest.
+- A named transition's leave runs while the next page loads, so one that
+  hides the page (`opacity: 0`) leaves the screen blank for as long as
+  the server takes.
+- `lv-transition="none"` turns it off. The default, `lv-page`, marks the
+  waiting page `lv-page-wait` (dimmed under `html.lv-navigating`) and
+  enters with `lv-page-enter-from` and `-active`; restyle those to change
+  it. Under reduced motion it dims and swaps without fading.
 
 ## Loading after the first paint
 
