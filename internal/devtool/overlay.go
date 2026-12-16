@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -238,6 +239,9 @@ func source(u unit, inTree bool) []byte {
 		b.WriteString("\t})\n")
 	}
 	b.WriteString(")\n")
+	if out, err := format.Source(b.Bytes()); err == nil {
+		return out // gofmt's: an app that checks formatting passes
+	}
 	return b.Bytes()
 }
 

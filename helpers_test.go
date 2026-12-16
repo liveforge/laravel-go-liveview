@@ -32,6 +32,7 @@ func TestTemplatesImportGoHelpers(t *testing.T) {
 		`<script setup>import format from "example.com/shop/format"</script>
 <p>{{ format.Upper(Name) }} {{ format.Tone.Success }} {{ if Total > format.MaxRows }}big{{ end }}</p>`: `<p>ANN success big</p>`,
 		`<script setup>import { Upper } from "./format"</script><p>{{ Upper("x") }}</p>`: `<p>X</p>`,
+		`<script setup>import { Upper, Tone } from "./format"</script><p title="{{ Upper(Name) }}" class="b-{{ Tone.Success }}">x</p>`: `<p title="ANN" class="b-success">x</p>`,
 	}
 	for src, want := range cases {
 		got := renderPage(t, map[string]string{"helper_page.html": src}, &helperPage{Total: 1000, Name: "ann"})

@@ -52,13 +52,14 @@ func unexported() string               { return "" }
 		t.Fatal(err)
 	}
 	got := string(src)
+	flat := strings.Join(strings.Fields(got), " ")
 	for _, want := range []string{
 		`_lh0 "example.com/app/format"`,
 		`_ = _live.Helpers("example.com/app/format", map[string]any{`,
 		`"Commas": _lh0.Commas,`, `"Tone.Success": _lh0.ToneSuccess,`, `"Upper": _lh0.Upper,`, `"Currency": _lh0.Currency,`,
 		`_ = _live.Helpers("example.com/app/pages", map[string]any{`, `"Local": Local,`,
 	} {
-		if !strings.Contains(got, want) {
+		if !strings.Contains(flat, strings.Join(strings.Fields(want), " ")) {
 			t.Errorf("missing %s in\n%s", want, got)
 		}
 	}
@@ -66,6 +67,9 @@ func unexported() string               { return "" }
 		if strings.Contains(got, not) {
 			t.Errorf("%s registered:\n%s", not, got)
 		}
+	}
+	if out, _ := exec.Command("gofmt", "-l", filepath.Join(root, "pages")).Output(); len(out) > 0 {
+		t.Errorf("the generated file isn't gofmt's:\n%s", got)
 	}
 	if _, err := os.Stat(filepath.Join(root, "format", "zz_live_register.go")); err == nil {
 		t.Error("a file was written into the helper package")
