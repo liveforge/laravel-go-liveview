@@ -114,6 +114,22 @@ const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
 const islandImport = /^[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"']+\.(?:vue|jsx|tsx))["']\s*;?/gm;
 // A component import names a template: import CartItem from "./cart_item".
 const componentImport = /(^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']((?:\.{1,2}|@)\/[^"']*)["']/gm;
+// Several from a folder of templates: import { Card, Badge } from "@/components".
+const folderImport = /(^|;)[ \t]*import\s*\{([^}]*)\}\s*from\s*["']((?:\.{1,2}|@)\/[^"']*)["']/gm;
+
+// snakeName is a component's template name, as the server spells it:
+// CartItem is cart_item, HTMLView is html_view.
+export function snakeName(name) {
+  let out = "";
+  for (let i = 0; i < name.length; i++) {
+    const c = name[i];
+    const upper = c !== c.toLowerCase();
+    const lower = (x) => x !== undefined && x !== x.toUpperCase();
+    if (upper && i > 0 && (lower(name[i - 1]) || lower(name[i + 1]))) out += "_";
+    out += c.toLowerCase();
+  }
+  return out;
+}
 const leadingImport = /^\s*import\s*(?:[\w$*{][^;'"]*?\bfrom\s*)?["']([^"']+)["']\s*;?/;
 const jsTypes = new Set(["", "module", "text/javascript", "application/javascript"]);
 
@@ -220,6 +236,15 @@ export function readComponent(src, file, root) {
       if (spec.startsWith("@/")) {
         if (!file || !atFile(rel.slice(2), roots)) return s; // Vite's own @ alias
       } else if (file && !fs.existsSync(path.resolve(path.dirname(file), rel))) return s;
+      return lead + "\n".repeat(s.split("\n").length - 1);
+    });
+    out.setup = out.setup.replace(folderImport, (s, lead, list, spec) => {
+      if (!file) return s;
+      const names = list.split(",").map((n) => n.trim()).filter(Boolean);
+      if (!names.length || names.some((n) => !/^[A-Z][\w$]*$/.test(n))) return s; // a script's
+      const dir = spec.startsWith("@/") ? atFile(spec.slice(2), roots) : path.resolve(path.dirname(file), spec);
+      if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return s;
+      if (names.some((n) => !fs.existsSync(path.join(dir, snakeName(n) + ".html")))) return s;
       return lead + "\n".repeat(s.split("\n").length - 1);
     });
     // A Go package's component (import Dialog from "github.com/x/kit/dialog"),

@@ -109,6 +109,23 @@ type Badge struct {
 		strings.Contains(diags, "<Row> is not imported") || strings.Contains(diags, "ref") || strings.Contains(diags, "Chart") {
 		t.Errorf("diagnostics: %s", diags)
 	}
+
+	// Braces from a folder of the app's templates: each name is its template there.
+	furi := pathURI(filepath.Join(root, "handlers", "pages", "home", "folder.html"))
+	ftext := "<main><Badge /></main>\n<script setup>\n  import { B } from \"@/handlers/components/badge\"\n  import { a } from \"./util\"\n</script>\n"
+	var fnotes []map[string]any
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": furi, "languageId": "html", "version": 1, "text": ftext}})
+	if got := string(c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": furi}, "position": position{2, 12}}, &fnotes)); !strings.Contains(got, `"newText":"Badge"`) || strings.Contains(got, "Row") {
+		t.Errorf("in braces from a folder: %s", got)
+	}
+	ftext = strings.Replace(ftext, "{ B }", "{ Badge }", 1)
+	c.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": furi, "version": 2}, "contentChanges": []map[string]any{{"text": ftext}}})
+	if got := string(c.call("textDocument/definition", map[string]any{"textDocument": map[string]any{"uri": furi}, "position": position{2, 12}}, &fnotes)); !strings.Contains(got, "handlers/components/badge/badge.html") {
+		t.Errorf("definition of a name in folder braces: %s", got)
+	}
+	if d := fmt.Sprint(fnotes[len(fnotes)-1]); strings.Contains(d, "not imported") || strings.Contains(d, "unused") {
+		t.Errorf("folder braces diagnostics: %s", d)
+	}
 	c.call("shutdown", nil, nil)
 	c.notify("exit", nil)
 }

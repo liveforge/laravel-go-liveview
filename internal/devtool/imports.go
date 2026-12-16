@@ -31,12 +31,25 @@ func importsOf(text string) []tplImport {
 	}
 	for _, m := range reNamedImport.FindAllStringSubmatchIndex(text[from:to], -1) {
 		spec := text[from+m[4] : from+m[5]]
-		if !namedGoImport(spec) {
+		names := reBracedName.FindAllStringIndex(text[from+m[2]:from+m[3]], -1)
+		folder := localSpec(spec) && path.Ext(spec) == ""
+		if folder {
+			for _, n := range names {
+				if c := text[from+m[2]+n[0]]; c < 'A' || c > 'Z' {
+					folder = false // a script's: import { a } from "./util"
+				}
+			}
+		}
+		if !folder && !namedGoImport(spec) {
 			continue // a script's: import { ref } from "vue"
 		}
-		for _, n := range reBracedName.FindAllStringIndex(text[from+m[2]:from+m[3]], -1) {
+		for _, n := range names {
 			at := from + m[2] + n[0]
-			out = append(out, tplImport{name: text[at : from+m[2]+n[1]], spec: spec, at: at, to: from + m[2] + n[1], named: true})
+			name, one := text[at:from+m[2]+n[1]], spec
+			if folder {
+				one = strings.TrimSuffix(spec, "/") + "/" + strings.ReplaceAll(kebab(name), "-", "_")
+			}
+			out = append(out, tplImport{name: name, spec: one, at: at, to: from + m[2] + n[1], named: true})
 		}
 	}
 	return out
@@ -46,6 +59,11 @@ var (
 	reNamedImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']`)
 	reBracedName  = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
 )
+
+// localSpec is a path in the app: ./x, ../x or @/x.
+func localSpec(spec string) bool {
+	return strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") || strings.HasPrefix(spec, "@/")
+}
 
 // namedGoImport is whether import { … } from spec names a Go package's
 // components, as the Vite plugin reads it: a path of at least
