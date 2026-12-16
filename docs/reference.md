@@ -480,11 +480,16 @@ var _ = live.Register[Button]() // optional with the live command
 - The import's name is the struct's name: `CartItem` for `cart_item.html`.
   A component may use its own tag without importing itself.
 - A component of another Go module, such as a kit's, is imported by its
-  package and its name: `import Dialog from "github.com/liveforge/liveui/dialog"`.
-  The app imports the package somewhere (a blank import, or the kit's
-  package in `bootstrap/app.go`) so it registers. When the app has a
-  `Dialog` of its own, the kit's is imported with its module's name in
-  front: `import LiveuiDialog from "github.com/liveforge/liveui/dialog"`.
+  package and its name: `import Dialog from "github.com/liveforge/liveui/components"`.
+  Several of one package's components come in one import, in braces:
+  `import { Row, Col, Card } from "github.com/liveforge/liveui/components"`.
+  Braces take a package of components only, at a path of at least
+  host/owner/repo; any other (`import { ref } from "vue"`) stays the
+  script's. The app imports the package somewhere (a blank import, or
+  the kit's package in `bootstrap/app.go`) so it registers. When the app
+  has a `Dialog` of its own, the kit's is imported with its module's name
+  in front: `import LiveuiDialog from "github.com/liveforge/liveui/components"`,
+  or `import { LiveuiDialog }`.
   See [Component kits](#component-kits).
 - Props are kebab case, so `MaxLen` is `max-len`. A plain attribute is a
   string converted to the field's type (`id="row-{{.ID}}"`). A `:`

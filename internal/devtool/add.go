@@ -542,9 +542,44 @@ func rewriteGo(src, mod string, k *kit, appPath func(string) string) string {
 	})
 }
 
+var tplNamedRe = regexp.MustCompile(`(?m)(^|;)([ \t]*)import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']`)
+
+// splitNamed turns import { A, B } from "<kit>/<rel>", for a package take
+// says was copied, into an import a line from each copy at dest. A
+// kit-prefixed name (LiveuiDialog) is renamed in renames. An import naming
+// anything but the package's components is left as it is.
+func splitNamed(src, mod string, k *kit, dest string, take func(rel string) bool, renames map[string]string) string {
+	return tplNamedRe.ReplaceAllStringFunc(src, func(s string) string {
+		m := tplNamedRe.FindStringSubmatch(s)
+		rel, ok := strings.CutPrefix(m[4], mod+"/")
+		if !ok || k.pkgs[rel] == nil || !take(rel) {
+			return s
+		}
+		var lines []string
+		for _, n := range strings.Split(m[3], ",") {
+			if n = strings.TrimSpace(n); n == "" {
+				continue
+			}
+			comp := componentNamed(k.pkgs[rel], n, mod)
+			if comp == "" {
+				return s
+			}
+			if comp != n && renames != nil {
+				renames[n] = comp
+			}
+			lines = append(lines, m[2]+"import "+comp+` from "@/`+path.Join(filepath.ToSlash(dest), rel, snake(comp))+`"`)
+		}
+		if len(lines) == 0 {
+			return s
+		}
+		return m[1] + strings.Join(lines, "\n")
+	})
+}
+
 // rewriteTemplate points a copied template's imports of the kit at the
 // copies, from the app's root.
 func rewriteTemplate(src, mod string, k *kit, dest string) string {
+	src = splitNamed(src, mod, k, dest, func(string) bool { return true }, nil)
 	return tplImportRe.ReplaceAllStringFunc(src, func(s string) string {
 		m := tplImportRe.FindStringSubmatch(s)
 		rel, ok := strings.CutPrefix(m[5], mod+"/")
@@ -621,7 +656,8 @@ func rewriteApp(root string, e *edits, mod string, k *kit, moved map[string]bool
 			})
 		} else {
 			renames := map[string]string{}
-			out = tplImportRe.ReplaceAllStringFunc(src, func(s string) string {
+			out = splitNamed(src, mod, k, dest, func(rel string) bool { return moved[rel] }, renames)
+			out = tplImportRe.ReplaceAllStringFunc(out, func(s string) string {
 				m := tplImportRe.FindStringSubmatch(s)
 				rel, ok := strings.CutPrefix(m[5], mod+"/")
 				if !ok || !moved[rel] {

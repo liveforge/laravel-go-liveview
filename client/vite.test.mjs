@@ -145,6 +145,8 @@ fs.rmSync(root, { recursive: true });
   const src = '<div><script setup>import Dialog from "github.com/liveforge/liveui/dialog"\nimport x from "lodash"\nconst a = x</script></div>';
   const code = componentModule(src, path.join(root, "page.html"), [root]).code;
   check(!code.includes("github.com") && code.includes('"lodash"'), "Go-package imports go, npm ones stay: " + code);
+  const named = componentModule('<div><script setup>import { Row, Col } from "github.com/liveforge/liveui/components"\nimport { ref } from "vue"\nconst a = ref(1)</script></div>', path.join(root, "page.html"), [root]).code;
+  check(!named.includes("github.com") && named.includes('import { ref } from "vue"'), "named Go-package imports go, npm ones stay: " + named);
   fs.mkdirSync(path.join(root, "node_modules/socket.io"));
   const kept = componentModule('<div><script setup>import Io from "socket.io/client"\nconst a = Io</script></div>', path.join(root, "page.html"), [root]).code;
   check(kept.includes('"socket.io/client"'), "an npm package with a dot stays: " + kept);

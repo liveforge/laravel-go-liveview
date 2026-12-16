@@ -1,6 +1,7 @@
 package devtool
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +83,31 @@ type Badge struct {
 	// Clicking a kit import opens the component's template.
 	if got := string(c.call("textDocument/definition", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{2, 10}}, nil)); !strings.Contains(got, "kit/components/row.html") {
 		t.Errorf("definition of a kit import: %s", got)
+	}
+
+	// import { … } brings several: completion inside the braces gives the
+	// package's other components, and each name counts as imported.
+	nuri := pathURI(filepath.Join(root, "handlers", "pages", "home", "named.html"))
+	ntext := "<main><Row></Row><Badge /></main>\n<script setup>\n  import { Row, C } from \"example.com/kit/components\"\n  import { ref } from \"vue\"\n  import { Chart } from \"chart.js/auto\"\n</script>\n"
+	var notes []map[string]any
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": nuri, "languageId": "html", "version": 1, "text": ntext}})
+	got = string(c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": nuri}, "position": position{2, 17}}, &notes))
+	if !strings.Contains(got, `"newText":"Col"`) || strings.Contains(got, `"label":"Row"`) || strings.Contains(got, "Badge") || !strings.Contains(got, `"character":16`) {
+		t.Errorf("in braces: %s", got)
+	}
+	// Right after { or ", ", as the editor asks when they are typed: the names, nothing typed yet.
+	for _, ch := range []int{10, 16} {
+		if got := string(c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": nuri}, "position": position{2, ch}}, nil)); !strings.Contains(got, `"label":"Col"`) {
+			t.Errorf("at %d in braces: %s", ch, got)
+		}
+	}
+	if got := string(c.call("textDocument/definition", map[string]any{"textDocument": map[string]any{"uri": nuri}, "position": position{2, 12}}, nil)); !strings.Contains(got, "kit/components/row.html") {
+		t.Errorf("definition of a name in braces: %s", got)
+	}
+	diags := fmt.Sprint(notes)
+	if !strings.Contains(diags, `C is imported from "example.com/kit/components" but unused`) || !strings.Contains(diags, "<Badge> is not imported") ||
+		strings.Contains(diags, "<Row> is not imported") || strings.Contains(diags, "ref") || strings.Contains(diags, "Chart") {
+		t.Errorf("diagnostics: %s", diags)
 	}
 	c.call("shutdown", nil, nil)
 	c.notify("exit", nil)

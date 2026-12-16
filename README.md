@@ -361,17 +361,18 @@ page.Submit("Save", url.Values{"name": {""}}).AssertInvalid("name")
 ### Component kits
 
 [liveui](https://github.com/liveforge/liveui) is a kit of ready-made
-components (Dialog, ConfirmAction, RowMenu, EmptyState, TableSkeleton,
-DocumentViewer). Use it in either of two ways:
+components (Button, Input, Card, Dialog, DataTable, Row and Col, and more).
+Use it in either of two ways:
 
 - **As a dependency**: `go get github.com/liveforge/liveui` and
   `npm install github:liveforge/liveui`, add
   `@import "liveui/css/theme.css"; @import "liveui/css";` to the app's CSS,
-  and import components by Go package:
+  and import components by Go package, one a line or several in braces:
 
   ```html
   <script setup>
-    import Dialog from "github.com/liveforge/liveui/dialog"
+    import Dialog from "github.com/liveforge/liveui/components"
+    import { Row, Col, Card } from "github.com/liveforge/liveui/components"
   </script>
   <Dialog :open="Open"><slot:title>Hello</slot:title>…</Dialog>
   ```

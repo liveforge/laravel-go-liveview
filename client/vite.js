@@ -117,7 +117,7 @@ const componentImport = /(^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']((?:\.{1
 const leadingImport = /^\s*import\s*(?:[\w$*{][^;'"]*?\bfrom\s*)?["']([^"']+)["']\s*;?/;
 const jsTypes = new Set(["", "module", "text/javascript", "application/javascript"]);
 
-const goImport = /(^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"'.@/][^"']*)["']/gm;
+const goImport = /(^|;)[ \t]*import(?:\s+[A-Z][\w$]*|\s*\{[^}]*\})\s*from\s*["']([^"'.@/][^"']*)["']/gm;
 
 // goPackage reports whether spec is a Go package path: its first element
 // is a domain (github.com/liveforge/liveui/dialog).
@@ -223,9 +223,12 @@ export function readComponent(src, file, root) {
       return lead + "\n".repeat(s.split("\n").length - 1);
     });
     // A Go package's component (import Dialog from "github.com/x/kit/dialog"),
-    // unless node_modules has a package of that name.
-    out.setup = out.setup.replace(goImport, (s, lead, name, spec) => {
+    // or several (import { Row, Col } from "github.com/x/kit/components"),
+    // unless node_modules has a package of that name. Braces need a path of
+    // at least host/owner/repo: npm's import { Chart } from "chart.js/auto" stays.
+    out.setup = out.setup.replace(goImport, (s, lead, spec) => {
       if (!goPackage(spec) || fs.existsSync(path.join(roots[0] || ".", "node_modules", spec.split("/")[0]))) return s;
+      if (s.includes("{") && spec.split("/").length < 3) return s;
       return lead + "\n".repeat(s.split("\n").length - 1);
     });
     if (!out.setup.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").replace(/;/g, "").trim()) out.setup = null;
