@@ -865,8 +865,13 @@ for each instance when it appears; a plain `<script>` runs once per page.
 - Setup runs on the first load, and again for each instance an event adds.
   `onUpdate` runs after a patch changes the instance, `onDestroy` when a
   patch removes it.
+- Markup a page's own script adds (a table row cloned from a
+  `<template>`) has its components' scripts started by `Live.scan()`,
+  which also ends those of markup the script removed.
 - `props` is the component's props as JSON, kept current: `Points` is
-  `props.points`, or the field's `json` name.
+  `props.points`, or the field's `json` name. Only the props the script
+  reads as `props.name` are sent; a script that uses `props` whole, or a
+  `<script setup src>` file, gets them all.
 - `push("Select", { id })` sends an event, like `@click`.
 - `on("ChartPoints", fn)` hears what the server sends with `live.Send`
   (see [Sending to browser code](#sending-to-browser-code)).

@@ -54,6 +54,10 @@
     for (const [tag, load] of Object.entries(map)) loaders.set(tag, load);
     roots.forEach((r) => mountSetups(r));
   };
+  // Live.scan() starts the component scripts of markup a page's own
+  // script added (a row cloned from a <template>), and ends those of
+  // markup it removed.
+  Live.scan = () => roots.forEach((r) => mountSetups(r));
   for (const [tag, load] of Object.entries(window.__lvComponents || {})) loaders.set(tag, load);
   window.__lvComponents = {};
 
