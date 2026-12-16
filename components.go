@@ -1308,6 +1308,11 @@ func freeVars(children string, argSlots bool) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, part := range slotActions.FindAllString(children, -1) {
+		if !strings.HasPrefix(part, "{{") {
+			// A :prop or @event value is an expression inside quotes, not a string.
+			_, v, _ := strings.Cut(part, "=")
+			part = v[1 : len(v)-1]
+		}
 		part = slotStrings.ReplaceAllString(part, `""`)
 		for _, m := range slotVarUse.FindAllStringSubmatch(part, -1) {
 			if v := m[1]; !declared[v] && !seen[v] {
