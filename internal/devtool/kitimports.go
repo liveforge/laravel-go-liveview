@@ -136,6 +136,9 @@ var (
 // Where the line already names its path, only that path's components,
 // and only the name.
 func (s *lsp) importNameCompletion(uri, text string, from, off int) ([]map[string]any, bool) {
+	if items, ok := s.bracedNameCompletion(text, from, off); ok {
+		return items, true
+	}
 	m := reImportName.FindStringSubmatchIndex(text[from:off])
 	if m == nil {
 		return nil, false
@@ -217,4 +220,50 @@ func (s *lsp) kitTemplate(name, spec string) string {
 		}
 	}
 	return ""
+}
+
+var (
+	reBracesOpen = regexp.MustCompile(`(?:^|[;\n])[ \t]*import\s*\{[^}]*?([A-Za-z_$][\w$]*)?$`)
+	reBracesRest = regexp.MustCompile(`^[\w$]*[^}]*\}\s*from\s*["']([^"'\n]*)["']`)
+)
+
+// bracedNameCompletion completes a name in import { … }: the components
+// of the package the line names, or, before its path is written, every
+// kit's. Only the name goes in; one named already is left out.
+func (s *lsp) bracedNameCompletion(text string, from, off int) ([]map[string]any, bool) {
+	m := reBracesOpen.FindStringSubmatchIndex(text[from:off])
+	if m == nil {
+		return nil, false
+	}
+	start := off
+	if m[2] >= 0 {
+		start = from + m[2]
+	}
+	end := off
+	for end < len(text) && isIdentByte(text[end]) {
+		end++
+	}
+	given := ""
+	if r := reBracesRest.FindStringSubmatch(text[off:min(len(text), off+300)]); r != nil {
+		given = r[1]
+	}
+	taken := map[string]bool{}
+	for _, im := range importsOf(text) {
+		taken[im.name] = true
+	}
+	r := rng{offsetPos(text, start), offsetPos(text, end)}
+	items := []map[string]any{}
+	for _, p := range s.kitPackages() {
+		if given != "" && p.path != given {
+			continue
+		}
+		for _, c := range p.comps {
+			if taken[c.Name] {
+				continue
+			}
+			items = append(items, map[string]any{"label": c.Name, "kind": 7, "detail": p.path, "sortText": c.Name,
+				"documentation": c.Doc, "textEdit": map[string]any{"range": r, "newText": c.Name}})
+		}
+	}
+	return items, true
 }

@@ -90,7 +90,12 @@ func (r *importResolver) spec(file, to string) string {
 	return rel
 }
 
-var defaultImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"']+)["']`)
+var (
+	defaultImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"']+)["']`)
+	// namedImport brings several of a Go package's components:
+	// import { Row, Col } from "github.com/liveforge/liveui/components".
+	namedImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']`)
+)
 
 // resolve says whether spec, imported by file, is a component, and which.
 func (r *importResolver) resolve(file, spec string, ln int) (string, bool, error) {
@@ -212,18 +217,49 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 		if !ok {
 			continue
 		}
-		typ := r.comps[tag].typ
-		if want := typ.Name(); name != want && name != pascal(path.Base(typ.PkgPath()))+want && name != pascal(strings.TrimSuffix(kitPrefix(typ.PkgPath()), "--"))+want {
-			return fmt.Errorf("%s:%d: import %s from %q: that is the %s component; import it as %s", cs.file, ln, name, spec, want, want)
+		if err := cs.addImport(r, name, spec, tag, ln); err != nil {
+			return err
 		}
-		for _, c := range cs.comps {
-			if c.name == name {
-				return fmt.Errorf("%s:%d: %s is imported twice", cs.file, ln, name)
-			}
-		}
-		cs.comps = append(cs.comps, importedComponent{name: name, spec: spec, tag: tag, line: ln})
 		cut = append(cut, [2]int{m[0], m[1]})
 	}
+	for _, m := range namedImport.FindAllStringSubmatchIndex(body, -1) {
+		spec := body[m[4]:m[5]]
+		if !goPackage(spec) {
+			continue // a script's: import { ref } from "vue"
+		}
+		ln := cs.setupLine + strings.Count(body[:m[0]], "\n")
+		type named struct{ name, tag string }
+		var names []named
+		kit := true
+		for _, n := range strings.Split(body[m[2]:m[3]], ",") {
+			n = strings.TrimSpace(n)
+			if n == "" {
+				continue
+			}
+			if !reGoName.MatchString(n) {
+				return fmt.Errorf("%s:%d: import { %s } from %q: name each component as it is, like import { Row, Col } from %q", cs.file, ln, n, spec, spec)
+			}
+			tag, ok, err := r.resolveGo(cs.file, n, spec, ln)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				kit = false // a package with no components: left to Vite
+				break
+			}
+			names = append(names, named{n, tag})
+		}
+		if !kit || len(names) == 0 {
+			continue
+		}
+		for _, n := range names {
+			if err := cs.addImport(r, n.name, spec, n.tag, ln); err != nil {
+				return err
+			}
+		}
+		cut = append(cut, [2]int{m[0], m[1]})
+	}
+	sort.Slice(cut, func(i, j int) bool { return cut[i][0] < cut[j][0] })
 	for i := len(cut) - 1; i >= 0; i-- {
 		c := cut[i]
 		body = body[:c[0]] + strings.Repeat("\n", strings.Count(body[c[0]:c[1]], "\n")) + body[c[1]:]
@@ -234,6 +270,23 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 	} else if page {
 		return fmt.Errorf("%s:%d: a page's or layout's <script setup> holds only imports; move the code into a component's <script setup>", cs.file, cs.setupLine)
 	}
+	return nil
+}
+
+var reGoName = regexp.MustCompile(`^[A-Z][\w$]*$`)
+
+// addImport adds the component tag, imported as name from spec.
+func (cs *componentScript) addImport(r *importResolver, name, spec, tag string, ln int) error {
+	typ := r.comps[tag].typ
+	if want := typ.Name(); name != want && name != pascal(path.Base(typ.PkgPath()))+want && name != pascal(strings.TrimSuffix(kitPrefix(typ.PkgPath()), "--"))+want {
+		return fmt.Errorf("%s:%d: import %s from %q: that is the %s component; import it as %s", cs.file, ln, name, spec, want, want)
+	}
+	for _, c := range cs.comps {
+		if c.name == name {
+			return fmt.Errorf("%s:%d: %s is imported twice", cs.file, ln, name)
+		}
+	}
+	cs.comps = append(cs.comps, importedComponent{name: name, spec: spec, tag: tag, line: ln})
 	return nil
 }
 

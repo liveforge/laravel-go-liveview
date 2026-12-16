@@ -52,11 +52,12 @@ func kitApp(t *testing.T) (root string, read func(string) string) {
 	t.Helper()
 	root = t.TempDir()
 	files := map[string]string{
-		"go.mod":                        "module app\n\ngo 1.26\n\nrequire example.com/liveui v0.2.0\n",
-		"handlers/pages/live.go":        "package pages\n\nimport (\n\t_ \"example.com/liveui/dialog\"\n\t_ \"example.com/liveui/document\"\n)\n",
-		"handlers/pages/home/home.go":   "package home\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Home struct{ live.Component }\n",
-		"handlers/pages/home/home.html": "<main>\n  <script setup>\n    import LiveuiDialog from \"example.com/liveui/dialog\"\n    import DocumentViewer from \"example.com/liveui/document\"\n  </script>\n  <LiveuiDialog :open=\"Open\">x</LiveuiDialog>\n  <DocumentViewer />\n</main>\n",
-		"package.json":                  "{\n  \"devDependencies\": {}\n}\n",
+		"go.mod":                         "module app\n\ngo 1.26\n\nrequire example.com/liveui v0.2.0\n",
+		"handlers/pages/live.go":         "package pages\n\nimport (\n\t_ \"example.com/liveui/dialog\"\n\t_ \"example.com/liveui/document\"\n)\n",
+		"handlers/pages/home/home.go":    "package home\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Home struct{ live.Component }\n",
+		"handlers/pages/home/home.html":  "<main>\n  <script setup>\n    import LiveuiDialog from \"example.com/liveui/dialog\"\n    import DocumentViewer from \"example.com/liveui/document\"\n  </script>\n  <LiveuiDialog :open=\"Open\">x</LiveuiDialog>\n  <DocumentViewer />\n</main>\n",
+		"package.json":                   "{\n  \"devDependencies\": {}\n}\n",
+		"handlers/pages/home/about.html": "<main>\n  <script setup>\n    import { LiveuiDialog, ConfirmAction } from \"example.com/liveui/dialog\"\n  </script>\n  <LiveuiDialog /><ConfirmAction />\n</main>\n",
 	}
 	for name, src := range files {
 		p := filepath.Join(root, name)
@@ -112,6 +113,13 @@ func TestLiveAddCopiesAComponentWithWhatItNeeds(t *testing.T) {
 	for _, want := range []string{`import Dialog from "@/handlers/components/dialog/dialog"`, `import DocumentViewer from "@/handlers/components/document/document_viewer"`, `<Dialog :open="Open">x</Dialog>`} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home.html lacks %q:\n%s", want, home)
+		}
+	}
+	// import { … } of a copied package: an import a line, each from its copy.
+	about := read("handlers/pages/home/about.html")
+	for _, want := range []string{"\n    import Dialog from \"@/handlers/components/dialog/dialog\"\n    import ConfirmAction from \"@/handlers/components/dialog/confirm_action\"\n", "<Dialog /><ConfirmAction />"} {
+		if !strings.Contains(about, want) {
+			t.Errorf("about.html lacks %q:\n%s", want, about)
 		}
 	}
 	if got := read("handlers/pages/live.go"); !strings.Contains(got, `_ "app/handlers/components/dialog"`) || strings.Contains(got, "example.com/liveui") {

@@ -13,7 +13,8 @@ import (
 
 type tplImport struct {
 	name, spec string
-	at, to     int // the import statement
+	at, to     int  // the import statement, or the name in braces
+	named      bool // one of import { A, B } from "…"
 }
 
 var reImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*(import\s+([A-Z][\w$]*)\s+from\s*["']([^"']+)["'])`)
@@ -28,7 +29,29 @@ func importsOf(text string) []tplImport {
 	for _, m := range reImport.FindAllStringSubmatchIndex(text[from:to], -1) {
 		out = append(out, tplImport{name: text[from+m[4] : from+m[5]], spec: text[from+m[6] : from+m[7]], at: from + m[2], to: from + m[3]})
 	}
+	for _, m := range reNamedImport.FindAllStringSubmatchIndex(text[from:to], -1) {
+		spec := text[from+m[4] : from+m[5]]
+		if !namedGoImport(spec) {
+			continue // a script's: import { ref } from "vue"
+		}
+		for _, n := range reBracedName.FindAllStringIndex(text[from+m[2]:from+m[3]], -1) {
+			at := from + m[2] + n[0]
+			out = append(out, tplImport{name: text[at : from+m[2]+n[1]], spec: spec, at: at, to: from + m[2] + n[1], named: true})
+		}
+	}
 	return out
+}
+
+var (
+	reNamedImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']`)
+	reBracedName  = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
+)
+
+// namedGoImport is whether import { … } from spec names a Go package's
+// components, as the Vite plugin reads it: a path of at least
+// host/owner/repo, which npm's chart.js/auto isn't.
+func namedGoImport(spec string) bool {
+	return goPackage(spec) && strings.Count(spec, "/") >= 2
 }
 
 // goPackage reports whether spec is a Go package, such as a component
@@ -134,7 +157,11 @@ func (s *lsp) diagnoseImports(uri, text string) []diag {
 	}
 	for _, im := range imps {
 		if !used[im.name] && (isIslandSpec(im.spec) || goPackage(im.spec) || strings.HasPrefix(im.spec, ".") && (path.Ext(im.spec) == "" || path.Ext(im.spec) == ".html")) {
-			out = append(out, diag{im.at, im.to, fmt.Sprintf("import %s from %q is unused; write <%s>, or remove the import", im.name, im.spec, im.name)})
+			msg := fmt.Sprintf("import %s from %q is unused; write <%s>, or remove the import", im.name, im.spec, im.name)
+			if im.named {
+				msg = fmt.Sprintf("%s is imported from %q but unused; write <%s>, or take it out of the braces", im.name, im.spec, im.name)
+			}
+			out = append(out, diag{im.at, im.to, msg})
 		}
 	}
 	return out

@@ -102,4 +102,20 @@ func main() {
 	if !strings.HasPrefix(out, "200 ") || !strings.Contains(out, `<p class="app-dialog">mine</p>`) || !strings.Contains(out, `<section class="kit-dialog"><h2>Hi</h2>body</section>`) {
 		t.Fatalf("the app's and the kit's Dialog:\n%s", out)
 	}
+
+	// One import brings several of a package's components.
+	os.WriteFile(filepath.Join(root, "app/pages/home.html"), []byte(`<main>
+<script setup>
+import Dialog from "@/components/dialog"
+import { KitDialog, Confirm } from "example.com/kit/dialog"
+</script>
+<Dialog /><KitDialog title="Hi">body</KitDialog><Confirm />
+</main>`), 0o644)
+	if out := run(); !strings.HasPrefix(out, "200 ") || !strings.Contains(out, `<section class="kit-dialog"><h2>Hi</h2>body</section>`) || !strings.Contains(out, `<b>confirm</b>`) {
+		t.Fatalf("named imports:\n%s", out)
+	}
+	os.WriteFile(filepath.Join(root, "app/pages/wrong.html"), []byte("<main>\n<script setup>\nimport { Confirm, Modal } from \"example.com/kit/dialog\"\n</script>\n<Confirm /><Modal />\n</main>"), 0o644)
+	if out := run(); !strings.Contains(out, `import Modal from "example.com/kit/dialog": that package's components are Confirm, Dialog`) {
+		t.Fatalf("a wrong name in braces:\n%s", out)
+	}
 }
