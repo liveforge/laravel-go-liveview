@@ -136,7 +136,7 @@ var (
 // Where the line already names its path, only that path's components,
 // and only the name.
 func (s *lsp) importNameCompletion(uri, text string, from, off int) ([]map[string]any, bool) {
-	if items, ok := s.bracedNameCompletion(text, from, off); ok {
+	if items, ok := s.bracedNameCompletion(uri, text, from, off); ok {
 		return items, true
 	}
 	m := reImportName.FindStringSubmatchIndex(text[from:off])
@@ -230,7 +230,7 @@ var (
 // bracedNameCompletion completes a name in import { … }: the components
 // of the package the line names, or, before its path is written, every
 // kit's. Only the name goes in; one named already is left out.
-func (s *lsp) bracedNameCompletion(text string, from, off int) ([]map[string]any, bool) {
+func (s *lsp) bracedNameCompletion(uri, text string, from, off int) ([]map[string]any, bool) {
 	m := reBracesOpen.FindStringSubmatchIndex(text[from:off])
 	if m == nil {
 		return nil, false
@@ -253,6 +253,15 @@ func (s *lsp) bracedNameCompletion(text string, from, off int) ([]map[string]any
 	}
 	r := rng{offsetPos(text, start), offsetPos(text, end)}
 	items := []map[string]any{}
+	if localSpec(given) {
+		for _, c := range s.folderComponents(uri, given) {
+			if !taken[c.Name] {
+				items = append(items, map[string]any{"label": c.Name, "kind": 7, "detail": given, "sortText": c.Name,
+					"documentation": c.Doc, "textEdit": map[string]any{"range": r, "newText": c.Name}})
+			}
+		}
+		return items, true
+	}
 	for _, p := range s.kitPackages() {
 		if given != "" && p.path != given {
 			continue
@@ -266,4 +275,29 @@ func (s *lsp) bracedNameCompletion(text string, from, off int) ([]map[string]any
 		}
 	}
 	return items, true
+}
+
+// folderComponents are the components whose templates are in the folder
+// spec names from the template at uri, leaving that template out.
+func (s *lsp) folderComponents(uri, spec string) []*compInfo {
+	file := uriPath(uri)
+	var dir string
+	if strings.HasPrefix(spec, "@/") {
+		dir = atTarget(s.root, file, spec[2:])
+	} else {
+		dir = filepath.Join(filepath.Dir(file), filepath.FromSlash(spec))
+	}
+	ents, _ := os.ReadDir(dir)
+	var out []*compInfo
+	for _, e := range ents {
+		n := e.Name()
+		if !strings.HasSuffix(n, ".html") || filepath.Join(dir, n) == file {
+			continue
+		}
+		if c := s.components()[strings.ReplaceAll(strings.TrimSuffix(n, ".html"), "_", "-")]; c != nil {
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

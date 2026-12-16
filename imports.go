@@ -224,10 +224,20 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 	}
 	for _, m := range namedImport.FindAllStringSubmatchIndex(body, -1) {
 		spec := body[m[4]:m[5]]
+		ln := cs.setupLine + strings.Count(body[:m[0]], "\n")
+		if dir, ok := r.folder(cs.file, spec); ok {
+			took, err := cs.takeFolder(r, body[m[2]:m[3]], spec, dir, ln)
+			if err != nil {
+				return err
+			}
+			if took {
+				cut = append(cut, [2]int{m[0], m[1]})
+			}
+			continue
+		}
 		if !goPackage(spec) {
 			continue // a script's: import { ref } from "vue"
 		}
-		ln := cs.setupLine + strings.Count(body[:m[0]], "\n")
 		type named struct{ name, tag string }
 		var names []named
 		kit := true
@@ -274,6 +284,66 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 }
 
 var reGoName = regexp.MustCompile(`^[A-Z][\w$]*$`)
+
+// folder is the folder spec names, when it is one of the app's: ./x,
+// ../x or @/x.
+func (r *importResolver) folder(file, spec string) (string, bool) {
+	var p string
+	switch {
+	case strings.HasPrefix(spec, "@/"):
+		p = r.atPath(spec[2:])
+	case strings.HasPrefix(spec, "./"), strings.HasPrefix(spec, "../"):
+		p = path.Join(path.Dir(file), spec)
+	default:
+		return "", false
+	}
+	st, err := fs.Stat(r.fsys, p)
+	return p, err == nil && st.IsDir()
+}
+
+// takeFolder takes import { A, B } from a folder of templates: each name
+// is the folder's template of that name, A from a.html. Names that aren't
+// all components' (import { a } from "./js") leave it to the script.
+func (cs *componentScript) takeFolder(r *importResolver, list, spec, dir string, ln int) (bool, error) {
+	var names []string
+	for _, n := range strings.Split(list, ",") {
+		if n = strings.TrimSpace(n); n == "" {
+			continue
+		}
+		if !reGoName.MatchString(n) {
+			return false, nil
+		}
+		names = append(names, n)
+	}
+	if len(names) == 0 {
+		return false, nil
+	}
+	for _, n := range names {
+		one := strings.TrimSuffix(spec, "/") + "/" + strings.ReplaceAll(kebab(n), "-", "_")
+		tag, ok, err := r.resolve(cs.file, one, ln)
+		if err != nil {
+			var have []string
+			ents, _ := fs.ReadDir(r.fsys, dir)
+			for _, e := range ents {
+				if t, ok := r.files[path.Join(dir, e.Name())]; ok {
+					have = append(have, r.comps[t].typ.Name())
+				}
+			}
+			sort.Strings(have)
+			if len(have) == 0 {
+				return false, fmt.Errorf("%s:%d: import { %s } from %q: that folder has no components", cs.file, ln, n, spec)
+			}
+			return false, fmt.Errorf("%s:%d: import { %s } from %q: that folder's components are %s", cs.file, ln, n, spec, strings.Join(have, ", "))
+		}
+		if !ok {
+			return false, nil
+		}
+		if err := cs.addImport(r, n, one, tag, ln); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
 
 // addImport adds the component tag, imported as name from spec.
 func (cs *componentScript) addImport(r *importResolver, name, spec, tag string, ln int) error {

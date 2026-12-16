@@ -40,6 +40,20 @@ func TestComponentImports(t *testing.T) {
 		t.Errorf("an imports-only setup marked the root: %s", got)
 	}
 
+	// Several from one folder, in braces: each name is its template there.
+	files = map[string]string{
+		"shop.html": `<script setup>
+import { Card, Button } from "./components"
+import { Badge } from "./components/form/"
+</script><Card title="a"><Button variant="x">b</Button><Badge n="3" /></Card>`,
+	}
+	for k, v := range shopComponents {
+		files[k] = v
+	}
+	if got := renderPage(t, files, &shop{}); !strings.Contains(got, `<section class="card"><h2>a</h2><button class="btn btn-x" type="button">b</button><b>3</b></section>`) {
+		t.Errorf("braces from a folder: %s", got)
+	}
+
 	got = renderPage(t, map[string]string{
 		"nesting.html": `<script setup>import Branch from "./branch"</script><Branch :levels=".Levels" />`,
 		"branch.html":  `<i>{{len .Levels}}{{if .Levels}}<Branch :levels="slice .Levels 1" />{{end}}</i>`,
@@ -59,6 +73,8 @@ func TestComponentImportErrors(t *testing.T) {
 		`<script setup>import Card from "./components/crad"</script><Card title="a" />`:                                       `no component components/crad.html (did you mean ./components/card?)`,
 		"<script setup>\nimport Card from \"./components/card\"\nconsole.log(1)\n</script><Card title=\"a\" />":               `shop.html:1: a page's or layout's <script setup> holds only imports`,
 		`<script setup>import Card from "./components/card"; import Card from "./components/card"</script><Card title="a" />`: `Card is imported twice`,
+		`<script setup>import { Card, Crad } from "./components"</script><Card title="a" /><Crad />`:                          `import { Crad } from "./components": that folder's components are Button, Card`,
+		`<script setup>import { Card } from "./components"; import Card from "./components/card"</script><Card title="a" />`:  `Card is imported twice`,
 		`<script setup>import Star from "./star.vue"</script><Star />`:                                                        `importing an island needs the Vite plugin (Config.Vite)`,
 		// Messages spell tags the way the file does.
 		"<script setup>import Card from \"./components/card\"</script>\n<Card>x</Card>": `shop.html:2: <Card>: title is required`,

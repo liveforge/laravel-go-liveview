@@ -477,6 +477,11 @@ var _ = live.Register[Button]() // optional with the live command
   without `.html`: relative (`./card`), or from the app's root, the
   folder of `go.mod` (`@/handlers/components/card`). `<Button>` then exists in that file only, so a file's
   imports list what it depends on.
+- Several components of one folder come in one import, in braces:
+  `import { PageHeader, EmptyState } from "@/handlers/components"` is
+  `page_header.html` and `empty_state.html` there. Braces from a path
+  that isn't a folder of templates, or with a lowercase name
+  (`import { a } from "./util"`), stay the script's.
 - The import's name is the struct's name: `CartItem` for `cart_item.html`.
   A component may use its own tag without importing itself.
 - A component of another Go module, such as a kit's, is imported by its

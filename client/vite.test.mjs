@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import live, { islandName, islandMap, findIslands, islandsModule, findComponents, componentModule, goPackage, kitName, findKits, isScript } from "./vite.js";
+import live, { islandName, islandMap, findIslands, islandsModule, findComponents, componentModule, goPackage, kitName, findKits, isScript, snakeName } from "./vite.js";
 
 let failed = 0;
 const check = (ok, what) => {
@@ -147,6 +147,13 @@ fs.rmSync(root, { recursive: true });
   check(!code.includes("github.com") && code.includes('"lodash"'), "Go-package imports go, npm ones stay: " + code);
   const named = componentModule('<div><script setup>import { Row, Col } from "github.com/liveforge/liveui/components"\nimport { ref } from "vue"\nconst a = ref(1)</script></div>', path.join(root, "page.html"), [root]).code;
   check(!named.includes("github.com") && named.includes('import { ref } from "vue"'), "named Go-package imports go, npm ones stay: " + named);
+  check(snakeName("CartItem") === "cart_item" && snakeName("HTMLView") === "html_view" && snakeName("Row") === "row", "template names as the server spells them");
+  fs.mkdirSync(path.join(root, "components"));
+  fs.writeFileSync(path.join(root, "components/page_header.html"), "<h1></h1>");
+  fs.writeFileSync(path.join(root, "components/empty_state.html"), "<p></p>");
+  fs.writeFileSync(path.join(root, "components/util.js"), "export const a = 1;");
+  const folder = componentModule('<div><script setup>import { PageHeader, EmptyState } from "@/components"\nimport { a } from "./components/util.js"\nimport { Missing } from "./components"\nconst b = a</script></div>', path.join(root, "page.html"), [root]).code;
+  check(!folder.includes("PageHeader") && folder.includes('import { a } from "./components/util.js"') && folder.includes("Missing"), "braces from a folder of templates go, scripts' stay: " + folder);
   fs.mkdirSync(path.join(root, "node_modules/socket.io"));
   const kept = componentModule('<div><script setup>import Io from "socket.io/client"\nconst a = Io</script></div>', path.join(root, "page.html"), [root]).code;
   check(kept.includes('"socket.io/client"'), "an npm package with a dot stays: " + kept);
