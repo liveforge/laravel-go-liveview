@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/coder/websocket v1.8.16
-	github.com/liveforge/laravel-go-liveview v0.20.8
+	github.com/liveforge/laravel-go-liveview v0.20.9
 	github.com/redis/go-redis/v9 v9.23.0
 	go.laravel.com v0.3.0
 )
