@@ -349,8 +349,17 @@ func (ct *componentType) propKeys() []string {
 	return keys
 }
 
-// setupProps is the JSON of a component's props, for data-lv-props.
-func setupProps(v any) (string, error) {
+// setupProps is the JSON of a component's props, for data-lv-props:
+// all of them, or with keys only those (keys always names "$states",
+// where set writes each State prop).
+func setupProps(v any, keys ...string) (string, error) {
+	var only map[string]bool
+	if len(keys) > 0 {
+		only = map[string]bool{}
+		for _, k := range keys {
+			only[k] = true
+		}
+	}
 	rv := reflect.ValueOf(v)
 	for rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
@@ -363,7 +372,7 @@ func setupProps(v any) (string, error) {
 	if ct != nil {
 		for _, p := range ct.props {
 			f := ct.typ.Field(p.index)
-			if k, ok := propKey(f); ok {
+			if k, ok := propKey(f); ok && (only == nil || only[k]) {
 				m[k] = rv.Field(p.index).Interface()
 			}
 		}
@@ -391,10 +400,11 @@ func componentOf(t reflect.Type) *componentType {
 }
 
 var (
-	propsUse = regexp.MustCompile(`\bprops\s*\.\s*([A-Za-z_$][\w$]*)`)
-	pushUse  = regexp.MustCompile(`\b(?:push|call)\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
-	onUse    = regexp.MustCompile(`(?:^|[^\w$.])on\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
-	vueHook  = regexp.MustCompile(`\b(onMounted|onBeforeMount|onUpdated|onBeforeUpdate|onUnmounted|onBeforeUnmount|onDestroyed)\s*\(`)
+	propsUse   = regexp.MustCompile(`\bprops\s*\??\.\s*([A-Za-z_$][\w$]*)`)
+	propsIdent = regexp.MustCompile(`(?:^|[^\w$.])props\b`)
+	pushUse    = regexp.MustCompile(`\b(?:push|call)\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
+	onUse      = regexp.MustCompile(`(?:^|[^\w$.])on\s*\(\s*["'\x60]([A-Za-z_]\w*)["'\x60]`)
+	vueHook    = regexp.MustCompile(`\b(onMounted|onBeforeMount|onUpdated|onBeforeUpdate|onUnmounted|onBeforeUnmount|onDestroyed)\s*\(`)
 )
 
 var vueHooks = map[string]string{
@@ -450,6 +460,29 @@ func (cs *componentScript) check(ct *componentType, uses *[]handlerUse) error {
 		*uses = append(*uses, handlerUse{name: body[m[2]:m[3]], nargs: -1, file: file, line: cs.setupLine + strings.Count(body[:m[0]], "\n")})
 	}
 	return nil
+}
+
+// propsRead are the props a setup script reads, for setupProps: nil
+// when that can't be told, as for a <script setup src> or a script that
+// uses props other than as props.name, which then gets all of them.
+func (cs *componentScript) propsRead() []string {
+	if !cs.hasSetup || cs.setupSrc != "" {
+		return nil
+	}
+	body := stripJSComments(cs.setup)
+	keys := []string{"$states"}
+	seen := map[string]bool{}
+	for _, m := range propsIdent.FindAllStringIndex(body, -1) {
+		use := propsUse.FindStringSubmatch(body[m[1]-len("props"):])
+		if use == nil || !strings.HasPrefix(body[m[1]-len("props"):], use[0]) {
+			return nil
+		}
+		if !seen[use[1]] {
+			seen[use[1]] = true
+			keys = append(keys, use[1])
+		}
+	}
+	return keys
 }
 
 // stripJSComments blanks // and /* */ comments, keeping newlines and
