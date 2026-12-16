@@ -290,7 +290,7 @@ func quotedEnd(s string, q byte) int {
 // attribute's value has only its actions translated.
 func (g *goSyntax) attr(at int, name, val string) (string, error) {
 	if strings.Contains(val, "{{") {
-		sub := &goSyntax{file: g.file, src: g.src, funcs: g.funcs, strict: g.strict, scopes: g.scopes}
+		sub := &goSyntax{file: g.file, src: g.src, funcs: g.funcs, helpers: g.helpers, strict: g.strict, scopes: g.scopes}
 		// Actions in a value: translated in place, as in text.
 		var b strings.Builder
 		for i := 0; i < len(val); {
