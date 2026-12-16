@@ -393,8 +393,12 @@ func (e *Engine) addStates(page any) error {
 		}
 	}
 	e.deferMu.Unlock()
-	if !added || e.cfg.Dev {
-		return nil // Dev parses them on each render
+	if !added {
+		return nil
+	}
+	if e.cfg.Dev {
+		e.devChanged() // the next render parses with them
+		return nil
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
