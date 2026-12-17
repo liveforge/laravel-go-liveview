@@ -1314,6 +1314,24 @@ livelaravel.New().Services(func(ctx context.Context) any { return services.From(
   again, such as a layout's shared data, in `livelaravel.PageOnly(mw...)`:
   they run on page loads only. `livelaravel.IsMessage(r)` tells a
   middleware which one it is running for.
+- A live component guards its own events as a route guards its page:
+  one that needs a permission says so, and every event aimed at it is
+  checked before its handler runs.
+
+  ```go
+  func (*OrderRefunds) Permission() string { return "orders.refund" }
+  ```
+
+  The signed-in user's `Can(string) bool` decides, as `{{if can
+  "orders.refund"}}` does; without the permission the event is refused
+  with the framework's 403 ("This action is unauthorized.") and its
+  handler doesn't run, whatever the browser sends. `livelaravel.New` sets
+  this up (`livelaravel.Guarded`), before `Config.Middleware`. The page
+  route's middleware still run first, so a page needs no `Permission`
+  when its route already asks for one. Hiding the button that sends the
+  event (`{{if can "orders.refund"}}`) is the template's part; the
+  permission is what protects it. `Mount` and renders aren't events, so
+  data that needs the permission loads in a handler, not in `Mount`.
 - `livelaravel.Request(ctx)` has the route's parameters, and what the
   route's middleware put on the context is there.
 - `Services` names where your services come from. A page's or
