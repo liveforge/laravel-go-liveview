@@ -1332,6 +1332,25 @@ livelaravel.New().Services(func(ctx context.Context) any { return services.From(
   event (`{{if can "orders.refund"}}`) is the template's part; the
   permission is what protects it. `Mount` and renders aren't events, so
   data that needs the permission loads in a handler, not in `Mount`.
+
+  When the permissions follow the component's state, or an event needs
+  more than one, it says `Permissions` instead (`livelaravel.GuardedBy`);
+  the user needs every one it names:
+
+  ```go
+  func (c *DocumentRemoval) Permissions(ctx context.Context) ([]string, error) {
+  	if c.Kind == "certificate" {
+  		return []string{"certificates.delete"}, nil
+  	}
+  	return []string{"attachments.remove", "certificates.delete"}, nil
+  }
+  ```
+
+  It runs on the instance the event is for, before the handler: it may
+  read what the server set (props, what `Mount` loaded) and look things
+  up through `ctx`, and an error stops the event. It must not decide on a
+  `live.State` or a field tagged `live:"client"`, which the browser
+  writes.
 - `livelaravel.Request(ctx)` has the route's parameters, and what the
   route's middleware put on the context is there.
 - `Services` names where your services come from. A page's or
