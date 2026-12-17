@@ -88,6 +88,9 @@ func New(cfg ...Config) *Package {
 		p.cfg.IslandAssets = a.files
 	}
 	p.cfg.PureFuncs = withFuncs(pureFuncs(), p.cfg.PureFuncs)
+	// A Guarded page or component has every event checked for its
+	// permission before the app's own middleware.
+	p.cfg.Middleware = append([]func(live.HandlerFunc) live.HandlerFunc{permissions}, p.cfg.Middleware...)
 	appCtx := p.cfg.ContextFuncs
 	p.viewFuncs = appCtx
 	p.cfg.ContextFuncs = func(ctx context.Context) template.FuncMap {
