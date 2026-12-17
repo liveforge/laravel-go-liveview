@@ -62,3 +62,59 @@ func TestGuardedEventsNeedTheirPermission(t *testing.T) {
 		t.Fatalf("done = %d, want 1", got)
 	}
 }
+
+// Removal needs a permission for every kind, and a second one for
+// attachments, as its Kind says.
+type Removal struct {
+	Kind string
+	Done int
+}
+
+func (r *Removal) Permissions(context.Context) ([]string, error) {
+	if r.Kind == "certificate" {
+		return []string{"certificates.delete"}, nil
+	}
+	return []string{"attachments.remove", "certificates.delete"}, nil
+}
+
+func (r *Removal) Mount(ctx context.Context) error {
+	r.Kind = livelaravel.Request(ctx).URL.Query().Get("kind")
+	return nil
+}
+
+func (r *Removal) Remove(context.Context) error {
+	r.Done++
+	return nil
+}
+
+func removalApp(t *testing.T) *laraveltest.Client {
+	lv := livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata")})
+	return laraveltest.New(t, laravel.Options{
+		Config: laraveltest.Config(), Env: config.NewEnv(nil), Packages: []laravel.Package{lv},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			livelaravel.Live("/removals", &Removal{})
+		}},
+	})
+}
+
+// GuardedBy's list follows the component's state, and every permission in
+// it is needed.
+func TestGuardedByEventsNeedEveryPermissionTheirStateNames(t *testing.T) {
+	client := removalApp(t)
+	clerk := client.ActingAs(&staff{ID: "1", Perms: []string{"certificates.delete"}}).Client
+
+	certs := livetest.Visit(t, clerk, "/removals?kind=certificate")
+	certs.Call("Remove").AssertOK()
+	if got := livetest.State[*Removal](certs).Done; got != 1 {
+		t.Fatalf("certificate done = %d, want 1", got)
+	}
+
+	attachments := livetest.Visit(t, clerk, "/removals?kind=attachment")
+	attachments.Call("Remove").AssertStatus(403).AssertError("This action is unauthorized.")
+	if livetest.State[*Removal](attachments).Done != 0 {
+		t.Fatal("the handler ran with one of its two permissions")
+	}
+
+	both := client.ActingAs(&staff{ID: "2", Perms: []string{"certificates.delete", "attachments.remove"}}).Client
+	livetest.Visit(t, both, "/removals?kind=attachment").Call("Remove").AssertOK()
+}
