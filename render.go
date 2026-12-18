@@ -180,7 +180,7 @@ func (s *templateSet) funcs() template.FuncMap {
 			}
 			return f.r.slotArgs[len(f.r.slotArgs)-1], nil
 		},
-		"lvSlotEntry": lvSlotEntry,
+		"lvSlotEntry": lvSlotEntry, "lvSlotList": lvSlotList, "lvSlotAppend": lvSlotAppend,
 		// lvBase renders the component's own template and hands it, as
 		// Children, to the component it embeds, which it returns.
 		"lvBase": func(root any, tag string) (any, error) {
@@ -390,6 +390,15 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				return nil, err
 			}
 			sv.Field(p.field).SetString(html)
+		case strings.HasPrefix(k, "$aslots:"):
+			// A slot tag's :for: an entry each.
+			inLive := ct.live || len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]
+			es, _ := val.([]slotEntry)
+			for _, e := range es {
+				if err := s.setArgSlot(sv, ct.argSlots[strings.TrimPrefix(k, "$aslots:")], e, r, root, dot, inLive); err != nil {
+					return nil, err
+				}
+			}
 		case strings.HasPrefix(k, "$aslot:"):
 			e, ok := val.(slotEntry)
 			if !ok {

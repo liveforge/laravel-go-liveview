@@ -251,13 +251,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		// Go syntax first: injectRoot moves the root tag's attributes into
 		// a template-language action, where it would no longer be read.
-		goSrc, err := translateGoWith(f.name, f.src, cf.ct.typ, goFuncs, f.script.importedHelpers(), fo.dev)
-		if err == nil {
-			goSrc, err = ifDirectives(f.name, goSrc)
-		}
-		if err == nil {
-			goSrc, err = bindAttrs(f.name, goSrc)
-		}
+		goSrc, err := translateTemplate(f.name, f.src, cf.ct.typ, goFuncs, f.script.importedHelpers(), fo.dev)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
@@ -353,13 +347,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			root = translated[f.name]
 		}
 		if translated[f.name] == nil || f.copy {
-			src, err = translateGoWith(f.name, f.src, root, goFuncs, f.script.importedHelpers(), fo.dev)
-			if err == nil {
-				src, err = ifDirectives(f.name, src)
-			}
-			if err == nil {
-				src, err = bindAttrs(f.name, src)
-			}
+			src, err = translateTemplate(f.name, f.src, root, goFuncs, f.script.importedHelpers(), fo.dev)
 		}
 		if err != nil {
 			if err := fail(fmt.Errorf("live: %w", err)); err != nil {
@@ -368,12 +356,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			continue
 		}
 		if f.defs != "" {
-			if f.defs, err = translateGoWith(f.name, f.defs, nil, goFuncs, f.script.importedHelpers(), fo.dev); err == nil {
-				f.defs, err = ifDirectives(f.name, f.defs)
-			}
-			if err == nil {
-				f.defs, err = bindAttrs(f.name, f.defs)
-			}
+			f.defs, err = translateTemplate(f.name, f.defs, nil, goFuncs, f.script.importedHelpers(), fo.dev)
 			if err != nil {
 				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 			}
@@ -1056,6 +1039,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	// and and or stop at the first that decides, so a branch's condition
 	// is read only when the ones before were false.
 	var chain *slotChain
+	var preamble strings.Builder // the rows of slot tags with a :for, gathered before the call
 	flush := func() {
 		if chain == nil {
 			return
@@ -1085,6 +1069,35 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		kind, cond, err := directive(c.file, file, st, childOffset+i)
 		if err != nil {
 			return "", err
+		}
+		// A {{range}} around the slot tag alone, as a :for writes it: a
+		// slot row per item.
+		if lp := slotLoopAt(children, pre, i, st); lp != nil {
+			as := ct.argSlots[slot]
+			switch {
+			case as == nil || !as.repeated:
+				return "", fmt.Errorf("%s:%d: <%s>: a :for repeats a slot whose field is a slice of rows, and %s isn't one", c.file, line(file, childOffset+i), st.name, slot)
+			case kind != "":
+				return "", fmt.Errorf("%s:%d: <%s :%s>: a slot tag takes :for or :%s, not both", c.file, line(file, childOffset+i), st.name, kind, kind)
+			case len(lp.vars) == 0:
+				return "", fmt.Errorf("%s:%d: <%s>: name the :for's item, as :for=\"_, c := range Columns\"", c.file, line(file, childOffset+i), st.name)
+			}
+			flush()
+			def.WriteString(pre[:len(pre)-len(lp.open)])
+			close, _, err := slotClose(children, st)
+			if err != nil {
+				return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, line(file, childOffset+i), st.name, err)
+			}
+			entry, err := c.argSlotEntry(file, ct, slot, as, st, children[st.end:close], childOffset+st.end, line(file, childOffset+i), vars, lp.vars...)
+			if err != nil {
+				return "", err
+			}
+			c.n++
+			list := fmt.Sprintf("$lvSlots%d", c.n)
+			preamble.WriteString("{{" + list + " := lvSlotList}}" + lp.action + "{{" + list + " = lvSlotAppend " + list + " " + entry + "}}{{end}}")
+			argSlots = append(argSlots, strconv.Quote("$aslots:"+slot), list)
+			i = lp.end
+			continue
 		}
 		if kind == "else-if" || kind == "else" {
 			switch {
@@ -1301,7 +1314,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		// Its show State: drawn, and mounted, only while true.
 		call = `{{if lvShown ` + showExpr + `}}` + call + `{{end}}`
 	}
-	return call, nil
+	return preamble.String() + call, nil
 }
 
 func cmpOr(a, b string) string {
@@ -1314,7 +1327,7 @@ func cmpOr(a, b string) string {
 // argSlotEntry compiles one <slot:col label="ID" as="$o">…</slot:col>
 // of a slot that takes a value: its content defined as a template that
 // binds the value to as, and its attributes as the row's fields.
-func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as *argSlot, st *tagToken, body string, offset, ln int, vars []string) (string, error) {
+func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as *argSlot, st *tagToken, body string, offset, ln int, vars []string, loop ...string) (string, error) {
 	name := "$it"
 	var kv []string
 	for _, a := range st.attrs {
@@ -1340,6 +1353,14 @@ func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as 
 			expr = "true"
 		}
 		kv = append(kv, strconv.Quote(key), expr)
+	}
+	// A :for's variables: each entry carries its own, and the content
+	// reads them as the caller's.
+	for _, v := range loop {
+		kv = append(kv, strconv.Quote("$var:"+v), "$"+v)
+		if !slices.Contains(vars, v) {
+			vars = append(vars, v)
+		}
 	}
 	if err := checkSlotReads(as.elem, name, body); err != nil {
 		return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, ln, st.name, err)

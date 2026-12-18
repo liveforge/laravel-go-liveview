@@ -101,7 +101,7 @@ func (rd *reader) template(n *parse.TemplateNode, dot bool) {
 					}
 				}
 			}
-		case strings.HasPrefix(k.Text, "$aslot:"), strings.HasPrefix(k.Text, "$on:"):
+		case strings.HasPrefix(k.Text, "$aslot:"), strings.HasPrefix(k.Text, "$aslots:"), strings.HasPrefix(k.Text, "$on:"):
 			rd.fail("draws <" + ct.typ.Name() + "> with " + k.Text)
 			return
 		default: // $key, $extra:…, props

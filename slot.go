@@ -122,15 +122,51 @@ func singular(name string) string {
 // content's template and its attributes' values.
 type slotEntry struct {
 	tmpl  string
-	attrs []any // name, value pairs
+	attrs []any          // name, value pairs
+	vars  map[string]any // a :for's variables, which its content reads
 }
 
-func lvSlotEntry(tmpl string, kv ...any) slotEntry { return slotEntry{tmpl: tmpl, attrs: kv} }
+// lvSlotEntry is one entry: "$var:name" pairs among kv are the
+// variables of the :for that made it (<slot:col :for="_, c := range Cols">).
+func lvSlotEntry(tmpl string, kv ...any) slotEntry {
+	e := slotEntry{tmpl: tmpl}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if k, _ := kv[i].(string); strings.HasPrefix(k, "$var:") {
+			if e.vars == nil {
+				e.vars = map[string]any{}
+			}
+			e.vars[strings.TrimPrefix(k, "$var:")] = kv[i+1]
+			continue
+		}
+		e.attrs = append(e.attrs, kv[i], kv[i+1])
+	}
+	return e
+}
+
+// lvSlotList and lvSlotAppend gather a slot tag's :for entries, before
+// the component call that takes them ("$aslots:name").
+func lvSlotList() []slotEntry { return nil }
+
+func lvSlotAppend(l []slotEntry, e slotEntry) []slotEntry { return append(l, e) }
 
 // setArgSlot gives a component's field the slot an entry describes; it
 // renders the entry's template later, with the caller's data and a
 // value, whenever the component's template calls Render.
 func (s *templateSet) setArgSlot(sv reflect.Value, as *argSlot, e slotEntry, r *renderPass, root, dot any, live bool) error {
+	if e.vars != nil {
+		// The entry's own variables, beside the ones the call passed.
+		sc := slotScope{dot: dot, vars: map[string]any{}}
+		if base, ok := dot.(slotScope); ok {
+			sc.dot = base.dot
+			for k, v := range base.vars {
+				sc.vars[k] = v
+			}
+		}
+		for k, v := range e.vars {
+			sc.vars[k] = v
+		}
+		dot = sc
+	}
 	fn := func(v any) (template.HTML, error) {
 		var buf bytes.Buffer
 		r.dots = append(r.dots, dot)

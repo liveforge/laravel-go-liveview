@@ -55,6 +55,8 @@ func Badge(tone, text string) template.HTML { return "" }
 		`<p :title="Titel">{{ Tit }}</p>`, // 5
 		`{{ for range }}`,                 // 6
 		`{{ badge("info", Title) }}`,      // 7
+		`<ul><li :for="i, r := range Rows" :title="r.Name">{{ r.Nmea }} {{ i }}</li></ul>`, // 8
+		`<label :for="Title">x</label>`, // 9
 	}
 	text := strings.Join(lines, "\n")
 	var notes []map[string]any
@@ -133,18 +135,37 @@ func Badge(tone, text string) template.HTML { return "" }
 		t.Errorf("app function definition: %s", res)
 	}
 
+	// A :for's variables are in scope on its tag and inside it.
+	res = string(c.call("textDocument/hover", at(8, col(8, "r.Name")), nil))
+	if !strings.Contains(res, "r views.Row") {
+		t.Errorf(":for variable hover in an attribute: %s", res)
+	}
+	res = string(c.call("textDocument/hover", at(8, col(8, "r.Nmea")), nil))
+	if !strings.Contains(res, "r views.Row") {
+		t.Errorf(":for variable hover in the body: %s", res)
+	}
+	res = string(c.call("textDocument/definition", at(8, col(8, "r.Nmea")), nil))
+	if !strings.Contains(res, fmt.Sprintf(`"character":%d`, col(8, "r :="))) {
+		t.Errorf(":for variable definition: %s", res)
+	}
+	res = string(c.call("textDocument/hover", at(8, col(8, "Rows")+1), nil))
+	if !strings.Contains(res, "Rows []views.Row") && !strings.Contains(res, "Rows []Row") {
+		t.Errorf(":for range hover: %s", res)
+	}
+
 	// Typos are reported, Go syntax's included; nothing else is.
 	diags := fmt.Sprint(notes)
 	for _, want := range []string{
 		"Row has no field or method Nmae (did you mean Name?)",
 		"Board has no field or method Titel (did you mean Title?)",
 		"Board has no field or method Tit (did you mean Title?)",
+		"Row has no field or method Nmea (did you mean Name?)",
 	} {
 		if !strings.Contains(diags, want) {
 			t.Errorf("diagnostics lack %q: %s", want, diags)
 		}
 	}
-	if n := strings.Count(diags, "has no"); n != 3 {
-		t.Errorf("want 3 diagnostics, got %d: %s", n, diags)
+	if n := strings.Count(diags, "has no"); n != 4 {
+		t.Errorf("want 4 diagnostics, got %d: %s", n, diags)
 	}
 }

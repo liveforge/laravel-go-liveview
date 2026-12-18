@@ -3,6 +3,7 @@ package devtool
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -28,15 +29,69 @@ func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
 	var out []action
 	defines := 0 // open {{define}}s, where $ is the call's data too
 	var opens []string
+	loops := forLoops(text)
 	props := append(propExprs(text), eventArgs(text)...)
+	// A :for's value is read in its range expression only, outside the loop.
+	props = slices.DeleteFunc(props, func(p [2]int) bool {
+		return slices.ContainsFunc(loops, func(l forRegion) bool { return l.valAt == p[0] })
+	})
 	sort.Slice(props, func(i, j int) bool { return props[i][0] < props[j][0] })
+	// inLoop marks the stack's entries that a :for's tag opened: they
+	// close with the tag, not with an {{end}}.
+	inLoop := []bool{false}
+	var open []int // the ends of the :for tags we're in
 	// flush adds the :prop="…" expressions before at, read with the dot
-	// that holds there.
+	// that holds there, entering and leaving :for tags on the way.
 	flush := func(at int) {
-		top := stack[len(stack)-1]
-		for len(props) > 0 && props[0][0] < at {
-			out = append(out, action{props[0][0], props[0][1], top.dot, top.known, false, defines > 0, top.vars})
-			props = props[1:]
+		for {
+			next, kind := at, 0
+			if len(props) > 0 && props[0][0] < next {
+				next, kind = props[0][0], 1
+			}
+			if len(loops) > 0 && loops[0].start < next {
+				next, kind = loops[0].start, 2
+			}
+			if n := len(open); n > 0 && open[n-1] <= next {
+				next, kind = open[n-1], 3
+			}
+			top := stack[len(stack)-1]
+			switch kind {
+			case 0:
+				return
+			case 1:
+				out = append(out, action{props[0][0], props[0][1], top.dot, top.known, false, defines > 0, top.vars})
+				props = props[1:]
+			case 2:
+				l := loops[0]
+				loops = loops[1:]
+				out = append(out, action{l.exprAt, l.exprTo, top.dot, top.known, false, defines > 0, top.vars})
+				stack = append(stack, top.enter(l.b, root, defines > 0, ts))
+				inLoop = append(inLoop, true)
+				open = append(open, l.end)
+			case 3:
+				open = open[:len(open)-1]
+				for i := len(inLoop) - 1; i > 0; i-- {
+					if inLoop[i] {
+						stack = slices.Delete(stack, i, i+1)
+						inLoop = slices.Delete(inLoop, i, i+1)
+						break
+					}
+				}
+			}
+		}
+	}
+	// push and pop are the stack's, for the actions that open and close.
+	push := func(d dotCtx) {
+		stack = append(stack, d)
+		inLoop = append(inLoop, false)
+	}
+	pop := func() {
+		for i := len(inLoop) - 1; i > 0; i-- {
+			if !inLoop[i] {
+				stack = slices.Delete(stack, i, i+1)
+				inLoop = slices.Delete(inLoop, i, i+1)
+				return
+			}
 		}
 	}
 	for i := 0; i < len(text); {
@@ -69,12 +124,12 @@ func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
 		switch word {
 		case "range", "for", "with":
 			b, _ := bindingOf(text[at:to], at)
-			stack = append(stack, top.enter(b, root, defines > 0, ts))
+			push(top.enter(b, root, defines > 0, ts))
 		case "if", "block":
-			stack = append(stack, top)
+			push(top)
 		case "define":
 			// A partial's dot is whatever its {{template}} call passes.
-			stack = append(stack, dotCtx{nil, false, nil})
+			push(dotCtx{nil, false, nil})
 			defines++
 		case "else":
 		default:
@@ -83,9 +138,7 @@ func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
 				stack[len(stack)-1].vars = withVar(top.vars, b.value, &varInfo{key, b.valueAt})
 			}
 		case "end":
-			if len(stack) > 1 {
-				stack = stack[:len(stack)-1]
-			}
+			pop()
 			if n := len(opens); n > 0 {
 				if opens[n-1] == "define" {
 					defines--
