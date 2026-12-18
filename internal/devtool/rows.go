@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -272,6 +273,13 @@ func (s *lsp) slotCompletion(text string, off int) ([]map[string]any, bool) {
 			"insertText": `as="\$$1"`, "insertTextFormat": 2, "sortText": "3as",
 		})
 	}
+	// A slot tag takes :for or an :if, not both.
+	items = append(items, directiveItems(set, !set["if"] && !set["else-if"] && !set["else"])...)
+	if set["for"] {
+		items = slices.DeleteFunc(items, func(it map[string]any) bool {
+			return strings.HasPrefix(it["label"].(string), ":if") || strings.HasPrefix(it["label"].(string), ":else")
+		})
+	}
 	return items, true
 }
 
@@ -364,7 +372,7 @@ func (s *lsp) diagnoseSlots(text string) []diag {
 			names = append(names, p.Name)
 		}
 		for _, a := range t.attrs {
-			if a.prop() == "as" || a.name == ":if" || a.name == ":else-if" || a.name == ":else" || row.attr(a.prop()) != nil {
+			if a.prop() == "as" || a.name == ":if" || a.name == ":else-if" || a.name == ":else" || a.name == ":for" && a.valAt >= 0 && forLoopRe.MatchString(text[a.valAt:a.valTo]) || row.attr(a.prop()) != nil {
 				continue
 			}
 			msg := fmt.Sprintf("<%s %s>: the slot's rows have no field %s", t.name, a.name, a.prop())

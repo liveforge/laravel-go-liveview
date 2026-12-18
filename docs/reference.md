@@ -482,6 +482,45 @@ a component, a slot tag, or a `<template>`, which draws only its children.
 - `{{ if }}` still works, but not around a slot tag: to choose a slot,
   put `:if` on the slot tag.
 
+### Loops on tags
+
+`:for` repeats a tag for each item of a slice, map, int, func or
+channel, written as a Go `range`. `<template :for>` repeats only its
+children.
+
+```html
+<ul>
+  <li :for="i, row := range Rows" :key="row.ID">{{ i }}. {{ row.Name }}</li>
+</ul>
+
+<dl>
+  <template :for="_, g := range Groups"><dt>{{ g.Name }}</dt><dd>{{ g.Note }}</dd></template>
+</dl>
+
+<DataTable :rows="Rows" @query="Load">
+  <slot:column :for="_, c := range Columns" :label="c.Label" as="r">{{ index r c.Key }}</slot:column>
+</DataTable>
+```
+
+- **Variables.** As in a Go `range` and the template's `{{ for }}`:
+  `i, row := range Rows`, `_, row := range Rows`, `range 3`. With one
+  variable, a slice gives its index. They are in scope on the tag's
+  attributes and inside it.
+- **A loop or an attribute.** `:for` is a loop when its value is one.
+  Otherwise it is the bound `for` attribute: `<label :for="ID">` sets
+  `for` as before.
+- **Keys.** `:key` on a repeated element is written as its `key`
+  attribute, which updates match list items by. A live component in a
+  `:for` needs a `key`, as in a `{{ for }}`.
+- **With `:if`.** As in Vue 3, an `:if` on the same tag is read first,
+  once, outside the loop: it can't read the loop's variables (an error as
+  the templates load). To test each item, put the `:for` on a
+  `<template>` and the `:if` on the tag inside it.
+- **Slot tags.** On a repeated slot (`<slot:column>`), each item is one
+  row, with the tag's attributes read for that item. The content reads
+  the loop's variables and the slot's own value (`as`). A slot tag takes
+  `:for` or `:if`, not both; to leave rows out, filter the list in Go.
+
 ## Components
 
 A component is a Go struct plus a template with the same name. Its
@@ -1549,6 +1588,9 @@ In VS Code, run **Developer: Install Extension from Location…** and pick
   fields, also for `range stream`), template functions and keywords;
 - the same for a component's `:prop="…"` expressions, read with the dot
   that holds where the tag stands;
+- the `:if`, `:else-if`, `:else` and `:for` directives on component and
+  slot tags, and a `:for`'s variables in completion, hover and
+  go-to-definition on its tag and inside it;
 - hover and go-to-definition, from the template (a `:prop` and an
   `@event` handler included) to the Go code;
 - in `<script setup>`: the keys of `props` with their types, handler names

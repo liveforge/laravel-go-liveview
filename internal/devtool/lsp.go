@@ -490,7 +490,7 @@ func (s *lsp) completion(p docPos) any {
 				"sortText": "2" + pr.Name,
 			})
 		}
-		return items
+		return append(items, directiveItems(set, true)...)
 	}
 	return items
 }

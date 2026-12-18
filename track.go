@@ -198,6 +198,9 @@ func (rd *reader) node(n parse.Node, dot bool) {
 			rd.fail("") // a slot's own body, tracked inside
 		case n.Ident == "lvDefer":
 			rd.fail("reads a deferred method")
+		case n.Ident == "lvSlotList" || n.Ident == "lvSlotAppend":
+			// Gathering a slot tag's :for rows, for a call that takes them.
+			rd.fail("gathers the rows of a slot tag's :for, for a component that takes a Slot[T]")
 		case rootFuncs[n.Ident]:
 			rd.fail("uses " + n.Ident)
 		default:

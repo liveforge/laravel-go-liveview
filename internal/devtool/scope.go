@@ -242,3 +242,90 @@ var pkgPathRe = regexp.MustCompile(`[\w.\-]+/`)
 func shortType(key string) string {
 	return pkgPathRe.ReplaceAllString(key, "")
 }
+
+// forRegion is a tag with a :for loop (<li :for="_, r := range Rows">):
+// its variables are in scope from the tag's start to its end tag.
+type forRegion struct {
+	start, end     int // the tag's '<', and after its end tag
+	valAt          int // the :for value's start
+	exprAt, exprTo int // what it ranges over, read outside the loop
+	b              binding
+}
+
+// forLoopRe is a :for value that is a loop; another is the bound for
+// attribute (<label :for="ID">).
+var forLoopRe = regexp.MustCompile(`^(\s*(?:\$?\w+\s*(?:,\s*\$?\w+\s*)?:=\s*)?range\s+)(\S[\s\S]*?)\s*$`)
+
+// forLoops are a template's :for tags, in order.
+func forLoops(text string) []forRegion {
+	var out []forRegion
+	for _, t := range scanAllTags(text) {
+		for _, a := range t.attrs {
+			if a.name != ":for" || a.valAt < 0 {
+				continue
+			}
+			val := text[a.valAt:a.valTo]
+			m := forLoopRe.FindStringSubmatchIndex(val)
+			if m == nil {
+				continue
+			}
+			b, _ := bindingOf("for "+strings.Replace(val, "$", " ", -1), a.valAt-4)
+			if b.index && strings.Contains(text[a.valAt:a.valAt+m[3]], "$") {
+				// The template language's one variable is the element.
+				b.value, b.valueAt, b.key, b.keyAt, b.index = b.key, b.keyAt, "", -1, false
+			}
+			out = append(out, forRegion{start: t.start, end: tagEnd(text, t), valAt: a.valAt,
+				exprAt: a.valAt + m[4], exprTo: a.valAt + m[5], b: b})
+		}
+	}
+	return out
+}
+
+// tagEnd is where the element t ends: after its end tag, counting
+// nested tags of its name; after t itself when it has none.
+func tagEnd(text string, t xtag) int {
+	if t.end >= 2 && text[t.end-2] == '/' || voidTags[strings.ToLower(t.name)] {
+		return t.end
+	}
+	depth := 1
+	for i := t.end; i < len(text); i++ {
+		switch {
+		case strings.HasPrefix(text[i:], "</"+t.name+">"):
+			if depth--; depth == 0 {
+				return i + len(t.name) + 3
+			}
+		case strings.HasPrefix(text[i:], "<"+t.name) && i+len(t.name)+1 < len(text) && strings.ContainsRune(" \t\r\n>/", rune(text[i+len(t.name)+1])):
+			if k := strings.IndexByte(text[i:], '>'); k > 0 && text[i+k-1] != '/' {
+				depth++
+			}
+		}
+	}
+	return len(text)
+}
+
+var voidTags = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
+	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true}
+
+// directiveItems are completions of the directives a tag takes, but the
+// ones set: :if, :else-if, :else, and :for when it repeats (loop).
+func directiveItems(set map[string]bool, loop bool) []map[string]any {
+	ds := []struct{ name, insert, doc string }{
+		{":if", `:if="$1"`, "Draws the tag only while the Go expression is true."},
+		{":else-if", `:else-if="$1"`, "After an :if's tag: drawn when its expression is true and the ones before were false."},
+		{":else", `:else`, "After an :if's or :else-if's tag: drawn when the ones before weren't."},
+	}
+	if loop {
+		ds = append(ds, struct{ name, insert, doc string }{":for", `:for="\${1:_}, \${2:row} := range $3"`, "Repeats the tag for each item, as a Go range loop: i, row := range Rows."})
+	}
+	var out []map[string]any
+	for _, d := range ds {
+		if set[strings.TrimPrefix(d.name, ":")] {
+			continue
+		}
+		out = append(out, map[string]any{
+			"label": d.name, "kind": 14, "detail": "directive", "documentation": d.doc,
+			"insertText": d.insert, "insertTextFormat": 2, "sortText": "4" + d.name,
+		})
+	}
+	return out
+}

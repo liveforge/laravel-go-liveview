@@ -63,6 +63,7 @@ type Column struct {
 		`  <slot:fild></slot:fild>`,                                    // 3
 		`  <slot:`,                                                     // 4
 		`</Form>`,                                                      // 5
+		`<Form ></Form>`,                                               // 6
 	}
 	text := strings.Join(lines, "\n")
 	var notes []map[string]any
@@ -73,7 +74,7 @@ type Column struct {
 	col := func(line int, s string) int { return strings.Index(lines[line], s) }
 
 	res := string(c.call("textDocument/completion", at(1, col(1, " >")+1), &notes))
-	for _, want := range []string{`"label":"span"`, `"label":":span"`, `"label":"as"`, `"insertText":"span=\"$1\""`} {
+	for _, want := range []string{`"label":"span"`, `"label":":span"`, `"label":"as"`, `"insertText":"span=\"$1\""`, `"label":":if"`, `"label":":for"`} {
 		if !strings.Contains(res, want) {
 			t.Errorf("attribute completion lacks %s: %s", want, res)
 		}
@@ -94,6 +95,14 @@ type Column struct {
 	res = string(c.call("textDocument/definition", at(2, col(2, "label")+1), nil))
 	if !strings.Contains(res, "column.go") || !strings.Contains(res, `"line":5`) {
 		t.Errorf("attribute definition: %s", res)
+	}
+
+	// A component tag offers the directives with its props.
+	res = string(c.call("textDocument/completion", at(6, col(6, " >")+1), nil))
+	for _, want := range []string{`"label":":if"`, `"label":":else"`, `"label":":for"`} {
+		if !strings.Contains(res, want) {
+			t.Errorf("component tag completion lacks %s: %s", want, res)
+		}
 	}
 
 	diags := fmt.Sprint(notes)
