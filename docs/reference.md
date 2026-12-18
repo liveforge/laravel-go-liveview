@@ -440,6 +440,48 @@ attributes, as in a Vue template:
   island tags keep theirs too. Bind an event with `@click`, not
   `:onclick` (an error as the templates load).
 
+### Conditions on tags
+
+`:if`, `:else-if` and `:else` draw a tag only when a condition holds, as
+Vue's `v-if`, `v-else-if` and `v-else`. They go on any tag: an element,
+a component, a slot tag, or a `<template>`, which draws only its children.
+
+```html
+<p :if='Notice != ""' role="status">{{ Notice }}</p>
+<p :else-if="Busy">Saving…</p>
+<p :else>Ready.</p>
+
+<template :if="Busy"><Spinner /> Saving…</template>
+
+<LiveForm dialog :open="FormOpen" @success="Saved">
+  <slot:title :if='Mode == "edit"'>Edit level</slot:title>
+  <slot:title :else>Add level</slot:title>
+</LiveForm>
+
+<DataTable :rows="Rows" :query="Query" :total="Total" @query="Load">
+  <slot:column key="name" label="Name" as="r">{{ r.Name }}</slot:column>
+  <slot:column key="actions" as="r" :if='can("change_level")'>…</slot:column>
+</DataTable>
+```
+
+- **Chains.** `:else-if` and `:else` go on the next sibling tag; spaces
+  and comments between are fine. One tag of the chain is drawn. An
+  `:else` or `:else-if` with no `:if` before it is an error as the
+  templates load.
+- **Slots.** A false `:if` on a slot tag leaves the slot out, as when it
+  isn't written: the component's default shows, and `Given` is false. A
+  slot chain's tags are one slot's (`<slot:title :if>`,
+  `<slot:title :else>`); on a repeated slot (`<slot:column>`), each
+  `:if` adds or leaves out its own row.
+- **Values.** A Go expression in the template's scope, as a `:prop`'s.
+  On a slot tag it is the caller's: the slot's own value (`as="r"`)
+  isn't in scope yet.
+- **Not props.** A component can't have a prop named `if`, `else` or
+  `else-if` (nor a repeated slot's rows a field of those names): the
+  templates don't load.
+- `{{ if }}` still works, but not around a slot tag: to choose a slot,
+  put `:if` on the slot tag.
+
 ## Components
 
 A component is a Go struct plus a template with the same name. Its

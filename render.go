@@ -370,8 +370,12 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				on[strings.TrimPrefix(k, "$on:")] = val.(string)
 			}
 		case strings.HasPrefix(k, "$slot:"):
+			name, _ := val.(string)
+			if name == "" {
+				continue // an :if chain chose none: not given
+			}
 			inLive := ct.live || len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]
-			p := pendingSlot{name: val.(string), root: root, dot: dot, inLive: inLive, field: ct.slots[strings.TrimPrefix(k, "$slot:")]}
+			p := pendingSlot{name: name, root: root, dot: dot, inLive: inLive, field: ct.slots[strings.TrimPrefix(k, "$slot:")]}
 			sv.Field(p.field).SetString("")
 			if s.lazy[tag] {
 				// Drawn when the template reads it (lvSlot).
@@ -387,8 +391,12 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			}
 			sv.Field(p.field).SetString(html)
 		case strings.HasPrefix(k, "$aslot:"):
+			e, ok := val.(slotEntry)
+			if !ok {
+				continue // an :if chain chose none: not given
+			}
 			inLive := ct.live || len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]
-			if err := s.setArgSlot(sv, ct.argSlots[strings.TrimPrefix(k, "$aslot:")], val.(slotEntry), r, root, dot, inLive); err != nil {
+			if err := s.setArgSlot(sv, ct.argSlots[strings.TrimPrefix(k, "$aslot:")], e, r, root, dot, inLive); err != nil {
 				return nil, err
 			}
 		case strings.HasPrefix(k, "$extra:"):

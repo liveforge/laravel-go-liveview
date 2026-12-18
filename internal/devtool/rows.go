@@ -364,7 +364,7 @@ func (s *lsp) diagnoseSlots(text string) []diag {
 			names = append(names, p.Name)
 		}
 		for _, a := range t.attrs {
-			if a.prop() == "as" || row.attr(a.prop()) != nil {
+			if a.prop() == "as" || a.name == ":if" || a.name == ":else-if" || a.name == ":else" || row.attr(a.prop()) != nil {
 				continue
 			}
 			msg := fmt.Sprintf("<%s %s>: the slot's rows have no field %s", t.name, a.name, a.prop())
