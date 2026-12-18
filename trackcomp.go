@@ -79,20 +79,26 @@ func (rd *reader) template(n *parse.TemplateNode, dot bool) {
 		}
 		switch {
 		case strings.HasPrefix(k.Text, "$slot:"):
-			name, ok := args[i+1].(*parse.StringNode)
+			conds, names, ok := slotChoice(args[i+1])
 			if !ok {
 				rd.fail("draws <" + ct.typ.Name() + "> with a computed slot")
 				return
 			}
-			reads, why := rd.cx.slotReads(name.Text)
-			if why != "" {
-				rd.fail("draws <" + ct.typ.Name() + "> with a slot that " + why)
-				return
+			// An :if chain's: its conditions, and every branch's reads.
+			for _, c := range conds {
+				rd.node(c, dot)
 			}
-			for _, r := range reads {
-				if !rd.slotRead(r, args[1], dot) {
-					rd.fail("draws <" + ct.typ.Name() + "> with a slot it can't follow")
+			for _, name := range names {
+				reads, why := rd.cx.slotReads(name)
+				if why != "" {
+					rd.fail("draws <" + ct.typ.Name() + "> with a slot that " + why)
 					return
+				}
+				for _, r := range reads {
+					if !rd.slotRead(r, args[1], dot) {
+						rd.fail("draws <" + ct.typ.Name() + "> with a slot it can't follow")
+						return
+					}
 				}
 			}
 		case strings.HasPrefix(k.Text, "$aslot:"), strings.HasPrefix(k.Text, "$on:"):
@@ -102,6 +108,48 @@ func (rd *reader) template(n *parse.TemplateNode, dot bool) {
 			rd.node(args[i+1], dot)
 		}
 	}
+}
+
+// slotChoice reads a $slot: value: a template's name, or an :if chain's
+// choice of them, (or (and C1 "t1") … "tn"), with its conditions.
+func slotChoice(n parse.Node) (conds []parse.Node, names []string, ok bool) {
+	if s, ok := n.(*parse.StringNode); ok {
+		return nil, []string{s.Text}, true
+	}
+	cmd := soleCmd(n)
+	if cmd == nil || len(cmd.Args) < 2 || !isIdent(cmd.Args[0], "or") {
+		return nil, nil, false
+	}
+	for _, a := range cmd.Args[1:] {
+		if s, ok := a.(*parse.StringNode); ok {
+			names = append(names, s.Text)
+			continue
+		}
+		b := soleCmd(a)
+		if b == nil || len(b.Args) != 3 || !isIdent(b.Args[0], "and") {
+			return nil, nil, false
+		}
+		s, ok := b.Args[2].(*parse.StringNode)
+		if !ok {
+			return nil, nil, false
+		}
+		conds, names = append(conds, b.Args[1]), append(names, s.Text)
+	}
+	return conds, names, true
+}
+
+// soleCmd is the one command of a parenthesized pipeline, or nil.
+func soleCmd(n parse.Node) *parse.CommandNode {
+	p, ok := n.(*parse.PipeNode)
+	if !ok || len(p.Decl) > 0 || len(p.Cmds) != 1 {
+		return nil
+	}
+	return p.Cmds[0]
+}
+
+func isIdent(n parse.Node, name string) bool {
+	id, ok := n.(*parse.IdentifierNode)
+	return ok && id.Ident == name
 }
 
 // slotRead reads, in the caller, what a slot's read r reads: its dot is

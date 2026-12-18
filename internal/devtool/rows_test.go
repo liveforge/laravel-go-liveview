@@ -58,11 +58,11 @@ type Column struct {
 	uri := pathURI(filepath.Join(dir, "page.html"))
 	lines := []string{
 		`<Form>`, // 0
-		`  <slot:field name="a" required ></slot:field>`,    // 1
-		`  <slot:column label="x" lable="y"></slot:column>`, // 2
-		`  <slot:fild></slot:fild>`,                         // 3
-		`  <slot:`,                                          // 4
-		`</Form>`,                                           // 5
+		`  <slot:field name="a" required ></slot:field>`,               // 1
+		`  <slot:column :if="Busy" label="x" lable="y"></slot:column>`, // 2
+		`  <slot:fild></slot:fild>`,                                    // 3
+		`  <slot:`,                                                     // 4
+		`</Form>`,                                                      // 5
 	}
 	text := strings.Join(lines, "\n")
 	var notes []map[string]any
@@ -105,7 +105,7 @@ type Column struct {
 			t.Errorf("diagnostics lack %q: %s", want, diags)
 		}
 	}
-	if strings.Contains(diags, "required") || strings.Contains(diags, "slot:field name") {
+	if strings.Contains(diags, "required") || strings.Contains(diags, "slot:field name") || strings.Contains(diags, ":if") {
 		t.Errorf("a valid attribute is reported: %s", diags)
 	}
 }

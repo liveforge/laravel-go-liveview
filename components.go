@@ -253,6 +253,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		// a template-language action, where it would no longer be read.
 		goSrc, err := translateGoWith(f.name, f.src, cf.ct.typ, goFuncs, f.script.importedHelpers(), fo.dev)
 		if err == nil {
+			goSrc, err = ifDirectives(f.name, goSrc)
+		}
+		if err == nil {
 			goSrc, err = bindAttrs(f.name, goSrc)
 		}
 		if err != nil {
@@ -352,6 +355,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if translated[f.name] == nil || f.copy {
 			src, err = translateGoWith(f.name, f.src, root, goFuncs, f.script.importedHelpers(), fo.dev)
 			if err == nil {
+				src, err = ifDirectives(f.name, src)
+			}
+			if err == nil {
 				src, err = bindAttrs(f.name, src)
 			}
 		}
@@ -363,6 +369,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		if f.defs != "" {
 			if f.defs, err = translateGoWith(f.name, f.defs, nil, goFuncs, f.script.importedHelpers(), fo.dev); err == nil {
+				f.defs, err = ifDirectives(f.name, f.defs)
+			}
+			if err == nil {
 				f.defs, err = bindAttrs(f.name, f.defs)
 			}
 			if err != nil {
@@ -1037,23 +1046,68 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	vars := freeVars(children, len(ct.argSlots) > 0)
 
 	// Named slots are <x-slot:name> children; the rest is the default slot.
-	slots := map[string]string{}
-	var argSlots []string // "$aslot:name" (lvSlotEntry …) pairs, in order
+	slots := map[string]string{} // slot → its value in the call: a template's name, quoted, or a choice of them
+	var argSlots []string        // "$aslot:name" (lvSlotEntry …) pairs, in order
 	argEntries := map[string]int{}
 	var def strings.Builder
+	// An :if chain of slot tags (<slot:title :if="…">, <slot:title :else>)
+	// is one value, chosen as the call is made: the first true branch's
+	// (or (and C1 "t1") (and C2 "t2") "t3"), or none when no branch is.
+	// and and or stop at the first that decides, so a branch's condition
+	// is read only when the ones before were false.
+	var chain *slotChain
+	flush := func() {
+		if chain == nil {
+			return
+		}
+		v := "(or " + strings.Join(chain.parts, " ") + ")"
+		if chain.arg {
+			argSlots = append(argSlots, strconv.Quote("$aslot:"+chain.slot), v)
+		} else {
+			slots[chain.slot] = v
+		}
+		chain = nil
+	}
 	for i := 0; i < len(children); {
 		j := strings.Index(children[i:], "<x-slot:")
 		if j < 0 {
+			flush()
 			def.WriteString(children[i:])
 			break
 		}
-		def.WriteString(children[i : i+j])
+		pre := children[i : i+j]
 		i += j
 		st, err := readTag(children, i)
 		if err != nil {
 			return "", fmt.Errorf("%s:%d: %v", c.file, line(file, childOffset+i), err)
 		}
 		slot := strings.TrimPrefix(st.name, "x-slot:")
+		kind, cond, err := directive(c.file, file, st, childOffset+i)
+		if err != nil {
+			return "", err
+		}
+		if kind == "else-if" || kind == "else" {
+			switch {
+			case chain == nil || blankHTML(pre) != "":
+				return "", fmt.Errorf("%s:%d: <%s :%s>: no :if before it; :%s goes on the slot tag right after an :if's or :else-if's", c.file, line(file, childOffset+i), st.name, kind, kind)
+			case chain.slot != slot:
+				return "", fmt.Errorf("%s:%d: <%s :%s>: the chain is <%s>'s; its tags are one slot's", c.file, line(file, childOffset+i), st.name, kind, "x-slot:"+chain.slot)
+			}
+			// Spaces and comments between branches aren't content.
+		} else {
+			flush()
+			def.WriteString(pre)
+		}
+		// branch is a slot value as this tag's branch of its chain.
+		branch := func(v string) string {
+			if kind == "else" {
+				return v
+			}
+			return "(and (" + oneLine(cond.value) + ") " + v + ")"
+		}
+		if kind == "if" {
+			chain = &slotChain{slot: slot}
+		}
 		if as := ct.argSlots[slot]; as != nil {
 			close, after, err := slotClose(children, st)
 			if err != nil {
@@ -1063,12 +1117,22 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			if err != nil {
 				return "", err
 			}
-			if !as.repeated && argEntries[slot] > 0 {
-				return "", fmt.Errorf("%s:%d: <%s>: %s takes one; make it a slice of rows to repeat it", c.file, line(file, childOffset+i), st.name, slot)
+			if kind == "" || kind == "if" {
+				if !as.repeated && argEntries[slot] > 0 {
+					return "", fmt.Errorf("%s:%d: <%s>: %s takes one; make it a slice of rows to repeat it", c.file, line(file, childOffset+i), st.name, slot)
+				}
+				argEntries[slot]++
 			}
-			argEntries[slot]++
-			argSlots = append(argSlots, strconv.Quote("$aslot:"+slot), entry)
+			if kind == "" {
+				argSlots = append(argSlots, strconv.Quote("$aslot:"+slot), entry)
+			} else {
+				chain.arg = true
+				chain.parts = append(chain.parts, branch(entry))
+			}
 			i = after
+			if kind == "else" {
+				flush()
+			}
 			continue
 		}
 		if _, ok := ct.slots[slot]; !ok {
@@ -1083,22 +1147,35 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			}
 			return "", fmt.Errorf("%s:%d: <%s>: %s has no slot %q (add a live.Node field %s)%s", c.file, line(file, childOffset+i), st.name, ct.typ.Name(), slot, pascal(slot), didYouMean(slot, names))
 		}
+		var name string
 		if st.selfClosing {
 			i = st.end // nothing to put in the slot
+			if kind == "" {
+				continue
+			}
+			name = c.define("", vars) // given, empty
+		} else {
+			close, after, err := findClose(children, st.end, st.name)
+			if err != nil {
+				return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, line(file, childOffset+i), st.name, err)
+			}
+			c.inSlot++
+			body, err := c.compileAt(file, children[st.end:close], childOffset+st.end)
+			c.inSlot--
+			if err != nil {
+				return "", err
+			}
+			name = c.define(body, vars)
+			i = after
+		}
+		if kind == "" {
+			slots[slot] = strconv.Quote(name)
 			continue
 		}
-		close, after, err := findClose(children, st.end, st.name)
-		if err != nil {
-			return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, line(file, childOffset+i), st.name, err)
+		chain.parts = append(chain.parts, branch(strconv.Quote(name)))
+		if kind == "else" {
+			flush()
 		}
-		c.inSlot++
-		body, err := c.compileAt(file, children[st.end:close], childOffset+st.end)
-		c.inSlot--
-		if err != nil {
-			return "", err
-		}
-		slots[slot] = c.define(body, vars)
-		i = after
 	}
 	if body := def.String(); strings.TrimSpace(body) != "" {
 		if _, ok := ct.slots[""]; !ok {
@@ -1110,7 +1187,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		if err != nil {
 			return "", err
 		}
-		slots[""] = c.define(compiled, vars)
+		slots[""] = strconv.Quote(c.define(compiled, vars))
 	}
 
 	var on []string // "$on:event" "Handler" pairs: events the component emits
@@ -1210,7 +1287,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		return "", fmt.Errorf("%s:%d: <%s> is a live component inside {{range}}: give it key=\"{{.ID}}\" (any value unique in the list) so each item keeps its state", c.file, ln, tag.name)
 	}
 	for _, s := range sortedKeys(slots) {
-		args = append(args, strconv.Quote("$slot:"+s), strconv.Quote(slots[s]))
+		args = append(args, strconv.Quote("$slot:"+s), slots[s])
 	}
 	args = append(args, argSlots...)
 	args = append(args, on...)
@@ -1241,6 +1318,9 @@ func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as 
 	name := "$it"
 	var kv []string
 	for _, a := range st.attrs {
+		if a.name == ":if" || a.name == ":else-if" || a.name == ":else" {
+			continue // the call's (call)
+		}
 		if a.name == "as" {
 			name = strings.TrimSpace(a.value)
 			if !validIndex(name) || !strings.HasPrefix(name, "$") {
@@ -1378,6 +1458,7 @@ type tagAttr struct {
 	name, value string
 	hasValue    bool
 	raw         string // written as is, in place of name="value"
+	at, to      int    // where readTag read it: src[at:to]
 }
 
 type tagToken struct {
@@ -1424,7 +1505,7 @@ func readTag(src string, i int) (*tagToken, error) {
 			}
 			k++
 		}
-		a := tagAttr{name: src[j:k]}
+		a := tagAttr{name: src[j:k], at: j}
 		j = k
 		if j < len(src) && src[j] == '=' {
 			j++
@@ -1448,6 +1529,7 @@ func readTag(src string, i int) (*tagToken, error) {
 			a.value, a.hasValue = src[j+1:k], true
 			j = k + 1
 		}
+		a.to = j
 		t.attrs = append(t.attrs, a)
 	}
 }

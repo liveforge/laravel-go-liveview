@@ -212,6 +212,11 @@ func describe(t reflect.Type) (*componentType, error) {
 			name = kebab(f.Name)
 		}
 		if sname, as := describeSlot(f); as != nil {
+			for _, k := range as.order {
+				if ifDirectiveNames[k] {
+					return nil, fmt.Errorf("live: %s.%s: its rows' field %s would be the attribute :%s, which is a directive (:if, :else-if, :else); rename it", t.Name(), f.Name, pascal(k), k)
+				}
+			}
 			ct.argSlots[sname] = as
 			if !as.repeated {
 				continue
@@ -239,6 +244,9 @@ func describe(t reflect.Type) (*componentType, error) {
 				return nil, fmt.Errorf("live: %s: one State is tagged show; %s is the second", t.Name(), f.Name)
 			}
 			ct.show = name
+		}
+		if ifDirectiveNames[name] {
+			return nil, fmt.Errorf("live: %s.%s: the prop %q would be written :%s, which is a directive (:if, :else-if, :else); rename it, or name it with a live tag", t.Name(), f.Name, name, name)
 		}
 		ct.props[name] = propField{index: i, required: hasTagOption(opts, "required"), typ: f.Type}
 		ct.order = append(ct.order, name)
