@@ -589,6 +589,18 @@ var _ = live.Register[Button]() // optional with the live command
   field is a named slot (`Footer` is `<slot:footer>`; `<x-slot:footer>`
   works too). A slot tag with nothing inside closes itself:
   `<slot:col label="ID" />`.
+- A slot tag is the nearest component tag's around it, as in Vue. A
+  component inside another one, in its children or in one of its slots,
+  takes its own slot tags with it:
+
+  ```html
+  <Card title="Orders">
+    <DataTable :rows="Rows">
+      <slot:column label="ID" as="o">#{{ o.ID }}</slot:column>  <!-- DataTable's -->
+    </DataTable>
+    <slot:footer>Updated {{ When }}</slot:footer>                <!-- Card's -->
+  </Card>
+  ```
 - Slot contents are drawn when the component shows them, so a slot under
   an `{{if}}` that is false may read what is only there when it is shown.
   A live component, or one with a `Mount` or `Update` hook or whose

@@ -1053,7 +1053,10 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		chain = nil
 	}
 	for i := 0; i < len(children); {
-		j := strings.Index(children[i:], "<x-slot:")
+		j, err := nextSlotTag(children, i)
+		if err != nil {
+			return "", fmt.Errorf("%s:%d: %v", c.file, line(file, childOffset+i+j), err)
+		}
 		if j < 0 {
 			flush()
 			def.WriteString(children[i:])
@@ -1432,6 +1435,50 @@ func freeVars(children string, argSlots bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// nextSlotTag is where the next of a component's own slot tags starts
+// in its children, from i, as an offset from i; -1 when there is none.
+// On an error, the offset is the tag's that has it.
+// A slot tag is the nearest component's, as in Vue: a component tag in
+// the children, with its slot tags, is passed over whole (it is default
+// content, or a slot's), and so are actions and comments.
+func nextSlotTag(children string, i int) (int, error) {
+	for k := i; k < len(children); {
+		switch {
+		case strings.HasPrefix(children[k:], "{{"):
+			e := actionClose(children[k:])
+			if e < 0 {
+				return -1, nil
+			}
+			k += e + 2
+		case strings.HasPrefix(children[k:], "<!--"):
+			e := strings.Index(children[k:], "-->")
+			if e < 0 {
+				return -1, nil
+			}
+			k += e + 3
+		case strings.HasPrefix(children[k:], "<x-slot:"):
+			return k - i, nil
+		case strings.HasPrefix(children[k:], "<x-"):
+			t, err := readTag(children, k)
+			if err != nil {
+				return k - i, err
+			}
+			if t.selfClosing {
+				k = t.end
+				continue
+			}
+			_, after, err := findClose(children, t.end, t.name)
+			if err != nil {
+				return k - i, fmt.Errorf("<%s>: %v", t.name, err)
+			}
+			k = after
+		default:
+			k++
+		}
+	}
+	return -1, nil
 }
 
 // slotClose is where a slot tag's content ends and what follows its
