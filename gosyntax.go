@@ -186,17 +186,21 @@ func (g *goSyntax) tag(i int) (int, string, error) {
 	name := src[i+1 : j]
 	g.out.WriteString(src[i:j])
 	slot := strings.HasPrefix(name, "slot:") || strings.HasPrefix(name, "x-slot:") // <slot:x> is <x-slot:x> by now
-	as := ""
+	// scoped is what its as= or v-slot= names.
+	var scoped []string
+	selfClosing := false
 	defer func() {
-		// A slot's as= names its value for the content: a variable there,
-		// as a for's is in its body.
-		if !slot {
+		// A slot's as= or v-slot= names its values for the content:
+		// variables there, as a for's are in its body.
+		if !slot || selfClosing {
 			return
 		}
-		g.slots = append(g.slots, as != "")
-		if as != "" {
+		g.slots = append(g.slots, len(scoped) > 0)
+		if len(scoped) > 0 {
 			g.push(g.root())
-			g.declare(as, nil)
+			for _, v := range scoped {
+				g.declare(v, nil)
+			}
 		}
 	}()
 	for j < len(src) {
@@ -215,6 +219,7 @@ func (g *goSyntax) tag(i int) (int, string, error) {
 			j = end
 		case c == '>':
 			g.out.WriteByte(c)
+			selfClosing = j > 0 && src[j-1] == '/'
 			return j + 1, name, nil
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/':
 			g.out.WriteByte(c)
@@ -244,9 +249,17 @@ func (g *goSyntax) tag(i int) (int, string, error) {
 			}
 			val := src[j+1 : j+1+end]
 			if slot && attr == "as" && isGoName(strings.TrimPrefix(val, "$")) {
-				as = strings.TrimPrefix(val, "$")
+				scoped = []string{strings.TrimPrefix(val, "$")}
 				g.out.WriteByte(q)
-				g.out.WriteString("$" + as)
+				g.out.WriteString("$" + scoped[0])
+				g.out.WriteByte(q)
+				j += end + 2
+				continue
+			}
+			if slot && attr == "v-slot" {
+				scoped = vslotVars(val)
+				g.out.WriteByte(q)
+				g.out.WriteString(templateVSlot(val))
 				g.out.WriteByte(q)
 				j += end + 2
 				continue

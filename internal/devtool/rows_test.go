@@ -74,7 +74,7 @@ type Column struct {
 	col := func(line int, s string) int { return strings.Index(lines[line], s) }
 
 	res := string(c.call("textDocument/completion", at(1, col(1, " >")+1), &notes))
-	for _, want := range []string{`"label":"span"`, `"label":":span"`, `"label":"as"`, `"insertText":"span=\"$1\""`, `"label":":if"`, `"label":":for"`} {
+	for _, want := range []string{`"label":"span"`, `"label":":span"`, `"label":"v-slot"`, `"insertText":"span=\"$1\""`, `"label":":if"`, `"label":":for"`} {
 		if !strings.Contains(res, want) {
 			t.Errorf("attribute completion lacks %s: %s", want, res)
 		}
@@ -141,5 +141,79 @@ func TestEnclosingComponent(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: %d, want %d", text, got, want)
 		}
+	}
+}
+
+// v-slot completes and checks the props a slot names (#137), and as
+// is reported as deprecated.
+func TestLSPScopedSlots(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "handlers", "components")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "grid.go"), []byte(`package components
+
+import live "github.com/liveforge/laravel-go-liveview"
+
+type Grid struct {
+	live.Component
+	Columns []Column
+	Entries []Entry
+}
+
+type Column struct {
+	Label string
+	Cell  live.Slot[Cell]
+}
+
+// Cell is what a column passes its content.
+type Cell struct {
+	// Row is the table's row.
+	Row   any  `+"`live:\"row\"`"+`
+	Index int  `+"`live:\"index\"`"+`
+}
+
+type Entry struct {
+	Note live.Slot[string] `+"`live:\"order\"`"+`
+}
+`), 0o644)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(dir, "page.html"))
+	lines := []string{
+		`<Grid>`, // 0
+		`  <slot:column label="a" v-slot="{ row, idx }"></slot:column>`, // 1
+		`  <slot:column label="b" v-slot="{ row,  }"></slot:column>`,    // 2
+		`  <slot:column label="c" as="r"></slot:column>`,                // 3
+		`  <slot:entry v-slot="{ order }"></slot:entry>`,                // 4
+		`  <slot:column label="d" ></slot:column>`,                      // 5
+		`</Grid>`, // 6
+	}
+	text := strings.Join(lines, "\n")
+	var notes []map[string]any
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": text}})
+	at := func(line, col int) map[string]any {
+		return map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{line, col}}
+	}
+	col := func(line int, s string) int { return strings.Index(lines[line], s) }
+
+	res := string(c.call("textDocument/completion", at(2, col(2, ",  }")+2), &notes))
+	if !strings.Contains(res, `"label":"index"`) || strings.Contains(res, `"label":"row"`) {
+		t.Errorf("v-slot completion: %s", res)
+	}
+	res = string(c.call("textDocument/completion", at(5, col(5, " >")+1), nil))
+	if !strings.Contains(res, `"label":"v-slot"`) || !strings.Contains(res, "takes the slot's props: row, index") {
+		t.Errorf("v-slot attribute: %s", res)
+	}
+	diags := fmt.Sprint(notes)
+	for _, want := range []string{
+		"v-slot: the column slot has no prop idx (did you mean index?); it has row, index",
+		`as is deprecated: write v-slot="{ row: r }"`,
+	} {
+		if !strings.Contains(diags, want) {
+			t.Errorf("diagnostics lack %q: %s", want, diags)
+		}
+	}
+	if strings.Contains(diags, "prop order") || strings.Contains(diags, "prop row") || strings.Contains(diags, "no field v-slot") {
+		t.Errorf("a valid v-slot is reported: %s", diags)
 	}
 }

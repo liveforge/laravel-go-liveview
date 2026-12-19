@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,7 +59,15 @@ func rowSlots(root string, comps map[string]*compInfo) {
 			if c.Rows == nil {
 				c.Rows = map[string]*rowSlot{}
 			}
-			c.Rows[slot] = &rowSlot{Field: p.Field, Type: name, Attrs: rs.attrs}
+			row := &rowSlot{Field: p.Field, Type: name, Attrs: rs.attrs}
+			// What the slot passes its content, for v-slot: the value's
+			// live-tagged fields, or the value, named by the slot field's tag.
+			if vs := structsIn(dir)[rs.value]; vs != nil && len(vs.props) > 0 {
+				row.Props = vs.props
+			} else if rs.valueTag != "" {
+				row.Props = []propInfo{{Name: rs.valueTag, Type: rs.value}}
+			}
+			c.Rows[slot] = row
 		}
 		c.Props = kept
 	}
@@ -69,6 +78,16 @@ func rowSlots(root string, comps map[string]*compInfo) {
 type rowSlot struct {
 	Field, Type string
 	Attrs       []propInfo
+	Props       []propInfo // what v-slot takes: Name is the prop's
+}
+
+func (r *rowSlot) prop(name string) *propInfo {
+	for i := range r.Props {
+		if r.Props[i].Name == name {
+			return &r.Props[i]
+		}
+	}
+	return nil
 }
 
 func (r *rowSlot) attr(name string) *propInfo {
@@ -81,8 +100,11 @@ func (r *rowSlot) attr(name string) *propInfo {
 }
 
 type rowStruct struct {
-	slots int
-	attrs []propInfo
+	slots    int
+	attrs    []propInfo
+	value    string     // its live.Slot's T
+	valueTag string     // that field's live tag: a one-prop slot's name
+	props    []propInfo // its fields tagged live:"name", as a slot's value
 }
 
 // packageStructs reads the struct types of the package in dir: their
@@ -127,13 +149,26 @@ func packageStructs(dir string) map[string]*rowStruct {
 				rs := &rowStruct{}
 				for _, fld := range st.Fields.List {
 					typ := types.ExprString(fld.Type)
+					tag := ""
+					if fld.Tag != nil {
+						s, _ := strconv.Unquote(fld.Tag.Value)
+						tag, _, _ = strings.Cut(reflect.StructTag(s).Get("live"), ",")
+					}
 					if alias != "" && strings.HasPrefix(typ, alias+".Slot[") {
 						rs.slots += max(1, len(fld.Names))
+						rs.value = strings.TrimSuffix(strings.TrimPrefix(typ, alias+".Slot["), "]")
+						if tag != "-" {
+							rs.valueTag = tag
+						}
 						continue
 					}
 					doc := strings.TrimSpace(fld.Doc.Text())
 					if doc == "" {
 						doc = strings.TrimSpace(fld.Comment.Text())
+					}
+					if tag != "" && tag != "-" && len(fld.Names) == 1 && fld.Names[0].IsExported() {
+						pos := fset.Position(fld.Names[0].Pos())
+						rs.props = append(rs.props, propInfo{Name: tag, Field: fld.Names[0].Name, Type: typ, Doc: doc, Line: pos.Line, Col: pos.Column, File: path})
 					}
 					for _, name := range fld.Names {
 						if !name.IsExported() {
@@ -269,6 +304,9 @@ func (s *lsp) slotCompletion(text string, off int) ([]map[string]any, bool) {
 	set := map[string]bool{}
 	for _, a := range t.attrs {
 		if a.valAt >= 0 && off >= a.valAt && off <= a.valTo {
+			if a.name == "v-slot" {
+				return vslotItems(row, text[a.valAt:off]), true
+			}
 			return nil, false // inside a value
 		}
 		if !(off >= a.nameAt && off <= a.nameTo) {
@@ -296,10 +334,20 @@ func (s *lsp) slotCompletion(text string, off int) ([]map[string]any, bool) {
 			"insertText": ":" + p.Name + `="$1"`, "insertTextFormat": 2, "sortText": "2" + p.Name,
 		})
 	}
-	if !set["as"] {
+	if !set["v-slot"] && !set["as"] {
+		detail := "takes the slot's value"
+		insert := `v-slot="$1"`
+		if len(row.Props) > 0 {
+			var names []string
+			for _, p := range row.Props {
+				names = append(names, p.Name)
+			}
+			detail = "takes the slot's props: " + strings.Join(names, ", ")
+			insert = `v-slot="{ ${1:` + row.Props[0].Name + `} }"`
+		}
 		items = append(items, map[string]any{
-			"label": "as", "kind": 5, "detail": "the name of the slot's value ($it when left out)",
-			"insertText": `as="\$$1"`, "insertTextFormat": 2, "sortText": "3as",
+			"label": "v-slot", "kind": 5, "detail": detail,
+			"insertText": insert, "insertTextFormat": 2, "sortText": "3v-slot",
 		})
 	}
 	// A slot tag takes :for or an :if, not both.
@@ -401,6 +449,10 @@ func (s *lsp) diagnoseSlots(text string) []diag {
 			names = append(names, p.Name)
 		}
 		for _, a := range t.attrs {
+			if a.name == "v-slot" {
+				out = append(out, diagnoseVSlot(t, a, text, slot, row)...)
+				continue
+			}
 			if a.prop() == "as" || a.name == ":if" || a.name == ":else-if" || a.name == ":else" || a.name == ":for" && a.valAt >= 0 && forLoopRe.MatchString(text[a.valAt:a.valTo]) || row.attr(a.prop()) != nil {
 				continue
 			}
@@ -427,4 +479,101 @@ func rowOf(comps map[string]*compInfo, t xtag, parent *xtag) *rowSlot {
 		return nil
 	}
 	return c.Rows[strings.TrimPrefix(t.name, "slot:")]
+}
+
+// vslotItems completes a v-slot value's prop names, before is the value
+// up to the cursor: inside { }, where a name goes.
+func vslotItems(row *rowSlot, before string) []map[string]any {
+	items := []map[string]any{}
+	open := strings.LastIndexByte(before, '{')
+	if open < 0 || strings.Contains(before[open:], "}") {
+		return items
+	}
+	part := before[strings.LastIndexAny(before, "{,")+1:]
+	if strings.Contains(part, ":") {
+		return items // the variable's name is the caller's
+	}
+	taken := map[string]bool{}
+	for _, p := range strings.Split(before[open+1:], ",") {
+		name, _, _ := strings.Cut(p, ":")
+		taken[strings.TrimSpace(name)] = true
+	}
+	for _, p := range row.Props {
+		if taken[p.Name] && strings.TrimSpace(part) != p.Name {
+			continue
+		}
+		detail := p.Type
+		if p.Field != "" {
+			detail = row.Type + "'s " + p.Field + " " + p.Type
+		}
+		items = append(items, map[string]any{"label": p.Name, "kind": 6, "detail": detail, "documentation": p.Doc})
+	}
+	return items
+}
+
+var vslotNameRe = regexp.MustCompile(`^\$?[A-Za-z_]\w*$`)
+
+// diagnoseVSlot reports a v-slot prop the slot doesn't pass, as the
+// template compiler does.
+func diagnoseVSlot(t xtag, a xattr, text, slot string, row *rowSlot) []diag {
+	if a.valAt < 0 {
+		return nil
+	}
+	v := text[a.valAt:a.valTo]
+	if vslotNameRe.MatchString(strings.TrimSpace(v)) {
+		return nil // the value whole
+	}
+	inner := strings.TrimSpace(v)
+	if !strings.HasPrefix(inner, "{") || !strings.HasSuffix(inner, "}") {
+		return []diag{{a.valAt, a.valTo, fmt.Sprintf(`<%s v-slot>: write v-slot="{ row }" to take the slot's props by name, or v-slot="cell" to take them whole`, t.name)}}
+	}
+	var names []string
+	for _, p := range row.Props {
+		names = append(names, p.Name)
+	}
+	if len(names) == 0 {
+		return []diag{{a.valAt, a.valTo, fmt.Sprintf(`<%s v-slot>: the %s slot names no props: take its value whole, as v-slot="value"`, t.name, slot)}}
+	}
+	var out []diag
+	at := a.valAt + strings.IndexByte(v, '{') + 1
+	for _, part := range strings.Split(v[strings.IndexByte(v, '{')+1:strings.LastIndexByte(v, '}')], ",") {
+		name, _, _ := strings.Cut(part, ":")
+		if n := strings.TrimSpace(name); n != "" && row.prop(n) == nil {
+			from := at + strings.Index(part, n)
+			msg := fmt.Sprintf("v-slot: the %s slot has no prop %s", slot, n)
+			if dm := didYouMean(n, names); dm != "" {
+				msg += fmt.Sprintf(" (did you mean %s?)", dm)
+			}
+			out = append(out, diag{from, from + len(n), msg + "; it has " + strings.Join(names, ", ")})
+		}
+		at += len(part) + 1
+	}
+	return out
+}
+
+// slotWarnings are a slot tag's as, which v-slot replaces.
+func (s *lsp) slotWarnings(text string) []diag {
+	comps := s.components()
+	var out []diag
+	for _, t := range scanAllTags(text) {
+		if !strings.HasPrefix(t.name, "slot:") {
+			continue
+		}
+		row := rowOf(comps, t, enclosingComponent(text, t.start))
+		if row == nil {
+			continue
+		}
+		for _, a := range t.attrs {
+			if a.name != "as" || a.valAt < 0 {
+				continue
+			}
+			v := strings.TrimPrefix(strings.TrimSpace(text[a.valAt:a.valTo]), "$")
+			with := `v-slot="` + v + `"`
+			if len(row.Props) > 0 {
+				with = `v-slot="{ ` + row.Props[0].Name + `: ` + v + ` }"`
+			}
+			out = append(out, diag{a.nameAt, a.valTo + 1, fmt.Sprintf("as is deprecated: write %s", with)})
+		}
+	}
+	return out
 }

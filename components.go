@@ -1163,6 +1163,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			}
 			return "", fmt.Errorf("%s:%d: <%s>: %s has no slot %q (add a live.Node field %s)%s", c.file, line(file, childOffset+i), st.name, ct.typ.Name(), slot, pascal(slot), didYouMean(slot, names))
 		}
+		if hasAttr(st, "v-slot") {
+			return "", fmt.Errorf("%s:%d: <%s v-slot>: %s's %s slot passes no value (a live.Node); v-slot takes the props of a live.Slot[T]", c.file, line(file, childOffset+i), st.name, ct.typ.Name(), slot)
+		}
 		var name string
 		if st.selfClosing {
 			i = st.end // nothing to put in the slot
@@ -1273,6 +1276,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			args = append(args, strconv.Quote(key), expr)
 			continue
 		}
+		if key == "v-slot" || strings.HasPrefix(key, "#") {
+			return "", fmt.Errorf("%s:%d: <%s %s>: %s's children are a live.Node, which passes no value; v-slot goes on a <slot:…> tag of a live.Slot[T]", c.file, ln, tag.name, a.name, ct.typ.Name())
+		}
 		if key == "key" {
 			hasKey = true
 			args = append(args, strconv.Quote("$key"), expr)
@@ -1333,12 +1339,17 @@ func cmpOr(a, b string) string {
 func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as *argSlot, st *tagToken, body string, offset, ln int, vars []string, loop ...string) (string, error) {
 	name := "$it"
 	var kv []string
+	vslot, hasAs := "", false
 	for _, a := range st.attrs {
 		if a.name == ":if" || a.name == ":else-if" || a.name == ":else" {
 			continue // the call's (call)
 		}
+		if a.name == "v-slot" {
+			vslot = a.value
+			continue
+		}
 		if a.name == "as" {
-			name = strings.TrimSpace(a.value)
+			name, hasAs = strings.TrimSpace(a.value), true
 			if !validIndex(name) || !strings.HasPrefix(name, "$") {
 				return "", fmt.Errorf("%s:%d: <%s as=%q>: name a variable, like as=\"$row\"", c.file, ln, st.name, a.value)
 			}
@@ -1365,7 +1376,8 @@ func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as 
 			vars = append(vars, v)
 		}
 	}
-	if err := checkSlotReads(as.elem, name, body); err != nil {
+	binding, err := c.slotBinding(slot, as, &name, vslot, hasAs, body)
+	if err != nil {
 		return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, ln, st.name, err)
 	}
 	c.inSlot++
@@ -1376,8 +1388,63 @@ func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as 
 	}
 	c.n++
 	tmpl := fmt.Sprintf("slot:%s:%d", c.file, c.n)
-	fmt.Fprintf(&c.slots, "{{define %q}}{{%s := slotArg $}}%s{{range slotDot $}}%s{{end}}{{end}}", tmpl, name, slotPrelude(vars), compiled)
+	fmt.Fprintf(&c.slots, "{{define %q}}{{%s := slotArg $}}%s%s{{range slotDot $}}%s{{end}}{{end}}", tmpl, name, binding, slotPrelude(vars), compiled)
 	return "(lvSlotEntry " + strconv.Quote(tmpl) + " " + strings.Join(kv, " ") + ")", nil
+}
+
+// slotBinding is what a slot tag's content names the slot's value: the
+// variables its v-slot takes from the value named *name, and the checks
+// of what the content reads of them. as on a slot that names its props
+// (deprecated) takes the first.
+func (c *compiler) slotBinding(slot string, as *argSlot, name *string, vslot string, hasAs bool, body string) (string, error) {
+	var b strings.Builder
+	bind := func(p *slotProp, v string) error {
+		if p.field == "" {
+			fmt.Fprintf(&b, "{{%s := %s}}", v, *name)
+		} else {
+			fmt.Fprintf(&b, "{{%s := %s.%s}}", v, *name, p.field)
+		}
+		return checkSlotReads(p.typ, v, body)
+	}
+	switch {
+	case vslot != "" && hasAs:
+		return "", fmt.Errorf("as and v-slot both name the slot's value; keep v-slot")
+	case vslot != "":
+		whole, binds, err := parseVSlot(vslot)
+		if err != nil {
+			return "", err
+		}
+		if whole != "" {
+			*name = "$" + whole
+			return "", checkSlotReads(as.elem, *name, body)
+		}
+		if len(as.props) == 0 {
+			return "", fmt.Errorf("the %s slot names no props: take its value whole, as v-slot=\"value\", or name them with live tags on %s's fields", slot, as.elem)
+		}
+		var names []string
+		for _, p := range as.props {
+			names = append(names, p.name)
+		}
+		for _, bd := range binds {
+			p := as.prop(bd.prop)
+			if p == nil {
+				return "", fmt.Errorf("v-slot: the %s slot has no prop %s%s; it has %s", slot, bd.prop, didYouMean(bd.prop, names), strings.Join(names, ", "))
+			}
+			if err := bind(p, "$"+bd.name); err != nil {
+				return "", err
+			}
+		}
+		return b.String(), nil
+	case hasAs && len(as.props) > 0 && as.props[0].field != "":
+		v := *name
+		*name = "$it"
+		if v == "$it" {
+			*name = "$lvSlotValue"
+		}
+		err := bind(&as.props[0], v)
+		return b.String(), err
+	}
+	return "", checkSlotReads(as.elem, *name, body)
 }
 
 func (c *compiler) define(body string, vars []string) string {
@@ -1401,6 +1468,7 @@ var (
 	slotActions = regexp.MustCompile(`(?s)\{\{.*?\}\}|\s[:@][\w:.-]*=(?:"[^"]*"|'[^']*')`)
 	slotStrings = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`]*`")
 	slotVarUse  = regexp.MustCompile(`\$([A-Za-z_]\w*)`)
+	vslotAttr   = regexp.MustCompile(`\sv-slot=(?:"([^"]*)"|'([^']*)')`)
 	slotVarDecl = regexp.MustCompile(`\$([A-Za-z_]\w*)\s*(?:,\s*\$([A-Za-z_]\w*)\s*)?:=|\bas=["']\$([A-Za-z_]\w*)`)
 )
 
@@ -1415,6 +1483,11 @@ func freeVars(children string, argSlots bool) []string {
 	for _, m := range slotVarDecl.FindAllStringSubmatch(children, -1) {
 		for _, v := range m[1:] {
 			declared[v] = v != "" || declared[v]
+		}
+	}
+	for _, m := range vslotAttr.FindAllStringSubmatch(children, -1) {
+		for _, v := range vslotVars(m[1] + m[2]) {
+			declared[v] = true
 		}
 	}
 	seen := map[string]bool{}

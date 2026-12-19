@@ -659,7 +659,9 @@ functions (`route`, `can`, `feature`) stay few.
 
 A `live.Slot[T]` field is content the caller writes once and the
 component renders with a value, as many times as it likes. A slice of
-rows holding one is a repeated slot: a table's columns.
+rows holding one is a repeated slot: a table's columns. As Vue's
+`<slot :row :index>`, the component names what it passes: the fields of
+`T` tagged `live:"name"` are the slot's props.
 
 ```go
 type Table struct {
@@ -670,31 +672,55 @@ type Table struct {
 
 type Col struct {
 	Label string
-	Cell  live.Slot[Order]
+	Cell  live.Slot[Cell]
 }
+
+// Cell is what a column passes its content.
+type Cell struct {
+	Row   Order `live:"row"`
+	Index int   `live:"index"`
+}
+
+func (t *Table) CellOf(row Order, i int) Cell { return Cell{Row: row, Index: i} }
 ```
 
 ```html
 <!-- table.html -->
 <table>
   <tr>{{range .Cols}}<th>{{.Label}}</th>{{end}}</tr>
-  {{range $row := .Rows}}<tr>{{range $.Cols}}<td>{{.Cell.Render $row}}</td>{{end}}</tr>{{end}}
+  {{range $i, $row := .Rows}}<tr>{{range $.Cols}}<td>{{.Cell.Render ($.CellOf $row $i)}}</td>{{end}}</tr>{{end}}
 </table>
 
 <!-- the caller -->
-<Table :rows=".Orders">
-  <slot:col label="ID" as="$o">#{{$o.ID}}</slot:col>
-  <slot:col label="Total" as="$o">{{$o.Total}}</slot:col>
+<Table :rows="Orders">
+  <slot:col label="#" v-slot="{ index }">{{ index + 1 }}</slot:col>
+  <slot:col label="ID" v-slot="{ row }">#{{ row.ID }}</slot:col>
+  <slot:col label="Total" v-slot="{ row: o }">{{ o.Total }}</slot:col>
+  <slot:col label="All" v-slot="cell">{{ cell.Row.ID }}/{{ cell.Index }}</slot:col>
 </Table>
 ```
 
-- `as` names the value (`$it` when left out); the rest of the caller's
-  data reads as in any slot. `$o.Totl` is an error when templates load.
+- `v-slot="{ row, index }"` takes the props it names, `{ row: o }`
+  renames one, and `v-slot="cell"` takes the value whole. A prop the slot
+  doesn't pass (`{ rows }`) and a field its type lacks (`row.Totl`) are
+  errors when the templates load.
+- A `T` without tagged fields is one prop, named by the `Slot` field's
+  tag (``Note live.Slot[Order] `live:"order"` `` takes
+  `v-slot="{ order }"`), or taken whole with `v-slot="o"`.
+- The names are variables in the tag's content, not in its attributes,
+  which are the caller's. The rest of the caller's data reads as in any
+  slot.
 - A repeated slot is named for its field in the singular (`Cols` is
   `<slot:col>`); the row's other fields take the tag's attributes
-  (`label`, `:wide=".Wide"`).
+  (`label`, `:wide="Wide"`).
 - A lone `Slot[T]` field is a slot of its own name, written once.
   `Given` reports whether the caller wrote it.
+- `v-slot` goes on a `<slot:…>` tag. Children and other `live.Node`
+  slots pass no value, so a component's own tag takes none.
+- `as="o"` names the value too, and is deprecated: on a slot that names
+  its props it is the first one (`v-slot="{ row: o }"`), else the value
+  whole (`v-slot="o"`). `live lsp` marks it with the `v-slot` to write,
+  completes `v-slot`'s props, and reports one the slot doesn't pass.
 
 ### Scoped styles
 

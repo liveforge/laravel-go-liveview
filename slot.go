@@ -27,16 +27,18 @@ import (
 //	{{range $row := .Rows}}<tr>{{range $.Cols}}<td>{{.Cell.Render $row}}</td>{{end}}</tr>{{end}}
 //
 //	<!-- the caller -->
-//	<Table :rows=".Orders">
-//	  <slot:col label="ID" as="$o">{{$o.ID}}</slot:col>
-//	  <slot:col label="Total" as="$o">{{$o.Total}}</slot:col>
+//	<Table :rows="Orders">
+//	  <slot:col label="ID" v-slot="o">{{ o.ID }}</slot:col>
+//	  <slot:col label="Total" v-slot="o">{{ o.Total }}</slot:col>
 //	</Table>
 //
 // A Slot[T] field is a slot of its own name (<slot:cell>); a slice of
 // structs holding one is a repeated slot, named for the field in the
 // singular (Cols is <slot:col>), whose other fields take the slot tag's
-// attributes. as names the value in the content ($it when left out);
-// the rest of the caller's data reads as in any slot.
+// attributes. v-slot names the value in the content ($it when left
+// out); the rest of the caller's data reads as in any slot. T's fields
+// tagged live:"name" are props the content takes by name, as Vue's
+// scoped slots: v-slot="{ row, index }" (scopedslot.go).
 type Slot[T any] struct {
 	fn func(v any) (template.HTML, error)
 }
@@ -72,12 +74,52 @@ type argSlot struct {
 	attrs    map[string]int // repeated: the row's other fields, by attribute name
 	order    []string
 	elem     reflect.Type // T
+	props    []slotProp   // what its content may name in v-slot
+}
+
+// slotProp is a value a slot passes its content, which the caller takes
+// by name with v-slot="{ row, index }", as Vue's <slot :row :index>: a
+// field of T tagged live:"row", or, for a T without such fields, T
+// itself, named by the Slot field's own live tag.
+type slotProp struct {
+	name  string
+	field string       // T's field; "" for T itself
+	typ   reflect.Type // its type
+}
+
+// slotPropsOf are the props of a slot whose value is elem, the Slot
+// field's live tag being tag.
+func slotPropsOf(elem reflect.Type, tag string) []slotProp {
+	var out []slotProp
+	if elem.Kind() == reflect.Struct {
+		for i := 0; i < elem.NumField(); i++ {
+			f := elem.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("live"), ",")
+			if f.IsExported() && name != "" && name != "-" {
+				out = append(out, slotProp{name: name, field: f.Name, typ: f.Type})
+			}
+		}
+	}
+	if name, _, _ := strings.Cut(tag, ","); len(out) == 0 && name != "" && name != "-" {
+		out = append(out, slotProp{name: name, typ: elem})
+	}
+	return out
+}
+
+func (as *argSlot) prop(name string) *slotProp {
+	for i := range as.props {
+		if as.props[i].name == name {
+			return &as.props[i]
+		}
+	}
+	return nil
 }
 
 // describeSlot reports the slot a field is, if any.
 func describeSlot(f reflect.StructField) (string, *argSlot) {
 	if isValueSlot(f.Type) {
-		return kebab(f.Name), &argSlot{index: f.Index[0], elem: reflect.Zero(f.Type).Interface().(interface{ slotValue() reflect.Type }).slotValue()}
+		elem := reflect.Zero(f.Type).Interface().(interface{ slotValue() reflect.Type }).slotValue()
+		return kebab(f.Name), &argSlot{index: f.Index[0], elem: elem, props: slotPropsOf(elem, f.Tag.Get("live"))}
 	}
 	if f.Type.Kind() != reflect.Slice || f.Type.Elem().Kind() != reflect.Struct {
 		return "", nil
@@ -95,6 +137,7 @@ func describeSlot(f reflect.StructField) (string, *argSlot) {
 			}
 			as.slot = j
 			as.elem = reflect.Zero(rf.Type).Interface().(interface{ slotValue() reflect.Type }).slotValue()
+			as.props = slotPropsOf(as.elem, rf.Tag.Get("live"))
 			continue
 		}
 		name := kebab(rf.Name)
