@@ -190,12 +190,41 @@ func enclosingComponent(text string, off int) *xtag {
 		if t.end >= 2 && text[t.end-2] == '/' {
 			continue // self-closing
 		}
-		if strings.Contains(text[t.end:off], "</"+t.name+">") {
-			continue // closed before off
+		if closedBefore(text, tags[i+1:], t, off) {
+			continue
 		}
 		return &tags[i]
 	}
 	return nil
+}
+
+// closedBefore is whether t's close comes before off, counting the tags
+// of its name opened in it (a Card in a Card); later is the tags after t.
+func closedBefore(text string, later []xtag, t xtag, off int) bool {
+	depth := 1
+	next := 0
+	for k := t.end; k < off; {
+		if next < len(later) && later[next].start == k {
+			o := later[next]
+			next++
+			if o.name == t.name && !(o.end >= 2 && text[o.end-2] == '/') {
+				depth++
+			}
+			k = o.end
+			continue
+		}
+		if next < len(later) && later[next].start < k {
+			next++
+			continue
+		}
+		if strings.HasPrefix(text[k:], "</"+t.name+">") {
+			if depth--; depth == 0 {
+				return true
+			}
+		}
+		k++
+	}
+	return false
 }
 
 // slotCompletion completes a slot's name after <slot: and its

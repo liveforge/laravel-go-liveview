@@ -118,3 +118,28 @@ type Column struct {
 		t.Errorf("a valid attribute is reported: %s", diags)
 	}
 }
+
+// A slot tag is the nearest open component's, counting one of the same
+// name inside it (#136).
+func TestEnclosingComponent(t *testing.T) {
+	for text, want := range map[string]int{
+		`<Card><Table>|`:                       6,
+		`<Card><Table></Table>|`:               0,
+		`<Card><Card>x</Card>|`:                0,
+		`<Card><Card><Card>x</Card></Card>|`:   0,
+		`<Card><Card /><Table></Table>|`:       0,
+		`<Card></Card><Table></Table>|`:        -1,
+		`<Card><Card>x</Card><Card>|`:          20,
+		`<Card><slot:footer><Table>|`:          19,
+		`<Card><slot:footer><Table></Table>x|`: 0,
+	} {
+		off := strings.Index(text, "|")
+		got := -1
+		if c := enclosingComponent(text[:off], off); c != nil {
+			got = c.start
+		}
+		if got != want {
+			t.Errorf("%s: %d, want %d", text, got, want)
+		}
+	}
+}
