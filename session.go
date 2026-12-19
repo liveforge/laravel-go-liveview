@@ -52,6 +52,10 @@ type Session struct {
 	// deferred are the deferred methods' values (defer.go).
 	deferMu  sync.Mutex
 	deferred map[string]any
+	// With Config.Dev, the owner's fields each value was kept with, and
+	// the values found stale already (staleDeferred).
+	deferSeen   map[string]string
+	deferWarned map[string]bool
 	// prefetching is the prefetch going on, or done, for the page
 	// (defer.go); eager says a <Suspense eager> showed its fallback, so
 	// the prefetch starts with the first paint.

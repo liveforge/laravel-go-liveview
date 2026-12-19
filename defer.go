@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"reflect"
 	"sort"
 	"strconv"
@@ -215,7 +216,11 @@ func (s *templateSet) lvDefer(root, dot any, name string) (any, error) {
 		return callDeferred(ctx, recv, name)
 	}
 	key := f.key + "\x00" + name
+	dev := f.r.s.e.cfg.Dev
 	if val, ok := f.r.s.deferGet(key); ok {
+		if dev {
+			f.r.s.staleDeferred(ctx, recv, key, name, val)
+		}
 		return val, nil
 	}
 	val, err := callDeferred(ctx, recv, name)
@@ -223,7 +228,63 @@ func (s *templateSet) lvDefer(root, dot any, name string) (any, error) {
 		return nil, err // tried again on the next render
 	}
 	f.r.s.deferPut(key, val)
+	if dev {
+		f.r.s.deferMu.Lock()
+		f.r.s.deferSeenPut(key, ownerState(recv))
+		delete(f.r.s.deferWarned, key)
+		f.r.s.deferMu.Unlock()
+	}
 	return val, nil
+}
+
+// staleDeferred warns, with Config.Dev, when a kept deferred value
+// would now be another: a method that reads its owner's fields and takes
+// a ctx only to look something up (a route) is a deferred value, kept
+// until live.Reload names it, not a value read every render (#138). It
+// calls the method again only when the owner's fields changed since the
+// value was kept, and warns once per value.
+func (s *Session) staleDeferred(ctx context.Context, recv reflect.Value, key, name string, kept any) {
+	state := ownerState(recv)
+	s.deferMu.Lock()
+	seen, ok := s.deferSeen[key]
+	if s.deferWarned[key] || seen == state {
+		s.deferMu.Unlock()
+		return
+	}
+	s.deferSeenPut(key, state)
+	s.deferMu.Unlock()
+	if !ok {
+		return // loaded before the render (prefetch): its fields as now
+	}
+	now, err := callDeferred(ctx, recv, name)
+	if err != nil || reflect.DeepEqual(now, kept) {
+		return
+	}
+	s.deferMu.Lock()
+	if s.deferWarned == nil {
+		s.deferWarned = map[string]bool{}
+	}
+	s.deferWarned[key] = true
+	s.deferMu.Unlock()
+	t := typeLabel(recv.Type())
+	slog.Warn(fmt.Sprintf("live: %s.%s takes a context.Context and returns an error, so it is a deferred value: loaded once and kept until live.Reload names it. Its fields changed and it now returns %#v, but the page shows the kept %#v. If it is read every render, drop the ctx; else call live.Reload(ctx, %q) in the handler that changes what it reads", t, name, now, kept, name))
+}
+
+// deferSeenPut keeps the owner's fields for key; deferMu is held.
+func (s *Session) deferSeenPut(key, state string) {
+	if s.deferSeen == nil || len(s.deferSeen) >= deferCap {
+		s.deferSeen = map[string]string{}
+	}
+	s.deferSeen[key] = state
+}
+
+// ownerState is the owner's fields, to tell when they change.
+func ownerState(recv reflect.Value) string {
+	v := reflect.Indirect(recv)
+	if !v.IsValid() || !v.CanInterface() {
+		return ""
+	}
+	return fmt.Sprintf("%#v", v.Interface())
 }
 
 // owns reports whether dot is the instance the frame renders, whose
