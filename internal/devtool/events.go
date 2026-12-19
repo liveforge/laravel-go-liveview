@@ -83,7 +83,7 @@ func (s *lsp) eventCompletion(uri, text string, off int, pos position) ([]map[st
 			}
 			return items, true
 		}
-		if c := s.liveComponentTag(t); c != nil {
+		if c := s.liveComponentTag(text, t); c != nil {
 			return emitItems(c, r), true // a live component's tag takes its events, not the DOM's
 		}
 		for _, e := range domEvents {

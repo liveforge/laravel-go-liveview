@@ -265,7 +265,7 @@ func closedBefore(text string, later []xtag, t xtag, off int) bool {
 // slotCompletion completes a slot's name after <slot: and its
 // attributes inside the tag.
 func (s *lsp) slotCompletion(text string, off int) ([]map[string]any, bool) {
-	comps := s.components()
+	comps := s.componentsFor(text)
 	i := off
 	for i > 0 && isNameByte(text[i-1]) {
 		i--
@@ -367,7 +367,7 @@ func (s *lsp) slotAttrAt(text string, off int) (c *compInfo, slot string, row *r
 	if !ok {
 		return
 	}
-	comps := s.components()
+	comps := s.componentsFor(text)
 	c = comps[componentOf(parent)]
 	row = rowOf(comps, t, parent)
 	if row == nil {
@@ -411,7 +411,7 @@ func slotHover(c *compInfo, slot string, row *rowSlot, attr *propInfo) string {
 // diagnoseSlots reports a slot tag its component lacks, and a repeated
 // slot's attribute its rows lack, as the template compiler does.
 func (s *lsp) diagnoseSlots(text string) []diag {
-	comps := s.components()
+	comps := s.componentsFor(text)
 	var out []diag
 	for _, t := range scanAllTags(text) {
 		if !strings.HasPrefix(t.name, "slot:") {
@@ -553,7 +553,7 @@ func diagnoseVSlot(t xtag, a xattr, text, slot string, row *rowSlot) []diag {
 
 // slotWarnings are a slot tag's as, which v-slot replaces.
 func (s *lsp) slotWarnings(text string) []diag {
-	comps := s.components()
+	comps := s.componentsFor(text)
 	var out []diag
 	for _, t := range scanAllTags(text) {
 		if !strings.HasPrefix(t.name, "slot:") {

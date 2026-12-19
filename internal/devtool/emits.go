@@ -144,11 +144,11 @@ func eventName(attr string) string {
 }
 
 // liveComponentTag is the live component a tag is, if it is one.
-func (s *lsp) liveComponentTag(t xtag) *compInfo {
+func (s *lsp) liveComponentTag(text string, t xtag) *compInfo {
 	if t.name == "" || t.name[0] < 'A' || t.name[0] > 'Z' {
 		return nil
 	}
-	if c := s.components()[t.component()]; c != nil && c.Live {
+	if c := s.componentsFor(text)[t.component()]; c != nil && c.Live {
 		return c
 	}
 	return nil
@@ -181,7 +181,7 @@ func (s *lsp) componentEventAt(text string, off int) (c *compInfo, e *emitInfo, 
 		if off < t.nameTo || off > t.end {
 			continue
 		}
-		lc := s.liveComponentTag(t)
+		lc := s.liveComponentTag(text, t)
 		if lc == nil {
 			return nil, nil, 0, 0
 		}
@@ -211,7 +211,7 @@ func emitHover(c *compInfo, e *emitInfo) string {
 // emits, which the engine ignores without a word.
 func (s *lsp) diagnoseComponentEvents(text string) (errs, warns []diag) {
 	for _, t := range scanTags(text) {
-		c := s.liveComponentTag(t)
+		c := s.liveComponentTag(text, t)
 		if c == nil {
 			continue
 		}

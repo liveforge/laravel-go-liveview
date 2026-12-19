@@ -247,7 +247,10 @@ func (s *lsp) kitComponents(text string) map[string]*compInfo {
 			cp := *found
 			cp.Name, cp.Tag = im.name, kebab(im.name)
 			cp.Props = append([]propInfo(nil), found.Props...)
-			withOptions(map[string]*compInfo{cp.Tag: &cp}, s.pkgDir)
+			one := map[string]*compInfo{cp.Tag: &cp}
+			withOptions(one, s.pkgDir)
+			rowSlots(s.root, one) // its repeated slots and what it emits, as the app's own get in index
+			componentEvents(one)
 			found = &cp
 		}
 		s.kits[key] = found
@@ -268,7 +271,9 @@ func kitAlias(spec string) string {
 	return parts[len(parts)-1]
 }
 
-// componentsFor are the app's components and those text imports from kits.
+// componentsFor are the app's components and those text imports from
+// kits. A tag the template imports from a kit is the kit's, as the
+// compiler takes it, even when the app has a component of that name.
 func (s *lsp) componentsFor(text string) map[string]*compInfo {
 	comps := s.components()
 	kits := s.kitComponents(text)
@@ -280,9 +285,7 @@ func (s *lsp) componentsFor(text string) map[string]*compInfo {
 		out[k] = v
 	}
 	for k, v := range kits {
-		if _, own := out[k]; !own {
-			out[k] = v
-		}
+		out[k] = v
 	}
 	return out
 }
