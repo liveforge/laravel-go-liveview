@@ -24,12 +24,16 @@ func (a action) scope() dotCtx { return dotCtx{a.dot, a.known, a.vars} }
 
 // actions walks a template's {{…}}, tracking the dot through range,
 // with and end.
-func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
+func actions(text string, root *typeInfo, ts map[string]*typeInfo, slots ...forRegion) []action {
 	stack := []dotCtx{{root, root != nil, nil}}
 	var out []action
 	defines := 0 // open {{define}}s, where $ is the call's data too
 	var opens []string
 	loops := forLoops(text)
+	if len(slots) > 0 {
+		loops = append(loops, slots...)
+		sort.SliceStable(loops, func(i, j int) bool { return loops[i].start < loops[j].start })
+	}
 	props := append(propExprs(text), eventArgs(text)...)
 	// A :for's value is read in its range expression only, outside the loop.
 	props = slices.DeleteFunc(props, func(p [2]int) bool {
@@ -64,8 +68,22 @@ func actions(text string, root *typeInfo, ts map[string]*typeInfo) []action {
 			case 2:
 				l := loops[0]
 				loops = loops[1:]
-				out = append(out, action{l.exprAt, l.exprTo, top.dot, top.known, false, defines > 0, top.vars})
-				stack = append(stack, top.enter(l.b, root, defines > 0, ts))
+				if l.slot != nil {
+					// A v-slot's typed props, in the caller's scope.
+					in := top
+					for _, v := range l.slot {
+						key, _ := top.typeOf(v.expr, root, defines > 0, ts)
+						_, el, ok := elemKeys(key, false)
+						if !ok {
+							el = ""
+						}
+						in.vars = withVar(in.vars, v.name, &varInfo{el, v.at})
+					}
+					stack = append(stack, in)
+				} else {
+					out = append(out, action{l.exprAt, l.exprTo, top.dot, top.known, false, defines > 0, top.vars})
+					stack = append(stack, top.enter(l.b, root, defines > 0, ts))
+				}
 				inLoop = append(inLoop, true)
 				open = append(open, l.end)
 			case 3:
@@ -234,7 +252,7 @@ func (s *lsp) diagnoseRanges(uri, text string) []diag {
 		return nil
 	}
 	var out []diag
-	for _, a := range actions(text, root, s.types) {
+	for _, a := range actions(text, root, s.types, s.slotRegions(text)...) {
 		body := text[a.at:a.to]
 		trimmed := strings.TrimSpace(strings.Trim(strings.TrimSpace(body), "-"))
 		word, rest, _ := strings.Cut(trimmed, " ")
@@ -694,7 +712,7 @@ func (s *lsp) diagnoseFields(uri, text string) []diag {
 	}
 	var out []diag
 	hs := s.importedHelpers(uri, text)
-	for _, a := range actions(text, root, s.types) {
+	for _, a := range actions(text, root, s.types, s.slotRegions(text)...) {
 		if a.open {
 			continue
 		}
@@ -744,7 +762,7 @@ func (s *lsp) fieldAt(uri string, off int) (*fieldInfo, *methodInfo, int, int) {
 	if root == nil {
 		return nil, nil, 0, 0
 	}
-	for _, a := range actions(text, root, s.types) {
+	for _, a := range actions(text, root, s.types, s.slotRegions(text)...) {
 		if off < a.at || off > a.to {
 			continue
 		}
@@ -783,7 +801,7 @@ func (s *lsp) fieldCompletion(uri, text string, off int) ([]map[string]any, bool
 	if root == nil {
 		return nil, false
 	}
-	for _, a := range actions(text, root, s.types) {
+	for _, a := range actions(text, root, s.types, s.slotRegions(text)...) {
 		if off < a.at || off > a.to {
 			continue
 		}

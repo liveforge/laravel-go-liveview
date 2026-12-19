@@ -404,7 +404,7 @@ func methodSignature(m *methodInfo, arg int) any {
 // callSignature is signature help inside a Go-syntax call in an action
 // or a :prop: CanEdit(row), Page.State.Of("permit").
 func (s *lsp) callSignature(text string, off int, root *typeInfo) any {
-	for _, a := range actions(text, root, s.types) {
+	for _, a := range actions(text, root, s.types, s.slotRegions(text)...) {
 		if off < a.at || off > a.to {
 			continue
 		}

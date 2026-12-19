@@ -168,7 +168,12 @@ func packageStructs(dir string) map[string]*rowStruct {
 					}
 					if tag != "" && tag != "-" && len(fld.Names) == 1 && fld.Names[0].IsExported() {
 						pos := fset.Position(fld.Names[0].Pos())
-						rs.props = append(rs.props, propInfo{Name: tag, Field: fld.Names[0].Name, Type: typ, Doc: doc, Line: pos.Line, Col: pos.Column, File: path})
+						of := ""
+						if fld.Tag != nil {
+							s, _ := strconv.Unquote(fld.Tag.Value)
+							of = reflect.StructTag(s).Get("of")
+						}
+						rs.props = append(rs.props, propInfo{Name: tag, Field: fld.Names[0].Name, Type: typ, Doc: doc, Line: pos.Line, Col: pos.Column, File: path, Of: of})
 					}
 					for _, name := range fld.Names {
 						if !name.IsExported() {
@@ -573,6 +578,70 @@ func (s *lsp) slotWarnings(text string) []diag {
 				with = `v-slot="{ ` + row.Props[0].Name + `: ` + v + ` }"`
 			}
 			out = append(out, diag{a.nameAt, a.valTo + 1, fmt.Sprintf("as is deprecated: write %s", with)})
+		}
+	}
+	return out
+}
+
+// slotRegions are the slot tags whose v-slot (or as) takes a prop typed
+// of:"Rows": its variable is an element of the caller's :rows, in scope
+// from the tag to its end tag.
+func (s *lsp) slotRegions(text string) []forRegion {
+	comps := s.componentsFor(text)
+	var out []forRegion
+	for _, t := range scanAllTags(text) {
+		if !strings.HasPrefix(t.name, "slot:") {
+			continue
+		}
+		parent := enclosingComponent(text, t.start)
+		row := rowOf(comps, t, parent)
+		if row == nil || len(row.Props) == 0 {
+			continue
+		}
+		expr := func(p *propInfo) string {
+			if p == nil || p.Of == "" {
+				return ""
+			}
+			for _, a := range parent.attrs {
+				if a.name == ":"+kebab(p.Of) && a.valAt >= 0 {
+					return text[a.valAt:a.valTo]
+				}
+			}
+			return ""
+		}
+		var vars []slotVar
+		for _, a := range t.attrs {
+			if a.valAt < 0 {
+				continue
+			}
+			v := text[a.valAt:a.valTo]
+			switch a.name {
+			case "as":
+				if e := expr(&row.Props[0]); e != "" {
+					vars = append(vars, slotVar{strings.TrimPrefix(strings.TrimSpace(v), "$"), a.valAt, e})
+				}
+			case "v-slot":
+				in := strings.TrimSpace(v)
+				if !strings.HasPrefix(in, "{") || !strings.HasSuffix(in, "}") {
+					continue
+				}
+				at := a.valAt + strings.IndexByte(v, '{') + 1
+				for _, part := range strings.Split(v[strings.IndexByte(v, '{')+1:strings.LastIndexByte(v, '}')], ",") {
+					prop, name, renamed := strings.Cut(part, ":")
+					prop = strings.TrimSpace(prop)
+					if !renamed {
+						name = prop
+					}
+					name = strings.TrimPrefix(strings.TrimSpace(name), "$")
+					if e := expr(row.prop(prop)); e != "" && name != "" {
+						vars = append(vars, slotVar{name, at + strings.Index(part, name), e})
+					}
+					at += len(part) + 1
+				}
+			}
+		}
+		if len(vars) > 0 {
+			out = append(out, forRegion{start: t.start, end: tagEnd(text, t), valAt: -1, slot: vars})
 		}
 	}
 	return out

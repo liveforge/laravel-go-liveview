@@ -217,3 +217,82 @@ type Entry struct {
 		t.Errorf("a valid v-slot is reported: %s", diags)
 	}
 }
+
+// A v-slot prop of:"Rows" is an element of the caller's :rows: the
+// editor completes, checks, hovers and goes to its fields (#137).
+func TestLSPTypedSlotProps(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, src string) {
+		p := filepath.Join(root, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(src), 0o644)
+	}
+	write("go.mod", "module app\n")
+	write("handlers/components/grid.go", `package components
+
+import live "github.com/liveforge/laravel-go-liveview"
+
+type Grid struct {
+	live.Component
+	Rows    any
+	Columns []Column
+}
+
+type Column struct {
+	Label string
+	Cell  live.Slot[Cell]
+}
+
+type Cell struct {
+	Row   any `+"`live:\"row\" of:\"Rows\"`"+`
+	Index int `+"`live:\"index\"`"+`
+}
+`)
+	write("handlers/pages/orders/orders.go", `package orders
+
+type Orders struct {
+	List []Order
+}
+
+type Order struct {
+	Name  string
+	Total int // in cents
+}
+`)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(root, "handlers", "pages", "orders", "orders.html"))
+	lines := []string{
+		`<script setup>import { Grid } from "@/handlers/components"</script>`, // 0
+		`<Grid :rows="List">`, // 1
+		`  <slot:column label="a" v-slot="{ row, index }">{{ row.Name }}{{ row.Nme }}{{ index }}</slot:column>`, // 2
+		`  <slot:column label="b" v-slot="{ row: o }">{{ o.T }}</slot:column>`,                                  // 3
+		`</Grid>`,            // 4
+		`{{ row.Anything }}`, // 5: outside the slot, row isn't a variable
+	}
+	var notes []map[string]any
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": strings.Join(lines, "\n")}})
+	at := func(line, col int) map[string]any {
+		return map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{line, col}}
+	}
+	col := func(line int, s string) int { return strings.Index(lines[line], s) }
+
+	res := string(c.call("textDocument/completion", at(3, col(3, "o.T")+3), &notes))
+	if !strings.Contains(res, `"label":"Total"`) || !strings.Contains(res, `"label":"Name"`) {
+		t.Errorf("completion of o.: %s", res)
+	}
+	diags := fmt.Sprint(notes)
+	if !strings.Contains(diags, "Order has no field or method Nme (did you mean Name?)") {
+		t.Errorf("diagnostics: %s", diags)
+	}
+	if strings.Contains(diags, "Anything") || strings.Contains(diags, "row.Name") {
+		t.Errorf("a valid read, or one outside the slot, is reported: %s", diags)
+	}
+	res = string(c.call("textDocument/hover", at(2, col(2, "row.Name")+5), nil))
+	if !strings.Contains(res, "Name string") {
+		t.Errorf("hover: %s", res)
+	}
+	res = string(c.call("textDocument/definition", at(2, col(2, "row.Name")+5), nil))
+	if !strings.Contains(res, "orders.go") || !strings.Contains(res, `"line":7`) {
+		t.Errorf("definition: %s", res)
+	}
+}

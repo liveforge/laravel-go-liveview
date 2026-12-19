@@ -85,6 +85,9 @@ type slotProp struct {
 	name  string
 	field string       // T's field; "" for T itself
 	typ   reflect.Type // its type
+	// of names the component's prop whose elements it is (of:"Rows"):
+	// its type is then that of what the caller passes as :rows.
+	of string
 }
 
 // slotPropsOf are the props of a slot whose value is elem, the Slot
@@ -96,7 +99,7 @@ func slotPropsOf(elem reflect.Type, tag string) []slotProp {
 			f := elem.Field(i)
 			name, _, _ := strings.Cut(f.Tag.Get("live"), ",")
 			if f.IsExported() && name != "" && name != "-" {
-				out = append(out, slotProp{name: name, field: f.Name, typ: f.Type})
+				out = append(out, slotProp{name: name, field: f.Name, typ: f.Type, of: f.Tag.Get("of")})
 			}
 		}
 	}
