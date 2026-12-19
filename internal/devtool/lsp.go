@@ -270,6 +270,7 @@ func (s *lsp) publish(uri, text string) {
 		ds = append(ds, s.diagnoseSetup(uri, text)...)
 		ds = append(ds, s.diagnoseRanges(uri, text)...)
 		errs, warns := s.diagnoseComponentEvents(text)
+		warns = append(warns, s.slotWarnings(text)...)
 		ds = append(ds, errs...)
 		for _, d := range append(ds, s.diagnoseFields(uri, text)...) {
 			diags = append(diags, map[string]any{
