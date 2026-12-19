@@ -1902,6 +1902,13 @@ func (p *Dashboard) Refresh(ctx context.Context) error {
   props load them again.
 - Read it as `.Stats` or `$.Stats`; a value in a variable (`$p.Stats`)
   isn't deferred.
+- It is kept even when the fields it reads change. A value worked out
+  from the fields every render is a method without the `ctx`
+  (`func (p *Levels) FormAction() string`); one that needs the `ctx` (a
+  route lookup) is reloaded by the handlers that change what it reads
+  (`live.Reload(ctx, "FormAction")`). With `Config.Dev`, a kept value is
+  checked again after its page's or component's fields change, and a log
+  warning names it when it would now be another.
 - The page must be one `Page` names, or a registered component. Methods
   run concurrently, so they shouldn't write the struct.
 
