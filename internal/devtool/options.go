@@ -277,12 +277,23 @@ func kitAlias(spec string) string {
 func (s *lsp) componentsFor(text string) map[string]*compInfo {
 	comps := s.components()
 	kits := s.kitComponents(text)
-	if len(kits) == 0 {
+	// A name imported from a Go package is that package's, read or not:
+	// never the app's component of the same name (#143).
+	var fromKits []string
+	for _, im := range importsOf(text) {
+		if goPackage(im.spec) && kits[kebab(im.name)] == nil && comps[kebab(im.name)] != nil {
+			fromKits = append(fromKits, kebab(im.name))
+		}
+	}
+	if len(kits) == 0 && len(fromKits) == 0 {
 		return comps
 	}
 	out := make(map[string]*compInfo, len(comps)+len(kits))
 	for k, v := range comps {
 		out[k] = v
+	}
+	for _, k := range fromKits {
+		delete(out, k)
 	}
 	for k, v := range kits {
 		out[k] = v
