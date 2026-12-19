@@ -3,6 +3,7 @@ package devtool
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 )
@@ -45,10 +46,10 @@ func (s *lsp) codeActions(p codeActionParams) []map[string]any {
 			}
 		}
 	}
-	comps := s.components()
+	comps := s.componentsFor(text)
 	for _, tag := range scanTags(text) {
 		c := comps[tag.component()]
-		if c == nil || c.File == "" || off < tag.start || off > tag.end {
+		if c == nil || c.File == "" || !inRoot(s.root, c.File) || off < tag.start || off > tag.end {
 			continue
 		}
 		props := map[string]bool{}
@@ -285,4 +286,11 @@ func (s *lsp) rename(p renameParams) (any, error) {
 		pathURI(m.File): []map[string]any{{"range": rng{decl, position{decl.Line, decl.Character + len(old)}}, "newText": p.NewName}},
 	}
 	return map[string]any{"changes": changes}, nil
+}
+
+// inRoot reports whether path is in the module at root: a kit's file in
+// the module cache isn't the app's to edit.
+func inRoot(root, path string) bool {
+	r, err := filepath.Rel(root, path)
+	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
