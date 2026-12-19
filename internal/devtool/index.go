@@ -41,6 +41,7 @@ type propInfo struct {
 	Line, Col         int
 	File              string       // where it is declared, when not the component's file
 	Options           []optionInfo // the values its type's Values method lists
+	Of                string       // a slot prop's of:"Rows": an element of that prop
 }
 
 // index reads every component struct in the module at root.

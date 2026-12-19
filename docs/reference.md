@@ -704,6 +704,21 @@ func (t *Table) CellOf(row Order, i int) Cell { return Cell{Row: row, Index: i} 
   renames one, and `v-slot="cell"` takes the value whole. A prop the slot
   doesn't pass (`{ rows }`) and a field its type lacks (`row.Totl`) are
   errors when the templates load.
+- A prop tagged `of:"Rows"` is an element of the component's `Rows`, as
+  Vue's generic components type a slot from a prop: in the caller,
+  `row` has the type of what it passes as `:rows`, though the field is
+  `any`. So a component that takes any rows (a data table) gets its
+  callers' reads checked, `row.Nmae` failing at startup with "did you
+  mean Name?", and `live lsp` completes `row.`, hovers it and goes to the
+  field. `of` names a slice field of the component; the check needs the
+  caller's `:rows` to be a field path (`Rows`, `Report.Rows`).
+
+  ```go
+  type Cell struct {
+  	Row   any `live:"row" of:"Rows"`
+  	Index int `live:"index"`
+  }
+  ```
 - A `T` without tagged fields is one prop, named by the `Slot` field's
   tag (``Note live.Slot[Order] `live:"order"` `` takes
   `v-slot="{ order }"`), or taken whole with `v-slot="o"`.

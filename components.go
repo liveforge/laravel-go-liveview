@@ -58,6 +58,7 @@ type componentFile struct {
 // and @event attributes, and parses the result.
 func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.Template, map[string][]handlerUse, []*componentScript, map[string]error, error) {
 	handlers := map[string][]handlerUse{}
+	typed := map[string][]slotCheck{} // typed slot props' reads, by file key
 	// A page that doesn't load and imports nothing is kept out, with its
 	// error: the folder may hold another package's views. Using it as a
 	// page (Engine.Page) reports it.
@@ -381,6 +382,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			key = path.Base(f.name) // a page's, by its template name
 		}
 		handlers[key] = c.handlers
+		typed[key] = c.typed
 		if f.script.hasScript() && f.tag != "" {
 			uses := handlers[key]
 			if err := f.script.check(files2[f.tag].ct, &uses); err != nil {
@@ -461,9 +463,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		dnames[n] = true
 	}
 	passDefer(t, dnames)
+	slotChecks.Store(t, typed)
 	for _, f := range files {
 		if f.tag == "" || files2[f.tag] == nil || files2[f.tag].ct.base != nil {
 			continue
+		}
+		if err := fieldProblem(checkSlotTypes(t, f.name, reflect.PointerTo(files2[f.tag].ct.typ)), fo.dev); err != nil {
+			return nil, nil, nil, nil, err
 		}
 		name := "x-" + f.tag
 		if files2[f.tag].ct.live {
@@ -731,6 +737,12 @@ type compiler struct {
 	blocks   []string // open {{range}}/{{if}}/… at this point of the file
 	inSlot   int      // >0 while compiling slot contents
 	islands  map[string]*islandFile
+	// callExprs are the :props of the component tag whose slots are
+	// being compiled, by name: what a typed slot prop (of:"Rows") is
+	// the elements of. typed are those props' reads, checked once the
+	// owner's type is known (checkSlotTypes).
+	callExprs map[string]string
+	typed     []slotCheck
 	// route and csrf: the set has the functions route and csrfToken,
 	// which an lv-action form uses.
 	route, csrf bool
@@ -1024,6 +1036,14 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		return "", fmt.Errorf("%s:%d: <%s>: no component %q%s", c.file, ln, tag.name, name, hint)
 	}
 	ct := cf.ct
+	prevExprs := c.callExprs
+	c.callExprs = map[string]string{}
+	defer func() { c.callExprs = prevExprs }()
+	for _, a := range tag.attrs {
+		if strings.HasPrefix(a.name, ":") {
+			c.callExprs[strings.TrimPrefix(a.name, ":")] = strings.TrimSpace(a.value)
+		}
+	}
 	// The variables its slots read from around the tag ({{range $r := …}}
 	// <Card>{{$r.Name}}</Card>), which the call hands them.
 	vars := freeVars(children, len(ct.argSlots) > 0)
@@ -1376,7 +1396,7 @@ func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as 
 			vars = append(vars, v)
 		}
 	}
-	binding, err := c.slotBinding(slot, as, &name, vslot, hasAs, body)
+	binding, typed, err := c.slotBinding(slot, as, &name, vslot, hasAs, body)
 	if err != nil {
 		return "", fmt.Errorf("%s:%d: <%s>: %v", c.file, ln, st.name, err)
 	}
@@ -1389,6 +1409,10 @@ func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as 
 	c.n++
 	tmpl := fmt.Sprintf("slot:%s:%d", c.file, c.n)
 	fmt.Fprintf(&c.slots, "{{define %q}}{{%s := slotArg $}}%s%s{{range slotDot $}}%s{{end}}{{end}}", tmpl, name, binding, slotPrelude(vars), compiled)
+	for _, v := range typed {
+		v.tmpl, v.file, v.line, v.tag = tmpl, c.file, ln, st.name
+		c.typed = append(c.typed, v)
+	}
 	return "(lvSlotEntry " + strconv.Quote(tmpl) + " " + strings.Join(kv, " ") + ")", nil
 }
 
@@ -1396,30 +1420,47 @@ func (c *compiler) argSlotEntry(file string, ct *componentType, slot string, as 
 // variables its v-slot takes from the value named *name, and the checks
 // of what the content reads of them. as on a slot that names its props
 // (deprecated) takes the first.
-func (c *compiler) slotBinding(slot string, as *argSlot, name *string, vslot string, hasAs bool, body string) (string, error) {
+func (c *compiler) slotBinding(slot string, as *argSlot, name *string, vslot string, hasAs bool, body string) (string, []slotCheck, error) {
 	var b strings.Builder
+	var typed []slotCheck
+	// typedRead notes that the content reads v (with path into it) as a
+	// prop of:"Rows": an element of what the caller passes as :rows.
+	typedRead := func(p *slotProp, v string, path ...string) {
+		if p.of == "" {
+			return
+		}
+		if expr, ok := c.callExprs[kebab(p.of)]; ok {
+			typed = append(typed, slotCheck{v: v, path: path, expr: expr, prop: p.name})
+		}
+	}
 	bind := func(p *slotProp, v string) error {
 		if p.field == "" {
 			fmt.Fprintf(&b, "{{%s := %s}}", v, *name)
 		} else {
 			fmt.Fprintf(&b, "{{%s := %s.%s}}", v, *name, p.field)
 		}
+		typedRead(p, v)
 		return checkSlotReads(p.typ, v, body)
 	}
 	switch {
 	case vslot != "" && hasAs:
-		return "", fmt.Errorf("as and v-slot both name the slot's value; keep v-slot")
+		return "", nil, fmt.Errorf("as and v-slot both name the slot's value; keep v-slot")
 	case vslot != "":
 		whole, binds, err := parseVSlot(vslot)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if whole != "" {
 			*name = "$" + whole
-			return "", checkSlotReads(as.elem, *name, body)
+			for i := range as.props {
+				if p := &as.props[i]; p.field != "" {
+					typedRead(p, *name, p.field)
+				}
+			}
+			return "", typed, checkSlotReads(as.elem, *name, body)
 		}
 		if len(as.props) == 0 {
-			return "", fmt.Errorf("the %s slot names no props: take its value whole, as v-slot=\"value\", or name them with live tags on %s's fields", slot, as.elem)
+			return "", nil, fmt.Errorf("the %s slot names no props: take its value whole, as v-slot=\"value\", or name them with live tags on %s's fields", slot, as.elem)
 		}
 		var names []string
 		for _, p := range as.props {
@@ -1428,13 +1469,13 @@ func (c *compiler) slotBinding(slot string, as *argSlot, name *string, vslot str
 		for _, bd := range binds {
 			p := as.prop(bd.prop)
 			if p == nil {
-				return "", fmt.Errorf("v-slot: the %s slot has no prop %s%s; it has %s", slot, bd.prop, didYouMean(bd.prop, names), strings.Join(names, ", "))
+				return "", nil, fmt.Errorf("v-slot: the %s slot has no prop %s%s; it has %s", slot, bd.prop, didYouMean(bd.prop, names), strings.Join(names, ", "))
 			}
 			if err := bind(p, "$"+bd.name); err != nil {
-				return "", err
+				return "", nil, err
 			}
 		}
-		return b.String(), nil
+		return b.String(), typed, nil
 	case hasAs && len(as.props) > 0 && as.props[0].field != "":
 		v := *name
 		*name = "$it"
@@ -1442,9 +1483,9 @@ func (c *compiler) slotBinding(slot string, as *argSlot, name *string, vslot str
 			*name = "$lvSlotValue"
 		}
 		err := bind(&as.props[0], v)
-		return b.String(), err
+		return b.String(), typed, err
 	}
-	return "", checkSlotReads(as.elem, *name, body)
+	return "", nil, checkSlotReads(as.elem, *name, body)
 }
 
 func (c *compiler) define(body string, vars []string) string {

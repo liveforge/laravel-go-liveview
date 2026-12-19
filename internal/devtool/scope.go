@@ -250,6 +250,16 @@ type forRegion struct {
 	valAt          int // the :for value's start
 	exprAt, exprTo int // what it ranges over, read outside the loop
 	b              binding
+	// slot is set for a slot tag's v-slot instead: its typed props,
+	// each an element of the caller's expression (of:"Rows").
+	slot []slotVar
+}
+
+// slotVar is a v-slot variable that is an element of expr.
+type slotVar struct {
+	name string
+	at   int
+	expr string
 }
 
 // forLoopRe is a :for value that is a loop; another is the bound for

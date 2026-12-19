@@ -1,15 +1,19 @@
 package live
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // ScopedCell is what a ScopedTable's column passes its content, as
 // Vue's <slot :row :index :last> (#137).
 type ScopedCell struct {
-	Row   any  `live:"row"`
+	Row   any  `live:"row" of:"Rows"` // an element of the table's :rows
 	Index int  `live:"index"`
 	Last  bool `live:"last"`
 }
@@ -144,3 +148,73 @@ func TestParseVSlot(t *testing.T) {
 		}
 	}
 }
+
+// A prop of:"Rows" is typed from what the caller passes as :rows: what
+// the content reads of it is checked when the owner's type is known
+// (#137).
+func TestTypedSlotProps(t *testing.T) {
+	load := func(src string) (*Engine, error) {
+		t.Helper()
+		fsys := fstest.MapFS{
+			"components/scoped_table.html": {Data: []byte(scopedFiles["components/scoped_table.html"])},
+			"scoped.html": {Data: []byte(`<script setup>import ScopedTable from "./components/scoped_table"</script>
+<ScopedTable :rows="Rows">` + src + `</ScopedTable>`)},
+		}
+		return New(Config{Templates: fsys, Dev: true})
+	}
+	for src, want := range map[string]string{
+		`<slot:col v-slot="{ row }">{{ row.Nmae }}</slot:col>`:              `scoped.html:2: <x-slot:col>: row.Nmae: row is a live.Order, an element of Rows: Order has no field or method Nmae`,
+		`<slot:col v-slot="{ row: o }">{{ o.Totl }}</slot:col>`:             `o.Totl: row is a live.Order, an element of Rows: Order has no field or method Totl (did you mean Total?)`,
+		`<slot:col v-slot="cell">{{ cell.Row.Totl }}</slot:col>`:            `cell.Row.Totl: row is a live.Order`,
+		`<slot:col as="o">{{ o.Totl }}</slot:col>`:                          `o.Totl: row is a live.Order`,
+		`<slot:col v-slot="{ row }">{{ row.Total }}{{ row.ID }}</slot:col>`: ``,
+		`<slot:col v-slot="{ index }">{{ index }}</slot:col>`:               ``,
+	} {
+		e, err := load(src)
+		if err == nil {
+			err = e.checkHandlers(&scopedPage{})
+		}
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%s: %v", src, err)
+		case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
+			t.Errorf("%s: want %q, got %v", src, want, err)
+		}
+	}
+
+	// In a component's own template, checked when templates load (Dev
+	// logs it and shows it on the page).
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	New(Config{Dev: true, Templates: fstest.MapFS{
+		"components/scoped_table.html": {Data: []byte(scopedFiles["components/scoped_table.html"])},
+		"components/order_list.html": {Data: []byte(`<script setup>import ScopedTable from "./scoped_table"</script>
+<div><ScopedTable :rows="Orders"><slot:col v-slot="{ row }">{{ row.Nmae }}</slot:col></ScopedTable></div>`)},
+	}})
+	if !strings.Contains(buf.String(), "row.Nmae: row is a live.Order, an element of Orders") {
+		t.Errorf("in a component: %s", buf.String())
+	}
+
+	// of names a slice of the component.
+	type badCell struct {
+		Row any `live:"row" of:"Rws"`
+	}
+	type badCol struct{ Cell Slot[badCell] }
+	type BadTable struct {
+		Component
+		Rows []Order
+		Cols []badCol
+	}
+	if _, err := describe(reflect.TypeFor[BadTable]()); err == nil || !strings.Contains(err.Error(), `the col slot's prop row is of:"Rws", which must name a slice field of BadTable`) {
+		t.Errorf("bad of: %v", err)
+	}
+}
+
+type OrderList struct {
+	Component
+	Orders []Order
+}
+
+var _ = Register[OrderList]()

@@ -217,6 +217,15 @@ func describe(t reflect.Type) (*componentType, error) {
 					return nil, fmt.Errorf("live: %s.%s: its rows' field %s would be the attribute :%s, which is a directive (:if, :else-if, :else); rename it", t.Name(), f.Name, pascal(k), k)
 				}
 			}
+			for _, p := range as.props {
+				if p.of == "" {
+					continue
+				}
+				of, ok := t.FieldByName(p.of)
+				if k := of.Type; !ok || !of.IsExported() || k.Kind() != reflect.Slice && k.Kind() != reflect.Array {
+					return nil, fmt.Errorf("live: %s.%s: the %s slot's prop %s is of:%q, which must name a slice field of %s (as Rows []Order)", t.Name(), f.Name, sname, p.name, p.of, t.Name())
+				}
+			}
 			ct.argSlots[sname] = as
 			if !as.repeated {
 				continue
