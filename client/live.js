@@ -2225,11 +2225,11 @@
         case "remove_class": el.classList.remove(cmd.arg); break;
         case "toggle_class": el.classList.toggle(cmd.arg); break;
         case "text": el.textContent = cmd.arg; break;
-        case "set_attr": el.setAttribute(cmd.arg[0], cmd.arg[1]); break;
+        case "set_attr": setBound(el, String(cmd.arg[0]), cmd.arg[1] == null ? "" : String(cmd.arg[1])); break;
         case "remove_attr": el.removeAttribute(cmd.arg); break;
         case "toggle_attr": el.toggleAttribute(cmd.arg); break;
         case "dispatch": el.dispatchEvent(new CustomEvent(cmd.arg, { bubbles: true })); break;
-        case "navigate": location.assign(cmd.arg); return;
+        case "navigate": { const u = followable(cmd.arg); if (u) location.assign(u.href); return; }
         case "patch": go(cmd.arg, {}); return;
         case "visit": go(cmd.arg, { visit: true }); return;
       }
@@ -2294,8 +2294,23 @@
 
   // go moves to url: a patch when the first live root's page has its
   // path, else a visit.
+  // followable is url resolved, when it is an address to go to: http(s),
+  // mailto or tel, never javascript: or data:, whoever sent it.
+  function followable(url) {
+    let u;
+    try {
+      u = new URL(String(url), location.href);
+    } catch (e) {
+      return null;
+    }
+    if (/^(?:https?|mailto|tel):$/.test(u.protocol)) return u;
+    console.warn("live: refused to go to " + u.protocol + " address");
+    return null;
+  }
+
   function go(url, how) {
-    const u = new URL(url, location.href);
+    const u = followable(url);
+    if (!u) return;
     if (u.origin !== location.origin) return location.assign(u.href);
     const root = roots.find((r) => r.isConnected);
     const from = new URL(here);

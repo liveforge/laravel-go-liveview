@@ -134,6 +134,22 @@ type Command struct {
 	Arg    any    `json:"arg,omitempty"`
 }
 
+// navOps are the commands whose Arg is an address the browser goes to.
+var navOps = map[string]bool{"navigate": true, "visit": true, "patch": true, "url": true}
+
+// MarshalJSON sends c, but never an address with a scheme that runs
+// script (javascript:, data:, …): a navigation there, which may carry
+// a user's value, goes nowhere. Every command reaches the browser
+// through here, whoever built it.
+func (c Command) MarshalJSON() ([]byte, error) {
+	type plain Command
+	if u, ok := c.Arg.(string); ok && navOps[c.Op] && !safeURL(u) {
+		log.Printf("live: refused to send the browser to %q: only relative, http(s), mailto and tel addresses are followed", u)
+		c = Command{Op: "noop"}
+	}
+	return json.Marshal(plain(c))
+}
+
 // Patch is the answer to an event: the render trees that changed, as
 // changes to the trees the browser holds.
 type Patch struct {
