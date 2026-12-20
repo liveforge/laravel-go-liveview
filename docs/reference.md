@@ -1173,6 +1173,21 @@ A page's `<script setup>` may hold browser state and functions, as Vue's: the pa
 - **Lowercase names are the browser's**, exported names Go's. `@click="add"` runs the script's function in the browser; `@click="Save"` is a live event, as always. Inside a function, `Save(…)` calls the page's Go handler and resolves to `null`, or to `{ error, errors }` when it failed; `Rows` reads a page field (sent with the page and each patch).
 - **What the template reads changes at once** when the browser can work it out from the script's values alone: text (`{{ title }}`), a bound attribute (`:title`, `:href`), `:class="{ on: open }"`, an `:if`/`:else` chain (kept in the page and shown or hidden, as Vue's `v-show`) and `v-model`. Anything else that reads a ref (a component's prop, a `:for`, `len(items)`) is drawn by the server from its **mirror**: each ref is kept in the session, the browser sending what changed, so a redraw never sets a ref back.
 - **The first paint** is the server's: a ref starts as a literal (`false`, `0`, `""`, `null`, `[]`, `{…}`), and a computed the template reads is an expression (`computed(() => …)`, without `?.`, `??` or arrow functions inside). Function bodies are any JavaScript.
+- **A function the template calls without `(…)` gets `ctx`**: `ctx.event`, `ctx.el` (the element with the handler), `ctx.form` (its form), `ctx.fields` (the form's fields, `{ Product: "Lamp" }`) and `ctx.value` (a field's value). With `(…)` it gets the arguments, as written.
+- **Forms**: `@submit="Save"` sends the form's fields to Go, as always; `@submit="save"` calls the script's function (the page doesn't reload). Inside it, `await Save(ctx)` sends what `@submit="Save"` would: the fields bind to the handler's struct, the form is busy meanwhile, and the errors land on its fields and in the result. `Save(ctx.form)`, `Save(new FormData(…))` and `Save(event)` send a form's fields too.
+
+  ```html
+  <form @submit="place"><input name="Product"><button>Place order</button></form>
+  ```
+
+  ```js
+  async function place(ctx) {
+    if (!ctx.fields.Product.trim()) return              // checked in the browser first
+    if (!(await Place(ctx))) open.value = false         // closed once the order is placed
+  }
+  ```
+
+  `ctx` is the browser's, as any event is: the handler checks what it gets.
 - **A ref for a component's `live.State` prop** (`<Dialog :open="open">`) is shared: the component's `set("open", false)` writes the ref.
 - **Go reads and sets refs**: `live.Ref[bool](ctx, "open")` is the browser's last value, `live.SetRef(ctx, "open", false)` sets it and the browser's ref follows with the reply.
 - **Moving state to Go**: give the page a field (`Open live.State[bool]`), drop the ref and write `Open` in the template; a ref that a field of the page now holds fails at startup, saying so.

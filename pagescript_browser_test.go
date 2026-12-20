@@ -29,6 +29,15 @@ func (p *browserPage) Save(ctx context.Context, n int) error {
 	return nil
 }
 
+// Place takes a form's fields from a script's await Place(e).
+func (p *browserPage) Place(ctx context.Context, f struct{ Product string }) error {
+	if f.Product == "" {
+		return &InvalidError{Fields: map[string][]string{"Product": {"Name a product."}}}
+	}
+	p.Notice = "placed " + f.Product
+	return nil
+}
+
 type BrowserDialog struct {
 	Component
 	Open     State[bool] `live:",show"`
@@ -75,6 +84,12 @@ func TestPageScriptInABrowser(t *testing.T) {
   const title = computed(() => open.value ? "Close" : "Open")
   function add() { items.value.push(count.value) }
   async function save() { const err = await Save(count.value); window.__saveErr = err }
+  async function place(ctx) {
+    window.__ctx = ctx.event.type + ":" + ctx.form.id + ":" + ctx.el.id + ":" + JSON.stringify(ctx.fields)
+    const r = await Place(ctx)
+    window.__placed = r ? Object.keys(r.errors).join(",") : "ok"
+  }
+  function typed(ctx) { window.__typed = ctx.value + ":" + ctx.form.id }
 </script>
 <main>
   <p id="t">{{ title }}|{{ count + 1 }}|{{ Notice }}|{{ Saved }}</p>
@@ -91,6 +106,7 @@ func TestPageScriptInABrowser(t *testing.T) {
   <button id="openDlg" @click="dlg = true">open</button>
   <b id="dlgState">{{ dlg }}</b>
   <BrowserDialog :open="dlg">inside</BrowserDialog>
+  <form id="order" @submit="place"><input id="product" name="Product" @input="typed"><button>place</button></form>
 </main>
 <script inline>
 (async () => {
@@ -124,6 +140,16 @@ func TestPageScriptInABrowser(t *testing.T) {
   q(".dlg .close") && q(".dlg .close").click();
   await sleep(800);
   out.push("dialog-closed:" + !!q(".dlg") + ":" + q("#dlgState").textContent);
+  q("#order").requestSubmit();
+  await sleep(800);
+  out.push("place-empty:" + window.__placed + ":" + q("#product").getAttribute("aria-invalid"));
+  q("#product").value = "Lamp";
+  q("#product").dispatchEvent(new Event("input", { bubbles: true }));
+  out.push("ctx-input:" + window.__typed);
+  q("#order").requestSubmit();
+  await sleep(800);
+  out.push("ctx-submit:" + window.__ctx);
+  out.push("placed:" + window.__placed + ":" + q("#t").textContent + ":" + q("#product").getAttribute("aria-invalid"));
   const pre = document.createElement("pre");
   pre.id = "result";
   pre.textContent = out.join("\n");
@@ -162,8 +188,12 @@ func TestPageScriptInABrowser(t *testing.T) {
 		"saved:Close|101|saved while open|3:err=null", // Save read open, set count
 		"list:3", // :for over a ref
 		"dialog-before:false:false",
-		"dialog-open:true:true",     // a ref for a show State
-		"dialog-closed:false:false", // the component's set wrote the ref
+		"dialog-open:true:true",                            // a ref for a show State
+		"dialog-closed:false:false",                        // the component's set wrote the ref
+		"place-empty:Product:true",                         // @submit="place" → await Place(ctx): the form's fields, its errors on the inputs
+		"ctx-input:Lamp:order",                             // ctx.value, ctx.form
+		`ctx-submit:submit:order:order:{"Product":"Lamp"}`, // ctx.event, ctx.el, ctx.fields
+		"placed:ok:Close|101|placed Lamp|3:null",           // and a valid one runs
 	}, "\n")
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
