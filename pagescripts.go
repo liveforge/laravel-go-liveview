@@ -1023,6 +1023,22 @@ func (s *Session) setRefServer(name string, v any) {
 	s.refsOut[name] = v
 }
 
+// refStates writes into the page's refs each State given a ref
+// (<Dialog :open="open">) whose value Go changed during an event: the
+// component's own Open.Set(false) closes it in the page, and the
+// browser's ref follows; s.mu is held.
+func (s *Session) refStates(before map[any]uint64) {
+	for c, ref := range s.states {
+		name, ok := strings.CutPrefix(ref.ownedBy().field, refField)
+		if !ok || ref.version() == before[c] {
+			continue
+		}
+		if v, ok := ref.(stateValuer); ok {
+			s.setRefServer(name, v.stateValue())
+		}
+	}
+}
+
 // takeRefsOut is the refs the server set since the last reply.
 func (s *Session) takeRefsOut() map[string]any {
 	s.refsMu.Lock()
@@ -1070,6 +1086,43 @@ func SetRef(ctx context.Context, name string, v any) {
 		s.setRefServer(name, v)
 	}
 }
+
+// hasPageScript says a template's <script setup> is a page's browser
+// script: it declares a ref or computed, or a function a lowercase
+// @event of the template calls. A setup of imports, or of a component's
+// code (el, props), is not.
+func hasPageScript(src string) bool {
+	m := reSetupTag.FindStringIndex(src)
+	if m == nil {
+		return false
+	}
+	end := strings.Index(strings.ToLower(src[m[1]:]), "</script")
+	if end < 0 {
+		return false
+	}
+	code := reImportLine.ReplaceAllString(src[m[1]:m[1]+end], "")
+	sc, err := pagescript.Parse(code)
+	if err != nil {
+		return false
+	}
+	rest := src[:m[0]] + src[m[1]+end:]
+	for _, d := range sc.Decls {
+		switch d.Kind {
+		case pagescript.Ref, pagescript.Computed:
+			return true
+		case pagescript.Func:
+			if regexp.MustCompile(`@[\w.:-]+\s*=\s*["']\s*` + regexp.QuoteMeta(d.Name) + `\b`).MatchString(rest) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var (
+	reSetupTag   = regexp.MustCompile(`(?i)<script\b[^>]*\bsetup\b[^>]*>`)
+	reImportLine = regexp.MustCompile(`(?m)^\s*import\s.*$`)
+)
 
 // pageScriptOf reads a page's browser script; src is its template.
 func (cs *componentScript) pageScriptOf(file, src string) (*pageScript, error) {

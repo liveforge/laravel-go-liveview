@@ -167,3 +167,101 @@ func TestConfirmAndComponent(t *testing.T) {
 		t.Fatal("the page's state")
 	}
 }
+
+type scriptOrders struct{ Closed bool }
+
+func (p *scriptOrders) Template() string { return "script_orders" }
+
+// Close closes the panel from Go.
+func (p *scriptOrders) Close(ctx context.Context) error {
+	p.Closed = live.Ref[bool](ctx, "open")
+	live.SetRef(ctx, "open", false)
+	return nil
+}
+
+// A page script in a test: SetRef stands for the browser's code, the
+// server draws from its mirror, live.SetRef comes back to Ref, and a
+// browser handler fails saying what to do.
+func TestPageScriptRefs(t *testing.T) {
+	e, err := live.New(live.Config{Templates: fstest.MapFS{"script_orders.html": {Data: []byte(`<script setup>
+  const open = ref(false)
+  const items = ref([])
+</script>
+<main><p id="n">{{ len(items) }}</p><button id="t" @click="open = !open">t</button><button id="c" @click="Close">c</button></main>`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", e.Page(func() any { return &scriptOrders{} }))
+	mux.Handle("/_live/", e.Runtime())
+
+	page := livetest.New(t, mux).Visit("/")
+	if page.Ref("open") != false {
+		t.Errorf("first value: %v", page.Ref("open"))
+	}
+	if got := page.SetRef("items", []any{"lamp", "mug"}).Find("#n").Text(); got != "2" {
+		t.Errorf("the mirror isn't drawn: %q", got)
+	}
+	page.SetRef("open", true).Find("#c").Click()
+	if !livetest.State[*scriptOrders](page).Closed || page.Ref("open") != false {
+		t.Errorf("Close: read %v, ref now %v", livetest.State[*scriptOrders](page).Closed, page.Ref("open"))
+	}
+
+	ft := &fakeT{TB: t}
+	func() {
+		defer func() { recover() }()
+		livetest.New(ft, mux).Visit("/").Find("#t").Click()
+	}()
+	if len(ft.msgs) == 0 || !strings.Contains(ft.msgs[0], "runs in the browser") || !strings.Contains(ft.msgs[0], "SetRef") {
+		t.Errorf("a browser handler: %v", ft.msgs)
+	}
+}
+
+type ScriptPanel struct {
+	live.LiveComponent
+	Open     live.State[bool] `live:",show"`
+	Children live.Node
+}
+
+// Done closes the panel from its own Go code.
+func (p *ScriptPanel) Done(ctx context.Context) error {
+	p.Open.Set(false)
+	return nil
+}
+
+var _ = live.Register[ScriptPanel]()
+
+type panelPage struct{}
+
+func (p *panelPage) Template() string { return "panel_page" }
+
+// A component's State given a ref, changed by the component's own Go
+// code, writes the ref: the panel doesn't open again from the mirror.
+func TestPageScriptRefState(t *testing.T) {
+	e, err := live.New(live.Config{Templates: fstest.MapFS{
+		"components/script_panel.html": {Data: []byte(`<section class="panel"><button id="done" @click="Done">done</button>{{ .Children }}</section>`)},
+		"panel_page.html": {Data: []byte(`<script setup>
+  import ScriptPanel from "./components/script_panel"
+  const open = ref(false)
+</script>
+<main><ScriptPanel :open="open">inside</ScriptPanel></main>`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", e.Page(func() any { return &panelPage{} }))
+	mux.Handle("/_live/", e.Runtime())
+	page := livetest.New(t, mux).Visit("/")
+	if page.Count(".panel") != 0 {
+		t.Fatal("drawn while closed")
+	}
+	page = page.SetRef("open", true)
+	if page.Count(".panel") != 1 {
+		t.Fatal("the ref didn't open it")
+	}
+	page = page.Find("#done").Click()
+	if page.Count(".panel") != 0 || page.Ref("open") != false {
+		t.Errorf("Done: panels %d, ref %v", page.Count(".panel"), page.Ref("open"))
+	}
+}

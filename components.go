@@ -197,6 +197,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		tags = append(tags, tag)
 	}
 	sort.Strings(tags)
+	pageOnly := map[string]reflect.Type{} // co-located pages with a browser script, by file
 	for _, tag := range tags {
 		p := r.paths[tag]
 		src, err := fs.ReadFile(fsys, p)
@@ -205,6 +206,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		if fo.dev {
 			warnPadded(p, string(src))
+		}
+		if copies[p] && hasPageScript(string(src)) {
+			// A co-located page whose setup is a browser script (refs,
+			// functions its template calls) is a page only: its script
+			// is read when it is parsed as one.
+			pageOnly[p] = comps[tag].typ
+			continue
 		}
 		text, script, names, err := extractScripts(p, tag, string(src), r)
 		if err != nil {
@@ -362,6 +370,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		// against the component's struct.
 		if f.copy && root == nil {
 			root = translated[f.name]
+			if pt := pageOnly[f.name]; pt != nil {
+				root = pt
+			}
 		}
 		if translated[f.name] == nil || f.copy {
 			src, err = translateTemplate(f.name, src, root, goFuncs, f.script.importedHelpers(), fo.dev)

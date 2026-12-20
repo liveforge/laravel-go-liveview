@@ -74,3 +74,21 @@ func TestColocatedPageMustBeAComponent(t *testing.T) {
 	}()
 	e.Page(func() any { return &loose{} })
 }
+
+// A page beside its Go files whose setup is a browser script is read as
+// a page: its refs and functions work, a component tag's browser
+// handler included (#147).
+func TestColocatedPageScript(t *testing.T) {
+	for _, dev := range []bool{false, true} {
+		e, err := live.New(live.Config{Dev: dev})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := get(t, e, func() any { return &pages.Basket{} })
+		for _, want := range []string{`data-lv-page="page:basket"`, `<p class="empty" lv-click="$h:`, `lv-submit="$s:place"`, `class="state"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("dev=%v: basket lacks %q:\n%s", dev, want, body)
+			}
+		}
+	}
+}

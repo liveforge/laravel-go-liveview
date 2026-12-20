@@ -31,6 +31,17 @@ type Report struct {
 	Wide    bool
 }
 
+// Basket is a live page whose setup is a browser script (#147).
+type Basket struct {
+	live.LiveComponent
+	Items []string
+}
+
+func (b *Basket) Place(ctx context.Context, f struct{ Item string }) error {
+	b.Items = append(b.Items, f.Item)
+	return nil
+}
+
 //go:embed *.html
 var files embed.FS
 
@@ -38,5 +49,6 @@ var (
 	_ = live.Register[Dashboard]()
 	_ = live.Register[About]()
 	_ = live.Register[Report]()
+	_ = live.Register[Basket]()
 	_ = live.Files(files)
 )

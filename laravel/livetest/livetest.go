@@ -105,6 +105,22 @@ func (p *Page) Set(field string, value any) *Page {
 	return p.wrap(p.p.Set(field, value))
 }
 
+// SetRef sets a ref of the page's script as the browser does when its
+// code changes it: the server's mirror takes it and draws what reads it.
+// A browser handler (@click="open = true") can't run in a test; set what
+// it sets instead.
+func (p *Page) SetRef(name string, value any) *Page {
+	p.t.Helper()
+	return p.wrap(p.p.SetRef(name, value))
+}
+
+// Ref is a ref of the page's script as the browser holds it: its first
+// value, then what SetRef and live.SetRef set. JSON numbers are float64.
+func (p *Page) Ref(name string) any {
+	p.t.Helper()
+	return p.p.Ref(name)
+}
+
 // Upload sends files to a live.Upload field, as bind:file does when the
 // user picks them: webtest.FakeImage("", "me.png", 10, 10).
 func (p *Page) Upload(field string, files ...webtest.File) *Page {
