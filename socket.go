@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -48,7 +49,8 @@ type serverMsg struct {
 	// Why names the check a "reload" failed: "unknown" (no such session:
 	// never made, swept, or another server's), "expired" (past
 	// SessionTTL), "owner" (Config.Owner names someone else now, such as
-	// after a login or a new session cookie) or "taken" (a websocket holds
+	// after a login or a new session cookie, or Config.OwnerValid says the
+	// owner of an open websocket is gone) or "taken" (a websocket holds
 	// it).
 	Why string `json:"why,omitempty"`
 	Patch
@@ -176,13 +178,52 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A dropped socket can join the session again within SessionTTL,
-	// from the same owner.
+	// from the same owner; a socket whose owner is gone ends it.
+	owner := e.owner(r)
+	var revoked atomic.Bool
 	s.connection(1)
 	defer func() {
 		s.connection(-1)
 		e.sockets.Delete(s.id)
-		e.pending.Store(s.id, &pendingSession{s: s, owner: e.owner(r), expires: time.Now().Add(e.cfg.SessionTTL)})
+		if revoked.Load() {
+			e.release(s)
+			return
+		}
+		e.pending.Store(s.id, &pendingSession{s: s, owner: owner, expires: time.Now().Add(e.cfg.SessionTTL)})
 	}()
+	// ownerGone asks Config.OwnerValid about the socket's owner; when it
+	// is gone, the browser reloads and the socket closes.
+	ownerGone := func(ref int) bool {
+		if revoked.Load() {
+			return true
+		}
+		if e.ownerValid(r, owner) {
+			return false
+		}
+		if !revoked.CompareAndSwap(false, true) {
+			return true
+		}
+		_ = wsjson.Write(ctx, c, serverMsg{T: "reload", Ref: ref, Why: "owner"})
+		c.Close(websocket.StatusPolicyViolation, "owner")
+		return true
+	}
+	if e.cfg.OwnerValid != nil {
+		every := ownerCheckEvery
+		go func() {
+			t := time.NewTicker(every)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					if ownerGone(0) {
+						return
+					}
+				}
+			}
+		}()
+	}
 	if err := wsjson.Write(ctx, c, serverMsg{T: "render", Ref: join.Ref, Patch: s.RenderContext(ctx)}); err != nil {
 		return
 	}
@@ -214,6 +255,9 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 	for {
 		var m clientMsg
 		if err := wsjson.Read(ctx, c, &m); err != nil {
+			return
+		}
+		if (m.T == "resync" || m.T == "event" || m.T == "patch") && ownerGone(m.Ref) {
 			return
 		}
 		if ok, flood := s.allow(); flood {

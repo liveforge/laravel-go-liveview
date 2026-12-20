@@ -65,6 +65,13 @@ func (e *Engine) borrow(id string, r *http.Request) *Session {
 	}
 }
 
+// revoke ends pending session id, s, whose owner is gone.
+func (e *Engine) revoke(id string, s *Session) {
+	if v, ok := e.pending.Load(id); ok && v.(*pendingSession).s == s && e.pending.CompareAndDelete(id, v) {
+		e.release(s)
+	}
+}
+
 // reload tells the browser that session id is gone for r, naming the
 // check that failed.
 func (e *Engine) reload(id string, r *http.Request, ref int) serverMsg {
@@ -253,6 +260,7 @@ func (e *Engine) serveEvents(w http.ResponseWriter, r *http.Request) {
 	fl.Flush()
 	s.connection(1)
 	defer s.connection(-1)
+	owner, checked := e.owner(r), time.Now()
 	beat := time.NewTicker(15 * time.Second)
 	defer beat.Stop()
 	for {
@@ -265,6 +273,15 @@ func (e *Engine) serveEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-s.outSig:
 		case <-beat.C:
+			if e.cfg.OwnerValid != nil && time.Since(checked) >= ownerCheckEvery {
+				checked = time.Now()
+				if !e.ownerValid(r, owner) {
+					e.revoke(id, s)
+					writeEvent(w, serverMsg{T: "reload", Why: "owner"})
+					fl.Flush()
+					return
+				}
+			}
 			if e.borrow(id, r) == nil {
 				return // taken by a websocket, or expired
 			}

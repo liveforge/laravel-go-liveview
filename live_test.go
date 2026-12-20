@@ -304,7 +304,7 @@ func TestJoinTakesTheFirstRender(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.Page(Proto(&counter{Count: 3})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	id := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
-	s := e.borrow(id, httptest.NewRequest("GET", "/", nil))
+	s := e.borrow(id, sameBrowser(httptest.NewRequest("GET", "/", nil), rec))
 	s.mu.Lock()
 	first := s.first
 	s.mu.Unlock()
@@ -326,7 +326,7 @@ func TestJoinTakesTheFirstRender(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.Page(Proto(&counter{Count: 3})).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	id = regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(rec.Body.String())[1]
-	s = e.borrow(id, httptest.NewRequest("GET", "/", nil))
+	s = e.borrow(id, sameBrowser(httptest.NewRequest("GET", "/", nil), rec))
 	s.Event(context.Background(), "Noop", nil)
 	if join := s.Render(); join.Held {
 		t.Fatalf("join after an event took the first render: %+v", join)
