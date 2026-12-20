@@ -644,6 +644,11 @@ func hashValue(h *maphash.Hash, v reflect.Value, depth int, seen map[uintptr]boo
 		}
 		u64(sum)
 	case reflect.Struct:
+		// A State by its value: its cell also holds a version that every
+		// assignment moves and its owner, which a render doesn't show.
+		if isState(v.Type()) && v.CanInterface() {
+			return hashValue(h, reflect.ValueOf(v.Interface().(stateValuer).stateValue()), depth+1, seen)
+		}
 		for i := 0; i < v.NumField(); i++ {
 			if !hashValue(h, v.Field(i), depth+1, seen) {
 				return false
