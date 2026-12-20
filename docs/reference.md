@@ -122,6 +122,15 @@ func (p *Page) Save(ctx context.Context, f struct{ Title string }) error { … }
 - The data can name the handler: `@click="{{.Action}}"` or
   `@click="{{.Action}}(.ID)"`, for a menu built from a list. Such a name
   is checked when the event comes, not at load.
+- Any exported handler method can be called by a crafted message, even
+  one no template names. Set `Config.StrictHandlers` and the browser
+  reaches only the handlers a template, page script or component script
+  names, plus `Config.Handlers` (for hand-written JS, or names the data
+  gives). Without it, `Dev` logs the first call of a handler nothing
+  names.
+- A struct argument takes every exported field the message names except
+  one tagged `live:"-"` or `json:"-"`. Bind a form to a struct of only
+  the fields it may set, not to a model with `Admin` or `OwnerID`.
 
 To bind an input to a field in both directions, use `bind:`. The field
 needs the `live:"client"` tag, because it marks the field as writable
@@ -925,6 +934,9 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
 A `live.State[T]` is a value a page or component owns and others share,
 like a Vue ref. Passed as a prop, the component gets the same value, not
 a copy: what either sets, both see, and its owner draws again.
+
+The browser can set a `State`, as it can a `live:"client"` field, so its
+value is the visitor's input: never trust it for who may do what.
 
 ```go
 type Users struct {
@@ -1730,6 +1742,8 @@ Other editors can run `live lsp` as an HTML language server.
 | `Bus` | this process only | a `live.Bus` that carries `Publish` to the app's other servers (`livelaravel.RedisBus`) |
 | `Observer` | none | hears every event's handler, time and bytes, for metrics (see [Observability](#observability)) |
 | `Presign` | none | signs a storage URL for a `live.Upload` field tagged `upload:"direct"` (see [Uploads](#uploads)) |
+| `StrictHandlers` | false | the browser calls only handlers a template or script names, plus `Handlers` (see [Events](#events)) |
+| `Handlers` | none | handler names the browser may call under `StrictHandlers` that no template names |
 | `Middleware` | none | `func(live.HandlerFunc) live.HandlerFunc` wrappers around every event (see [Middleware](#middleware)) |
 
 ## Event options

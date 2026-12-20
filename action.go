@@ -45,6 +45,9 @@ func (s *Session) actionDone(ctx context.Context, target any, args map[string]an
 	}
 	s.setErrors(name, nil)
 	if then, _ := args["then"].(string); then != "" {
+		if err := s.e.browserMayCall(target, then); err != nil {
+			return nil, err
+		}
 		return nil, s.call(ctx, target, then, nil)
 	}
 	return nil, nil
