@@ -1,0 +1,35 @@
+<script setup>
+  import DatePicker from "github.com/liveforge/laravel-go-liveview/ui"
+</script>
+
+{{ $msg := .Message (error .Name .Bag) }}<div class="lu-field">
+  <label :if='Label != ""' class="lu-label" {{ if InputID != "" }}for="{{ InputID }}"{{ end }}>{{ Label }}<span :if="Required" class="lu-required" aria-hidden="true">*</span></label>
+  <div class="lu-input{{ Disabled ? " lu-input-disabled" : "" }}{{ if $msg }} lu-input-invalid{{ end }}">
+    <span :if='Prefix != ""' class="lu-input-affix">{{ Prefix }}</span>
+    <span :if='Start != ""' class="lu-input-addon lu-input-start">{{ Start }}</span>
+    <DatePicker :if="Picks" :mode="Mode" :id="InputID" :name="Name" :value="Value" :min="Min" :max="Max"
+      :placeholder="Placeholder" :required="Required" :disabled="Disabled" :read-only="ReadOnly"
+      :invalid='Message(error(Name, Bag)) != ""' :described-by="NoteID(Message(error(Name, Bag)))" />
+    <input
+      :else
+      attrs
+      type="{{ Type }}"
+      {{ if InputID != "" }}id="{{ InputID }}"{{ end }}
+      {{ if Name != "" }}name="{{ Name }}"{{ end }}
+      {{ if Value != "" }}value="{{ Value }}"{{ end }}
+      {{ if Placeholder != "" }}placeholder="{{ Placeholder }}"{{ end }}
+      {{ if Min != "" }}min="{{ Min }}"{{ end }}
+      {{ if Max != "" }}max="{{ Max }}"{{ end }}
+      {{ if Required }}required{{ end }}
+      {{ if Disabled }}disabled{{ end }}
+      {{ if ReadOnly }}readonly{{ end }}
+      {{ if $msg }}aria-invalid="true"{{ end }}
+      {{ if and (.Note $msg) .InputID }}aria-describedby="{{ InputID }}-note"{{ end }}
+    >
+    <span :if='End != ""' class="lu-input-addon lu-input-end">{{ End }}</span>
+    <span :if='Suffix != ""' class="lu-input-affix">{{ Suffix }}</span>
+  </div>
+  {{ with $note := .Note $msg }}
+    <p class="{{ if $msg }}lu-field-error{{ else }}lu-field-help{{ end }}" {{ if $.InputID }}id="{{ $.InputID }}-note"{{ end }} {{ if $msg }}role="alert"{{ end }}>{{ $note }}</p>
+  {{ end }}
+</div>

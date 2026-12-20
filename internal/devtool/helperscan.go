@@ -95,6 +95,7 @@ func wanted(names []string, name string) bool {
 // helperTarget is the Go package spec names from the template at file:
 // its import path and folder, or "" when it names none.
 func helperTarget(root, modPath, file, spec string) (string, string) {
+	spec = goSpec(spec)
 	var dir string
 	switch {
 	case strings.HasPrefix(spec, "@/"):

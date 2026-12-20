@@ -9,16 +9,16 @@ import (
 	"strings"
 )
 
-// kitPkg is a package of components in a module go.mod requires (a kit
-// such as liveui), as a template imports it.
+// kitPkg is a package of components in a module go.mod requires (the
+// library's ui, or another kit), as a template imports it.
 type kitPkg struct {
-	path  string // github.com/liveforge/liveui/components
+	path  string // github.com/liveforge/laravel-go-liveview/ui
 	dir   string
 	comps []*compInfo
 }
 
-// kitPackages are the component packages of the modules go.mod requires
-// directly that build on this library.
+// kitPackages are the library's ui package and the component packages
+// of the modules go.mod requires directly that build on the library.
 func (s *lsp) kitPackages() []kitPkg {
 	s.components()
 	if s.pkgs != nil {
@@ -34,6 +34,11 @@ func (s *lsp) kitPackages() []kitPkg {
 	out, _ := cmd.Output()
 	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		mod, dir, ok := strings.Cut(l, " ")
+		if ok && mod == modPath && dir != "" {
+			// Only its ui: its examples and tests hold components too.
+			s.pkgs = append(s.pkgs, modulePackages(uiPath, filepath.Join(dir, "ui"))...)
+			continue
+		}
 		if !ok || dir == "" || mod == modPath || strings.HasPrefix(mod, modPath+"/") || !strings.Contains(string(readOr(filepath.Join(dir, "go.mod"))), modPath) {
 			continue
 		}
@@ -112,16 +117,17 @@ func directRequires(root string) []string {
 func (s *lsp) packageItems(text string, from, off int, typed string) []map[string]any {
 	var items []map[string]any
 	for _, p := range s.kitPackages() {
-		if !strings.HasPrefix(p.path, typed) {
+		path := shortSpec(p.path)
+		if !strings.HasPrefix(path, typed) && !strings.HasPrefix(p.path, typed) {
 			continue
 		}
 		names := make([]string, len(p.comps))
 		for i, c := range p.comps {
 			names[i] = c.Name
 		}
-		items = append(items, map[string]any{"label": p.path, "kind": 9, "sortText": "3" + p.path,
+		items = append(items, map[string]any{"label": path, "kind": 9, "sortText": "3" + path,
 			"detail":   strings.Join(names, ", "),
-			"textEdit": map[string]any{"range": rng{offsetPos(text, from), offsetPos(text, off)}, "newText": p.path}})
+			"textEdit": map[string]any{"range": rng{offsetPos(text, from), offsetPos(text, off)}, "newText": path}})
 	}
 	return items
 }
@@ -153,7 +159,7 @@ func (s *lsp) importNameCompletion(uri, text string, from, off int) ([]map[strin
 	}
 	given := ""
 	if r := reImportRest.FindStringSubmatch(text[off:min(len(text), off+300)]); r != nil {
-		given = r[1]
+		given = goSpec(r[1])
 	}
 	taken := map[string]bool{}
 	for _, im := range importsOf(text) {
@@ -162,14 +168,14 @@ func (s *lsp) importNameCompletion(uri, text string, from, off int) ([]map[strin
 	r := rng{offsetPos(text, start), offsetPos(text, end)}
 	items := []map[string]any{}
 	add := func(c *compInfo, path, sort string) {
-		if taken[c.Name] || given != "" && given != path {
+		if taken[c.Name] || given != "" && given != goSpec(path) {
 			return
 		}
 		insert := c.Name
 		if given == "" {
-			insert += ` from "` + path + `"`
+			insert += ` from "` + shortSpec(path) + `"`
 		}
-		items = append(items, map[string]any{"label": c.Name, "kind": 7, "detail": path, "sortText": sort + c.Name,
+		items = append(items, map[string]any{"label": c.Name, "kind": 7, "detail": shortSpec(path), "sortText": sort + c.Name,
 			"documentation": c.Doc, "textEdit": map[string]any{"range": r, "newText": insert}})
 	}
 	for _, c := range s.components() {
@@ -245,7 +251,7 @@ func (s *lsp) bracedNameCompletion(uri, text string, from, off int) ([]map[strin
 	}
 	given := ""
 	if r := reBracesRest.FindStringSubmatch(text[off:min(len(text), off+300)]); r != nil {
-		given = r[1]
+		given = goSpec(r[1])
 	}
 	taken := map[string]bool{}
 	for _, im := range importsOf(text) {
@@ -290,7 +296,7 @@ func (s *lsp) bracedNameCompletion(uri, text string, from, off int) ([]map[strin
 			if taken[c.Name] {
 				continue
 			}
-			items = append(items, map[string]any{"label": c.Name, "kind": 7, "detail": p.path, "sortText": c.Name,
+			items = append(items, map[string]any{"label": c.Name, "kind": 7, "detail": shortSpec(p.path), "sortText": c.Name,
 				"documentation": c.Doc, "textEdit": map[string]any{"range": r, "newText": c.Name}})
 		}
 	}

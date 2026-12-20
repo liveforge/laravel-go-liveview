@@ -262,8 +262,11 @@ func (s *lsp) kitComponents(text string) map[string]*compInfo {
 }
 
 // kitAlias is the short name a kit's components may be prefixed with in
-// an import (LiveuiDialog): the module's last element.
+// an import (KitDialog): the module's last element, live for liveview's.
 func kitAlias(spec string) string {
+	if spec == modPath || strings.HasPrefix(spec, modPath+"/") {
+		return "live"
+	}
 	parts := strings.Split(spec, "/")
 	if len(parts) >= 3 {
 		return parts[2]

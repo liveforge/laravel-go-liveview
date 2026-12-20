@@ -1,0 +1,26 @@
+{{ $msg := .Message (error .Name .Bag) }}<div class="lu-field lu-combobox-field">
+  <label :if='Label != ""' class="lu-label" {{ if InputID != "" }}for="{{ InputID }}"{{ end }}>{{ Label }}<span :if="Required" class="lu-required" aria-hidden="true">*</span></label>
+  <div class="lu-input lu-combobox{{ Disabled ? " lu-input-disabled" : "" }}{{ if $msg }} lu-input-invalid{{ end }}">
+    <select
+      attrs
+      class="lu-combobox-native"
+      {{ if InputID != "" }}id="{{ InputID }}"{{ end }}
+      {{ if Name != "" }}name="{{ Name }}"{{ end }}
+      {{ if Required }}required{{ end }}
+      {{ if Disabled }}disabled{{ end }}
+      {{ if $msg }}aria-invalid="true"{{ end }}
+      {{ if and (.Note $msg) .InputID }}aria-describedby="{{ InputID }}-note"{{ end }}
+    >
+      <option value="">{{ Placeholder }}</option>
+      <option :for="_, o := range Choices" value="{{ o.Value }}" {{ if o.Value == Value }}selected{{ end }}>{{ o.Label }}</option>
+    </select>
+    <!-- The script owns these: patches leave them (lv-ignore). -->
+    <button type="button" class="lu-combobox-trigger" lv-ignore></button>
+    <div class="lu-combobox-panel" lv-ignore></div>
+  </div>
+  <p class="lu-field-error lu-combobox-check" role="alert" lv-ignore hidden></p>
+  {{ with $note := .Note $msg }}
+    <p class="{{ if $msg }}lu-field-error{{ else }}lu-field-help{{ end }}" {{ if $.InputID }}id="{{ $.InputID }}-note"{{ end }} {{ if $msg }}role="alert"{{ end }}>{{ $note }}</p>
+  {{ end }}
+</div>
+<script setup src="./combobox.js"></script>

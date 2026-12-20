@@ -41,7 +41,7 @@ func install(root string, args []string, w io.Writer) error {
 	version = strings.TrimPrefix(version, "@")
 
 	have := requiredVersions(root)
-	needGet := have.lib == "" || have.laravel == ""
+	needGet := have.lib == ""
 	switch {
 	case have.lib != "" && version != "" && version != have.lib:
 		return fmt.Errorf("live install: the app has %s %s already; move it with laravel live:upgrade %s", modPath, have.lib, version)
@@ -59,7 +59,7 @@ func install(root string, args []string, w io.Writer) error {
 		fmt.Fprintln(w, "live install")
 	}
 	if needGet {
-		mods := []string{modPath + "@" + version, modPath + "/laravel@" + version}
+		mods := []string{modPath + "@" + version} // one module, the adapter and ui kit in it
 		if dry {
 			fmt.Fprintf(w, "  → go get %s\n", strings.Join(mods, " "))
 		} else {
@@ -444,7 +444,8 @@ func addPackage(src []byte, module string, views, pkg bool, layoutPkg string) (o
 
 func readOr(p string) []byte { b, _ := os.ReadFile(p); return b }
 
-// versions are the library's module versions in go.mod.
+// versions are the library's module versions in go.mod: the library's,
+// and the laravel module's before v0.22.0 folded it in.
 type versions struct{ lib, laravel string }
 
 func requiredVersions(root string) versions {

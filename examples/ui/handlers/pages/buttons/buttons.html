@@ -1,0 +1,81 @@
+<main class="mx-auto flex max-w-3xl flex-col gap-8 p-8">
+  <script setup>
+    import Button from "live/ui"
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+  <h1 class="text-xl font-semibold">Button</h1>
+
+  <section class="flex flex-col gap-3" data-example="variants">
+    <h2 class="text-sm font-semibold text-muted-foreground">Variants</h2>
+    <div class="flex flex-wrap items-center gap-3">
+      <Button>Primary</Button>
+      <Button variant="secondary">Secondary</Button>
+      <Button variant="outline">Outline</Button>
+      <Button variant="ghost">Ghost</Button>
+      <Button variant="destructive">Delete</Button>
+      <Button variant="link">Link</Button>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="sizes">
+    <h2 class="text-sm font-semibold text-muted-foreground">Sizes</h2>
+    <div class="flex flex-wrap items-center gap-3">
+      <Button size="sm">Small</Button>
+      <Button>Medium</Button>
+      <Button size="lg">Large</Button>
+      <Button size="icon" variant="outline" aria-label="Add">
+        <slot:icon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></slot:icon>
+      </Button>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="icons">
+    <h2 class="text-sm font-semibold text-muted-foreground">Icons</h2>
+    <div class="flex flex-wrap items-center gap-3">
+      <Button variant="outline">
+        <slot:icon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg></slot:icon>
+        Download
+      </Button>
+      <Button data-next>
+        Continue
+        <slot:trailing><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6l6 6-6 6"/></svg></slot:trailing>
+      </Button>
+      <Button variant="secondary">
+        Options
+        <slot:trailing><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></slot:trailing>
+      </Button>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="states">
+    <h2 class="text-sm font-semibold text-muted-foreground">Disabled</h2>
+    <div class="flex flex-wrap items-center gap-3">
+      <Button disabled>Disabled</Button>
+      <Button variant="outline" disabled>Disabled</Button>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="busy">
+    <h2 class="text-sm font-semibold text-muted-foreground">Busy while its handler runs</h2>
+    <p class="text-sm text-muted-foreground">Nothing to wire: the spinner shows until the server answers.</p>
+    <div class="flex flex-wrap items-center gap-3">
+      <Button @click="Save" data-save>
+        <slot:icon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg></slot:icon>
+        Save
+      </Button>
+      <form @submit="Send" class="flex items-center gap-3">
+        <Button type="submit" variant="outline" data-send>Send</Button>
+      </form>
+      <span class="text-sm text-muted-foreground" data-count>Saved {{ Saves }}, sent {{ Sends }}</span>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="loading">
+    <h2 class="text-sm font-semibold text-muted-foreground">Loading while a job runs</h2>
+    <div class="flex flex-wrap items-center gap-3">
+      <Button @click="Import" loading="{{ Importing }}" data-import>Import employees</Button>
+      <Button variant="ghost" @click="Finish" data-finish>Finish</Button>
+    </div>
+  </section>
+</main>

@@ -5,18 +5,37 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        module: [".", "laravel", "liveotel"]
-    defaults:
-      run:
-        working-directory: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: ${{ matrix.module }}/go.mod
+          go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race ./...
-      - if: matrix.module == '.'
-        run: node client/vite.test.mjs && node client/errors.test.mjs
+      - run: node client/vite.test.mjs && node client/errors.test.mjs
+      - run: npm pack --dry-run
+
+  # The ui kit's example app: a page per component, with feature tests.
+  ui-examples:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: laravel
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: examples/ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/ui/go.mod
+      - run: go vet ./...
+      - run: go test ./...
+        env:
+          DATABASE_URL: postgres://postgres@127.0.0.1/laravel

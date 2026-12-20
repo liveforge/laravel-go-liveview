@@ -1,0 +1,73 @@
+<main class="mx-auto flex max-w-3xl flex-col gap-10 p-8">
+  <script setup>
+    import Badge from "live/ui"
+    import Button from "live/ui"
+    import Card from "live/ui"
+    import Empty from "live/ui"
+    import Heading from "live/ui"
+    import Separator from "live/ui"
+    import Skeleton from "live/ui"
+    import Table from "live/ui"
+    import Typography from "live/ui"
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+  <h1 class="text-xl font-semibold">Display</h1>
+
+  <section class="flex flex-col gap-3" data-example="badges">
+    <h2 class="text-sm font-semibold text-muted-foreground">Badge: tones and variants</h2>
+    <div class="flex flex-wrap gap-2">
+      <Badge>Draft</Badge><Badge tone="info">Processing</Badge><Badge tone="success">Paid</Badge><Badge tone="warning">Pending</Badge><Badge tone="danger">Refunded</Badge>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <Badge variant="solid">Draft</Badge><Badge tone="info" variant="solid">Processing</Badge><Badge tone="success" variant="solid">Paid</Badge><Badge tone="warning" variant="solid">Pending</Badge><Badge tone="danger" variant="solid">Refunded</Badge>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <Badge variant="outline" dot>Draft</Badge><Badge tone="info" variant="outline" dot>Processing</Badge><Badge tone="success" variant="outline" dot>Paid</Badge><Badge tone="warning" variant="outline" dot>Pending</Badge><Badge tone="danger" variant="outline" dot>Refunded</Badge>
+    </div>
+  </section>
+
+  <section class="grid gap-4 sm:grid-cols-2" data-example="cards">
+    <Card title="Orders" description="Placed this week">
+      <slot:action><Badge tone="success">+12%</Badge></slot:action>
+      <p class="text-3xl font-semibold tabular-nums">1,284</p>
+      <slot:footer><Button variant="outline" size="sm">View all</Button></slot:footer>
+    </Card>
+    <Card title="Loading">
+      <div class="flex items-center gap-3">
+        <Skeleton shape="circle" />
+        <div class="flex-1"><Skeleton lines="2" /></div>
+      </div>
+      <Skeleton shape="block" class="mt-4 h-20" />
+    </Card>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="empty">
+    <Empty title="No orders yet" description="Orders appear here once customers check out.">
+      <Button>Add a product</Button>
+      <Button variant="outline">Import</Button>
+    </Empty>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="type">
+    <Heading level="1">Getting started</Heading>
+    <Typography variant="lead">Set up your store in a few minutes.</Typography>
+    <Heading level="3">Before you open</Heading>
+    <Typography>Add at least one product and a way to get paid. Your store key is <Typography variant="code">STORE_KEY</Typography>.</Typography>
+    <Typography variant="quote">Orders placed before noon ship the same day.</Typography>
+    <Typography variant="muted">Last updated 15 December 2026.</Typography>
+    <Separator label="or" />
+    <div class="flex h-5 items-center gap-3 text-sm">Profile<Separator orientation="vertical" />Orders<Separator orientation="vertical" />Settings</div>
+  </section>
+
+  <section data-example="table">
+    <Card title="Sales by country" flush>
+      <Table caption="Orders this quarter.">
+        <thead><tr><th>Country</th><th class="lu-num">Orders</th><th class="lu-num">Shipped</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr :for="_, r := range Sales"><td class="font-medium">{{ r.Country }}</td><td class="lu-num">{{ r.Orders }}</td><td class="lu-num">{{ r.Shipped }}</td><td><Badge :tone="r.Tone">{{ r.Status }}</Badge></td></tr>
+        </tbody>
+      </Table>
+    </Card>
+  </section>
+</main>

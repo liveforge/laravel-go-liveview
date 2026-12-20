@@ -1,0 +1,8 @@
+<details class="lu-collapsible" {{ if Open }}open{{ end }}>
+  <summary class="lu-collapsible-trigger">
+    <span class="lu-collapsible-title">{{ if Trigger != "" }}{{ Trigger }}{{ else }}{{ Title }}{{ end }}</span>
+    {{ Chevron }}
+  </summary>
+  <div class="lu-collapsible-content">{{ Children }}</div>
+</details>
+<script setup src="./collapsible.js"></script>

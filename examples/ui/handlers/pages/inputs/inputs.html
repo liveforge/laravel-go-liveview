@@ -1,0 +1,37 @@
+<main class="mx-auto flex max-w-md flex-col gap-8 p-8">
+  <script setup>
+    import Input from "live/ui"
+    import Button from "live/ui"
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+  <h1 class="text-xl font-semibold">Input</h1>
+
+  <section class="flex flex-col gap-5" data-example="states">
+    <h2 class="text-sm font-semibold text-muted-foreground">States</h2>
+    <Input label="Full name" name="name" placeholder="Asha Mushi" autocomplete="name" />
+    <Input label="Phone" name="phone" type="tel" prefix="+1" placeholder="555 010 0199" help="We'll text you when your order ships." />
+    <Input label="Price" name="price" type="number" suffix="USD" value="1200" />
+    <Input label="Order number" name="check" value="ORD-2041" read-only />
+    <Input label="Store" name="store" value="Main street store" disabled />
+    <Input label="Card number" name="nin" required error="Enter the 16 digits on the card." />
+  </section>
+
+  <section class="flex flex-col gap-5" data-example="types">
+    <h2 class="text-sm font-semibold text-muted-foreground">Types</h2>
+    <Input label="Work email" name="work_email" type="email" placeholder="asha@example.com" />
+    <Input label="Password" name="password" type="password" value="secret123" />
+    <Input label="Date of birth" name="dob" type="date" />
+    <Input label="Search products" name="q" type="search" placeholder="Shoes, blue" />
+    <Input label="Website" name="site" type="url" placeholder="https://" />
+  </section>
+
+  <section class="flex flex-col gap-4" data-example="form">
+    <h2 class="text-sm font-semibold text-muted-foreground">In a form, with the handler's error</h2>
+    <form class="flex flex-col gap-4" @submit="Send">
+      <Input label="Email" name="email" type="email" help="We'll send the receipt here." />
+      <div><Button type="submit">Send receipt</Button></div>
+    </form>
+    <p :if='Sent != ""' class="text-sm" data-sent>Sent to {{ Sent }}</p>
+  </section>
+</main>

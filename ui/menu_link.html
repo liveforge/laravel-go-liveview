@@ -1,0 +1,1 @@
+<a attrs href="{{ Href }}" role="menuitem" class="lu-menu-item lu-menu-{{ Tone }}" {{ if Disabled }}aria-disabled="true"{{ end }} tabindex="-1">{{ if Icon != "" }}{{ Icon }}{{ end }}<span class="lu-menu-text">{{ Children }}</span><kbd :if='Shortcut != ""' class="lu-menu-shortcut">{{ Shortcut }}</kbd></a>

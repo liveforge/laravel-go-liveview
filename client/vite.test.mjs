@@ -166,5 +166,25 @@ fs.rmSync(root, { recursive: true });
   fs.rmSync(root, { recursive: true });
 }
 
+{
+  // laravel-go-liveview is a kit too: its ui folder, tagged live--.
+  check(kitName("github.com/liveforge/laravel-go-liveview") === "live", "liveview's own kit is live");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "live-ui-"));
+  const pkg = path.join(root, "node_modules/laravel-go-liveview");
+  fs.mkdirSync(path.join(pkg, "ui"), { recursive: true });
+  fs.mkdirSync(path.join(pkg, "examples/shop"), { recursive: true });
+  fs.writeFileSync(path.join(pkg, "live-kit.json"), '{"module": "github.com/liveforge/laravel-go-liveview", "dir": "ui"}');
+  fs.writeFileSync(path.join(pkg, "ui/dialog.go"), "package ui");
+  fs.writeFileSync(path.join(pkg, "ui/dialog.html"), '<dialog><script setup src="./dialog.js"></script></dialog>');
+  fs.writeFileSync(path.join(pkg, "examples/shop/cart.go"), "package shop");
+  fs.writeFileSync(path.join(pkg, "examples/shop/cart.html"), "<div><script setup>const a = 1</script></div>");
+  const kits = findKits(root);
+  const kc = kits.length === 1 ? findComponents(kits[0].dir, [kits[0].dir], true, kits[0].prefix) : [];
+  check(kc.length === 1 && kc[0].tag === "live--dialog", "the ui folder alone, tagged live--: " + JSON.stringify(kc));
+  const code = componentModule('<div><script setup>import {\n  Button,\n  Dialog,\n} from "live/ui"\nimport Card from "live/ui"\nimport { ref } from "vue"\nconst a = ref(1)</script></div>', path.join(root, "page.html"), [root]).code;
+  check(!code.includes("live/ui") && code.includes('import { ref } from "vue"'), "live/ui imports are the server's: " + code);
+  fs.rmSync(root, { recursive: true });
+}
+
 console.log(failed ? `${failed} failed` : "ok");
 process.exit(failed ? 1 : 0);

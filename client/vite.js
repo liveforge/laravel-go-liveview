@@ -156,10 +156,17 @@ export function goPackage(spec) {
   return i > 0 && i < spec.length - 1 && first.includes(".") && !/^[.@]/.test(first);
 }
 
+// liveSpec reports whether spec names one of liveview's own Go packages
+// by its short form, live/ui, as "@/" names the app's root.
+export function liveSpec(spec) {
+  return /^live\/[a-z][\w/-]*$/.test(spec);
+}
+
 // kitName is a Go module's name in its components' tags, as the server
-// spells it: liveui for github.com/liveforge/liveui, ui for
-// example.com/ui/v2.
+// spells it: kit for github.com/acme/kit, ui for example.com/ui/v2, and
+// live for liveview's own module (its ui package).
 export function kitName(mod) {
+  if (mod === "github.com/liveforge/laravel-go-liveview") return "live";
   const parts = mod.split("/");
   let last = parts[parts.length - 1];
   if (parts.length > 1 && /^v\d+$/.test(last)) last = parts[parts.length - 2];
@@ -167,16 +174,18 @@ export function kitName(mod) {
 }
 
 // findKits are the component kits npm installed: packages in
-// node_modules with a live-kit.json naming their Go module. Their
-// components' tags start with the module's name (liveui--dialog), as on
-// the server.
+// node_modules with a live-kit.json naming their Go module (and the
+// folder holding its components, when not the package's root). Their
+// components' tags start with the module's name (live--dialog for
+// laravel-go-liveview's ui), as on the server.
 export function findKits(root) {
   const out = [];
   const nm = path.join(root, "node_modules");
   const look = (dir) => {
     try {
       const kit = JSON.parse(fs.readFileSync(path.join(dir, "live-kit.json"), "utf8"));
-      if (kit.module) out.push({ dir, prefix: kitName(kit.module) + "--" });
+      // dir is the kit's folder in the package: laravel-go-liveview's is ui.
+      if (kit.module) out.push({ dir: kit.dir ? path.join(dir, kit.dir) : dir, prefix: kitName(kit.module) + "--" });
     } catch {}
   };
   let entries = [];
@@ -271,6 +280,8 @@ export function readComponent(src, file, root) {
     // unless node_modules has a package of that name. Braces need a path of
     // at least host/owner/repo: npm's import { Chart } from "chart.js/auto" stays.
     out.setup = out.setup.replace(goImport, (s, lead, what, spec) => {
+      // live/ui is liveview's own ui package, as the server reads it.
+      if (liveSpec(spec) && !fs.existsSync(path.join(roots[0] || ".", "node_modules", "live"))) return lead + "\n".repeat(s.split("\n").length - 1);
       if (!goPackage(spec) || fs.existsSync(path.join(roots[0] || ".", "node_modules", spec.split("/")[0]))) return s;
       if (s.includes("{") && spec.split("/").length < 3) return s;
       // A package under a lowercase name (import ui from "github.com/x/kit"):

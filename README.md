@@ -36,6 +36,25 @@ http.ListenAndServe(":8080", nil)
 go get github.com/liveforge/laravel-go-liveview
 ```
 
+That one module is all of liveview: the engine (`live`), its ui kit
+(`.../ui`), the Laravel adapter (`.../laravel`, with `.../laravel/livetest`)
+and OpenTelemetry metrics (`.../liveotel`), at one version. Its npm package,
+`laravel-go-liveview`, holds the client, the Vite plugin and the kit's
+scripts and styles.
+
+> **One module from v0.22.0.** Earlier versions split liveview into three
+> Go modules (the library, `.../laravel` and `.../liveotel`) and the kit
+> into its own repository, `github.com/liveforge/liveui`, with its own npm
+> package. `laravel live:upgrade` moves an app across: it drops the old
+> modules from `go.mod` (Go refuses a package two required modules
+> provide), rewrites `liveui/components` imports to `ui` in Go (an alias
+> such as `lu` goes, its uses becoming `ui.X`; a blank import goes, since
+> livelaravel brings the kit) and to `"live/ui"` in
+> templates, moves `@import "liveui/css"` to `laravel-go-liveview/ui/css`
+> and uninstalls the `liveui` npm package. Templates that still import
+> `github.com/liveforge/liveui/components` keep working for now: it reads
+> as the ui package.
+
 Every option, rule and edge case is in the
 [reference](docs/reference.md).
 
@@ -375,53 +394,63 @@ as it imports components, and calls them in its actions:
 `laravel live:dev` generates the registration in the build overlay;
 see [Go helpers](docs/reference.md#go-helpers).
 
-### Component kits
+### The ui kit
 
-[liveui](https://github.com/liveforge/liveui) is a kit of ready-made
-components (Button, Input, Card, Dialog, DataTable, Row and Col, and more).
-Use it in either of two ways:
+liveview ships a kit of ready-made components in its `ui` package:
+Button, Input, Card, Dialog, DataTable, Row and Col, and more. It is part
+of the one module, at the same version as the engine, so there is nothing
+else to install or keep in step. Use it in either of two ways:
 
-- **As a dependency**: `go get github.com/liveforge/liveui` and
-  `npm install github:liveforge/liveui`, add
-  `@import "liveui/css/theme.css"; @import "liveui/css";` to the app's CSS,
-  and import components by Go package, one a line or several in braces:
+- **As it is**: it comes with the Laravel package, so the one import
+  that registers liveview in `bootstrap/app.go`
+  (`Packages: []laravel.Package{livelaravel.New(…)}`) brings every
+  component; Go code imports `ui` only to use its types (`ui.TableQuery`).
+  Without Laravel, import it once: `_ "github.com/liveforge/laravel-go-liveview/ui"`.
+  Add
+  `@import "laravel-go-liveview/ui/css/theme.css"; @import "laravel-go-liveview/ui/css";`
+  to the app's CSS, and import components from `"live/ui"`, one a line
+  or several in braces, on one line or one name per line:
 
   ```html
   <script setup>
-    import Dialog from "github.com/liveforge/liveui/components"
-    import { Row, Col, Card } from "github.com/liveforge/liveui/components"
+    import { PageHeader } from "@/handlers/components"
+    import {
+      Button,
+      Card,
+      Dialog,
+    } from "live/ui"
   </script>
   <Dialog :open="Open"><slot:title>Hello</slot:title>…</Dialog>
   ```
 
-  A kit's component doesn't clash with one of the app's of the same name:
-  its tag is `liveui--dialog`, and the import can also be named
-  `LiveuiDialog`.
-
-  Or the whole package under a name: `import ui from "github.com/liveforge/liveui/components"`,
-  then `<ui.Card>`, `<ui.Row>`.
+  `live/` is short for liveview's module, as `@/` is for the app's root;
+  the full path, `github.com/liveforge/laravel-go-liveview/ui`, works too.
+  A kit component doesn't clash with one of the app's of the same name:
+  its tag is `live--dialog`, and the import can also be named
+  `LiveDialog`. Or import the whole package under a name,
+  `import ui from "live/ui"`, then `<ui.Card>`, `<ui.Row>`.
 
 - **Copied, to change as the app's own**:
 
   ```sh
   laravel live:add --list            # what the kit has
   laravel live:add dialog --dry-run  # the diff, nothing written
-  laravel live:add dialog feedback   # copy into handlers/components
+  laravel live:add dialog            # copy into handlers/components
   ```
 
-  A component comes with the rest of its package, the kit packages it
+  A component comes with the rest of its package, the packages it
   imports and the scripts its templates load, and the app's imports move
   to the copy. Each copied Go file starts with
   `// live:add <module> <package> <version>`. `--force` replaces a copy,
-  `--from` names another kit, `--dir` another folder.
+  `--from` names another kit module, `--dir` another folder.
 
-`laravel live:upgrade` moves kits with liveview: each to its newest
-release that works with the new version, or the one you name
-(`laravel live:upgrade v0.19.0 liveui@v0.2.0`), with its npm package at
-the same commit. Copies are never changed: it lists the ones whose source
-the kit has changed since, and `live add <package> --force --dry-run`
-shows how. `laravel live:doctor` checks the kit's Go and npm versions
-agree and lists the copies.
+Other modules can be kits too: a module whose npm package holds a
+`live-kit.json` naming it. Its components are imported by Go package
+(`import { Chart } from "github.com/acme/kit/charts"`), and
+`laravel live:upgrade` moves it with liveview, to its newest release that
+works with the new version or the one you name (`kit@v0.2.0`). Copies are
+never changed: `live:upgrade` lists the ones whose source has changed
+since, and `live add <package> --force --dry-run` shows how.
 
 ## Tools
 

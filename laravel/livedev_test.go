@@ -74,6 +74,7 @@ func TestLiveDev(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	inApp(t) // live:dev writes the registration into the module it runs in
 	var stdout bytes.Buffer
 	if err := a.Call(context.Background(), console.New(nil, &stdout, &stdout), "live:dev"); err != nil {
 		t.Fatalf("live:dev: %v\n%s", err, stdout.String())
@@ -82,6 +83,19 @@ func TestLiveDev(t *testing.T) {
 	if !strings.HasPrefix(string(got), "dev -overlay=") || !strings.Contains(string(got), "overlay.json") {
 		t.Fatalf("laravel got %q", got)
 	}
+}
+
+// inApp runs the rest of the test in an app module of its own, so what
+// the live commands write lands there, not in liveview's module.
+func inApp(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n\ngo 1.27\n\nrequire go.laravel.com v0.3.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
 }
 
 // live:build runs go build with the overlay, so the binary registers
@@ -112,6 +126,7 @@ func TestLiveBuild(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	inApp(t)
 	var stdout bytes.Buffer
 	if err := a.Call(context.Background(), console.New(nil, &stdout, &stdout), "live:build", "-o", "bin/app"); err != nil {
 		t.Fatalf("live:build: %v\n%s", err, stdout.String())
@@ -122,8 +137,9 @@ func TestLiveBuild(t *testing.T) {
 	}
 }
 
-// live:upgrade moves every liveview dependency to one version: both Go
-// modules, the npm package and the live command.
+// live:upgrade moves every liveview dependency to one version: the Go
+// module, the npm package and the live command. The laravel module of
+// versions before v0.22.0 is dropped: the adapter is in the one module.
 func TestLiveUpgrade(t *testing.T) {
 	dir, bin := t.TempDir(), t.TempDir()
 	log := filepath.Join(t.TempDir(), "log")
@@ -155,7 +171,8 @@ func TestLiveUpgrade(t *testing.T) {
 		t.Fatalf("live:upgrade: %v\n%s", err, stdout.String())
 	}
 	got, _ := os.ReadFile(log)
-	want := "go get github.com/liveforge/laravel-go-liveview@latest github.com/liveforge/laravel-go-liveview/laravel@latest GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n" +
+	want := "go mod edit -droprequire=github.com/liveforge/laravel-go-liveview/laravel -dropreplace=github.com/liveforge/laravel-go-liveview/laravel GONOPROXY= GOPRIVATE=\n" +
+		"go get github.com/liveforge/laravel-go-liveview@latest GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n" +
 		"npm install github:liveforge/laravel-go-liveview#v0.13.0 GONOPROXY= GOPRIVATE=\n" +
 		"go install github.com/liveforge/laravel-go-liveview/cmd/live@v0.13.0 GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n"
 	if string(got) != want {

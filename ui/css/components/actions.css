@@ -1,0 +1,162 @@
+@layer components {
+    /* ButtonGroup: buttons joined into one control. */
+    .lu-button-group {
+        @apply inline-flex w-fit items-stretch;
+    }
+    .lu-button-group-vertical {
+        @apply flex-col;
+    }
+    .lu-button-group > .lu-button:focus-visible {
+        @apply z-10;
+    }
+    .lu-button-group-horizontal > .lu-button:not(:first-child) {
+        @apply rounded-l-none;
+    }
+    .lu-button-group-horizontal > .lu-button:not(:last-child) {
+        @apply rounded-r-none;
+    }
+    .lu-button-group-horizontal > .lu-button-outline:not(:first-child) {
+        @apply -ml-px;
+    }
+    .lu-button-group-horizontal > .lu-button:not(.lu-button-outline, :first-child) {
+        @apply border-l-primary-foreground/20;
+    }
+    .lu-button-group-vertical > .lu-button:not(:first-child) {
+        @apply rounded-t-none;
+    }
+    .lu-button-group-vertical > .lu-button:not(:last-child) {
+        @apply rounded-b-none;
+    }
+    .lu-button-group-vertical > .lu-button-outline:not(:first-child) {
+        @apply -mt-px;
+    }
+    .lu-button-group > .lu-button {
+        @apply shadow-none active:translate-y-0;
+    }
+
+    /* Collapsible: <details>, its height eased where the browser can. */
+    .lu-collapsible {
+        interpolate-size: allow-keywords;
+    }
+    .lu-collapsible-trigger {
+        @apply flex cursor-pointer list-none items-center justify-between gap-3 rounded-md py-2 text-sm font-medium
+            outline-none select-none focus-visible:ring-[3px] focus-visible:ring-ring/50;
+    }
+    .lu-collapsible-trigger::-webkit-details-marker {
+        display: none;
+    }
+    .lu-collapsible-chevron {
+        @apply size-4 shrink-0 text-muted-foreground transition-transform duration-200;
+    }
+    .lu-collapsible[open] > .lu-collapsible-trigger .lu-collapsible-chevron {
+        @apply rotate-180;
+    }
+    .lu-collapsible::details-content {
+        @apply h-0 overflow-hidden;
+        transition:
+            height 200ms ease,
+            content-visibility 200ms allow-discrete;
+    }
+    .lu-collapsible[open]::details-content {
+        height: auto;
+    }
+    .lu-collapsible-content {
+        @apply pb-2 text-sm;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .lu-collapsible::details-content {
+            transition: none;
+        }
+    }
+
+    /* Tooltip: fixed, so an overflow container doesn't clip it. */
+    .lu-tooltip-trigger {
+        @apply relative inline-flex;
+    }
+    .lu-tooltip {
+        @apply pointer-events-none fixed z-50 w-max max-w-64 rounded-md bg-foreground px-2.5 py-1.5 text-xs
+            leading-snug text-background shadow-md;
+        animation: lu-tooltip-in 120ms ease-out;
+    }
+    @keyframes lu-tooltip-in {
+        from {
+            opacity: 0;
+            transform: scale(0.96);
+        }
+    }
+
+    /* Toaster and Toast. */
+    .lu-toaster {
+        @apply pointer-events-none fixed z-[60] flex w-full max-w-sm p-4;
+    }
+    .lu-toaster-bottom-right {
+        @apply right-0 bottom-0;
+    }
+    .lu-toaster-top-right {
+        @apply top-0 right-0;
+    }
+    .lu-toaster-bottom-center {
+        @apply bottom-0 left-1/2 -translate-x-1/2;
+    }
+    .lu-toaster-top-center {
+        @apply top-0 left-1/2 -translate-x-1/2;
+    }
+    .lu-toasts {
+        @apply flex w-full flex-col gap-2;
+    }
+    .lu-toaster-top-right .lu-toasts,
+    .lu-toaster-top-center .lu-toasts {
+        @apply flex-col-reverse;
+    }
+    .lu-toast {
+        @apply pointer-events-auto flex w-full items-start gap-3 rounded-lg border border-border bg-background p-4
+            text-sm text-foreground shadow-lg;
+        animation: lu-toast-in 200ms ease-out;
+    }
+    .lu-toast[data-leaving] {
+        animation: lu-toast-out 150ms ease-in forwards;
+    }
+    @keyframes lu-toast-in {
+        from {
+            opacity: 0;
+            transform: translateY(0.5rem) scale(0.98);
+        }
+    }
+    @keyframes lu-toast-out {
+        to {
+            opacity: 0;
+            transform: scale(0.96);
+        }
+    }
+    .lu-toast-icon {
+        @apply mt-px size-4 shrink-0;
+        color: var(--lu-tone);
+    }
+    .lu-toast-body {
+        @apply flex min-w-0 flex-1 flex-col gap-0.5;
+    }
+    .lu-toast-title {
+        @apply font-medium;
+    }
+    .lu-toast-description {
+        @apply text-muted-foreground;
+    }
+    .lu-toast-close {
+        @apply -mt-1 -mr-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-base
+            text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-[3px]
+            focus-visible:ring-ring/50;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .lu-toast,
+        .lu-toast[data-leaving],
+        .lu-tooltip {
+            animation: none;
+        }
+    }
+}
+
+@layer components {
+    .lu-button[aria-pressed="true"] {
+        @apply bg-secondary font-semibold;
+    }
+}

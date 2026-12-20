@@ -1,0 +1,58 @@
+<section class="lu-toaster lu-toaster-{{ Position }}" aria-label="Notifications" lv-ignore>
+  <ol class="lu-toasts" aria-live="polite" aria-relevant="additions">
+    <li :if='Flash != ""' class="lu-toast lu-tone-{{ FlashTone }}" data-flash>
+      <div class="lu-toast-body"><p class="lu-toast-title">{{ Flash }}</p></div>
+      <button type="button" class="lu-toast-close" aria-label="Dismiss">×</button>
+    </li>
+  </ol>
+</section>
+<script setup>
+  const list = el.querySelector(".lu-toasts");
+  const icons = {
+    success: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    warning: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
+    danger: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+  };
+  const svg = (tone) => icons[tone] ? `<svg class="lu-toast-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[tone]}</svg>` : "";
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+  // Each toast leaves after its time, paused while the pointer is on it
+  // or focus is in it.
+  const arm = (item, ms) => {
+    let left = ms, started = Date.now(), timer;
+    const go = () => { started = Date.now(); timer = setTimeout(() => dismiss(item), left); };
+    const stop = () => { clearTimeout(timer); left -= Date.now() - started; };
+    item.addEventListener("pointerenter", stop);
+    item.addEventListener("pointerleave", go);
+    item.addEventListener("focusin", stop);
+    item.addEventListener("focusout", go);
+    item.querySelector(".lu-toast-close")?.addEventListener("click", () => dismiss(item));
+    go();
+  };
+  const dismiss = (item) => {
+    if (item.dataset.leaving) return;
+    item.dataset.leaving = "";
+    const done = () => item.remove();
+    item.addEventListener("animationend", done, { once: true });
+    setTimeout(done, 400);
+  };
+  const show = (t) => {
+    const tone = t.tone || "neutral";
+    const item = document.createElement("li");
+    item.className = "lu-toast lu-tone-" + tone;
+    if (tone === "danger") item.setAttribute("role", "alert");
+    item.innerHTML = svg(tone) +
+      `<div class="lu-toast-body"><p class="lu-toast-title">${esc(t.title)}</p>` +
+      (t.description ? `<p class="lu-toast-description">${esc(t.description)}</p>` : "") +
+      `</div><button type="button" class="lu-toast-close" aria-label="Dismiss">×</button>`;
+    list.append(item);
+    while (list.children.length > 4) list.firstElementChild.remove();
+    arm(item, t.duration || props.duration || 5000);
+  };
+
+  for (const item of list.querySelectorAll("[data-flash]")) arm(item, props.duration || 5000);
+  const stop = window.Live?.on?.("Toast", show);
+  window.LiveUI = Object.assign(window.LiveUI || {}, { toast: show });
+  onDestroy(() => stop?.());
+</script>

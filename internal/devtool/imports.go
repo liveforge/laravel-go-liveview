@@ -27,10 +27,10 @@ func importsOf(text string) []tplImport {
 	}
 	var out []tplImport
 	for _, m := range reImport.FindAllStringSubmatchIndex(text[from:to], -1) {
-		out = append(out, tplImport{name: text[from+m[4] : from+m[5]], spec: text[from+m[6] : from+m[7]], at: from + m[2], to: from + m[3]})
+		out = append(out, tplImport{name: text[from+m[4] : from+m[5]], spec: goSpec(text[from+m[6] : from+m[7]]), at: from + m[2], to: from + m[3]})
 	}
 	for _, m := range reNamedImport.FindAllStringSubmatchIndex(text[from:to], -1) {
-		spec := text[from+m[4] : from+m[5]]
+		spec := goSpec(text[from+m[4] : from+m[5]])
 		names := reBracedName.FindAllStringIndex(text[from+m[2]:from+m[3]], -1)
 		folder := localSpec(spec) && path.Ext(spec) == ""
 		if folder {
@@ -69,13 +69,43 @@ func localSpec(spec string) bool {
 // components, as the Vite plugin reads it: a path of at least
 // host/owner/repo, which npm's chart.js/auto isn't.
 func namedGoImport(spec string) bool {
-	return goPackage(spec) && strings.Count(spec, "/") >= 2
+	return goPackage(spec) && strings.Count(goSpec(spec), "/") >= 2
+}
+
+// uiPath is the library's kit of components, which templates import as
+// live/ui.
+const uiPath = modPath + "/ui"
+
+// movedKit is the kit's package before it moved into the library; the
+// engine reads an import of it as one of ui for a release.
+const movedKit = "github.com/liveforge/liveui/components"
+
+// goSpec is the Go package an import's path names: live/ui (live/ is
+// short for the library's module, as the engine reads it) and the moved
+// kit are the library's ui package; any other path is itself.
+func goSpec(spec string) string {
+	if rest, ok := strings.CutPrefix(spec, "live/"); ok && rest != "" {
+		return modPath + "/" + rest
+	}
+	if spec == movedKit {
+		return uiPath
+	}
+	return spec
+}
+
+// shortSpec is how a template writes the Go package path: live/ui for
+// the library's packages, any other as it is.
+func shortSpec(path string) string {
+	if rest, ok := strings.CutPrefix(path, modPath+"/"); ok {
+		return "live/" + rest
+	}
+	return path
 }
 
 // goPackage reports whether spec is a Go package, such as a component
-// kit's: github.com/liveforge/liveui/dialog.
+// kit's: github.com/acme/kit/charts.
 func goPackage(spec string) bool {
-	first, rest, ok := strings.Cut(spec, "/")
+	first, rest, ok := strings.Cut(goSpec(spec), "/")
 	return ok && rest != "" && strings.Contains(first, ".") && !strings.HasPrefix(first, ".")
 }
 

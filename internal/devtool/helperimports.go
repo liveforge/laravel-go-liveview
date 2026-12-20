@@ -24,7 +24,7 @@ func spacesOf(text string) []tplImport {
 	}
 	var out []tplImport
 	for _, m := range reSpaceImport.FindAllStringSubmatchIndex(text[from:to], -1) {
-		spec := text[from+m[4] : from+m[5]]
+		spec := goSpec(text[from+m[4] : from+m[5]])
 		if !localSpec(spec) && !goPackage(spec) {
 			continue
 		}

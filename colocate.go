@@ -85,10 +85,26 @@ func colocatedPackages() []*pkgFiles {
 	return out
 }
 
+// isKit reports whether a co-located package is a kit's (the library's
+// ui, or another module's components): its templates are mounted, but it
+// doesn't make the app co-located.
+func isKit(pkg string) bool { return kitPrefix(pkg) != "" }
+
+// appColocated reports whether any of pkgs is the app's own: then the
+// app's templates sit beside their structs, not in Config.Templates.
+func appColocated(pkgs []*pkgFiles) bool {
+	for _, p := range pkgs {
+		if !isKit(p.pkg) {
+			return true
+		}
+	}
+	return false
+}
+
 // appModule is the main module's path when the app's templates are
 // co-located: where @/ starts.
 func appModule() string {
-	if len(colocatedPackages()) == 0 {
+	if !appColocated(colocatedPackages()) {
 		return ""
 	}
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -317,7 +333,7 @@ func checkColocated(p, tag string, ct *componentType, pkgs []*pkgFiles) error {
 // checkPlaced checks that every component of a co-located app found its
 // template beside it.
 func checkPlaced(comps map[string]*componentType, paths map[string]string, pkgs []*pkgFiles) error {
-	if len(pkgs) == 0 {
+	if !appColocated(pkgs) {
 		return nil
 	}
 	tags := make([]string, 0, len(comps))

@@ -10,10 +10,12 @@ import (
 )
 
 // usesLaravel reports whether the module uses livelaravel, whose
-// templates have the framework's view helpers.
+// templates have the framework's view helpers: it requires go.laravel.com
+// (from v0.22.0 livelaravel is a package of the one module, so go.mod no
+// longer names it), or the laravel module of earlier versions.
 func (s *lsp) usesLaravel() bool {
 	b, err := os.ReadFile(filepath.Join(s.root, "go.mod"))
-	return err == nil && strings.Contains(string(b), "laravel-go-liveview/laravel")
+	return err == nil && (strings.Contains(string(b), "go.laravel.com") || strings.Contains(string(b), "laravel-go-liveview/laravel"))
 }
 
 var defineName = regexp.MustCompile(`\{\{-?\s*(?:define|block)\s+"([^"]+)"`)

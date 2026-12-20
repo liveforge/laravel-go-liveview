@@ -1,0 +1,215 @@
+@layer components {
+    /* Input group: addons inside the box (icons, a shortcut, a button). */
+    .lu-input-addon {
+        @apply flex h-full shrink-0 items-center gap-1 text-muted-foreground;
+    }
+    .lu-input-start {
+        @apply pl-3;
+    }
+    .lu-input-end {
+        @apply pr-1.5;
+    }
+    .lu-input-start + input,
+    .lu-input-start + .lu-picker-input {
+        @apply pl-2;
+    }
+    .lu-input-addon svg {
+        @apply size-4;
+    }
+    .lu-input-addon .lu-button {
+        @apply h-7 px-2.5 text-xs;
+    }
+    .lu-input-addon kbd {
+        @apply rounded border border-border bg-secondary px-1.5 font-mono text-[0.6875rem] text-muted-foreground;
+    }
+
+    /* Textarea: Input's box, taller. */
+    .lu-textarea {
+        @apply flex w-full rounded-md border border-input bg-background text-sm shadow-xs
+            transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px]
+            focus-within:ring-ring/50;
+    }
+    .lu-textarea textarea {
+        @apply min-h-16 w-full resize-y bg-transparent px-3 py-2 text-foreground outline-none
+            placeholder:text-muted-foreground disabled:cursor-not-allowed read-only:text-muted-foreground;
+    }
+    .lu-textarea-grow textarea {
+        @apply resize-none;
+        field-sizing: content;
+    }
+    .lu-field-foot {
+        @apply flex items-start justify-between gap-3;
+    }
+    .lu-field-count {
+        @apply ml-auto shrink-0 text-[0.8125rem] text-muted-foreground tabular-nums;
+    }
+
+    /* Checkbox and Switch. */
+    .lu-check-field {
+        @apply flex flex-col gap-1.5;
+    }
+    .lu-check {
+        @apply inline-flex cursor-pointer items-start gap-2.5 text-sm has-disabled:cursor-not-allowed
+            has-disabled:opacity-55;
+    }
+    .lu-check-text {
+        @apply flex flex-col gap-0.5;
+    }
+    .lu-check-label {
+        @apply leading-5 font-medium;
+    }
+    .lu-check-description {
+        @apply text-[0.8125rem] text-muted-foreground;
+    }
+    .lu-checkbox {
+        @apply mt-0.5 grid size-4 shrink-0 cursor-pointer appearance-none place-content-center rounded-[4px] border
+            border-input bg-background shadow-xs transition-[background-color,border-color,box-shadow] outline-none
+            focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed;
+    }
+    .lu-checkbox::before {
+        @apply size-3 scale-0 bg-primary-foreground transition-transform;
+        content: "";
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    .lu-checkbox:indeterminate::before {
+        mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+    }
+    .lu-checkbox:checked,
+    .lu-checkbox:indeterminate {
+        @apply border-primary bg-primary;
+    }
+    .lu-checkbox:checked::before,
+    .lu-checkbox:indeterminate::before {
+        @apply scale-100;
+    }
+    .lu-switch {
+        @apply relative mt-px inline-flex h-[1.15rem] w-8 shrink-0 cursor-pointer appearance-none items-center
+            rounded-full border border-transparent bg-input shadow-xs transition-colors outline-none
+            focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed;
+    }
+    .lu-switch::before {
+        @apply block size-4 translate-x-0 rounded-full bg-background shadow-sm transition-transform;
+        content: "";
+    }
+    .lu-switch:checked {
+        @apply bg-primary;
+    }
+    .lu-switch:checked::before {
+        @apply translate-x-[calc(100%-2px)];
+    }
+    .lu-checkbox[aria-invalid="true"]:not([data-lv-edited]),
+    .lu-switch[aria-invalid="true"]:not([data-lv-edited]) {
+        @apply border-destructive ring-[3px] ring-destructive/20;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .lu-switch::before,
+        .lu-checkbox::before {
+            transition: none;
+        }
+    }
+}
+
+@layer components {
+    /* Combobox. The select carries the value; the button and panel are the
+       script's. Without the script the select shows as it is. */
+    .lu-combobox-native {
+        @apply h-full w-full min-w-0 flex-1 cursor-pointer appearance-none bg-transparent px-3 text-foreground
+            outline-none;
+    }
+    /* With scripting the button stands in for the select, which stays to
+       carry the value; without it the select is the field. */
+    @media (scripting: enabled) {
+        .lu-combobox-native {
+            @apply pointer-events-none absolute size-px opacity-0;
+        }
+    }
+    @media (scripting: none) {
+        .lu-combobox-trigger {
+            display: none;
+        }
+    }
+    .lu-combobox-panel:not([popover]) {
+        display: none;
+    }
+    .lu-combobox {
+        @apply relative;
+    }
+    .lu-combobox-trigger {
+        @apply flex h-full w-full min-w-0 cursor-pointer items-center gap-2 bg-transparent px-3 text-left
+            outline-none disabled:cursor-not-allowed;
+    }
+    .lu-combobox-value {
+        @apply min-w-0 flex-1 truncate;
+    }
+    .lu-combobox-placeholder {
+        @apply text-muted-foreground;
+    }
+    .lu-combobox-chevron {
+        @apply size-4 shrink-0 text-muted-foreground;
+    }
+    .lu-combobox-clear {
+        @apply -mr-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground
+            hover:bg-secondary hover:text-foreground;
+    }
+    .lu-combobox-clear svg {
+        @apply size-3.5;
+    }
+    .lu-combobox-panel {
+        @apply fixed z-50 flex max-h-80 flex-col overflow-hidden rounded-lg border border-border bg-background
+            text-sm text-foreground shadow-lg;
+        animation: lu-combobox-in 120ms ease-out;
+    }
+    @keyframes lu-combobox-in {
+        from {
+            opacity: 0;
+            transform: translateY(-2px);
+        }
+    }
+    .lu-combobox-search {
+        @apply flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-muted-foreground;
+    }
+    .lu-combobox-search svg {
+        @apply size-4 shrink-0;
+    }
+    .lu-combobox-search input {
+        @apply h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground;
+    }
+    .lu-combobox-list {
+        @apply min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 empty:hidden;
+    }
+    .lu-combobox-option {
+        @apply flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 select-none;
+    }
+    .lu-combobox-option[data-active] {
+        @apply bg-secondary;
+    }
+    .lu-combobox-check {
+        @apply invisible size-4 shrink-0;
+    }
+    .lu-combobox-option[aria-selected="true"] .lu-combobox-check {
+        @apply visible;
+    }
+    .lu-combobox-option[aria-selected="true"] {
+        @apply font-medium;
+    }
+    .lu-combobox-text {
+        @apply flex min-w-0 flex-col;
+    }
+    .lu-combobox-hint {
+        @apply text-xs font-normal text-muted-foreground;
+    }
+    .lu-combobox-status {
+        @apply px-3 py-6 text-center text-muted-foreground;
+    }
+    .lu-combobox-panel[aria-busy] .lu-combobox-list {
+        @apply opacity-60;
+    }
+    .lu-combobox-trigger[aria-invalid="true"] {
+        @apply text-foreground;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .lu-combobox-panel {
+            animation: none;
+        }
+    }
+}

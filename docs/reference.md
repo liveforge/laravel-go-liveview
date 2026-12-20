@@ -611,22 +611,27 @@ var _ = live.Register[Button]() // optional with the live command
   (`import { a } from "./util"`), stay the script's.
 - The import's name is the struct's name: `CartItem` for `cart_item.html`.
   A component may use its own tag without importing itself.
-- A component of another Go module, such as a kit's, is imported by its
-  package and its name: `import Dialog from "github.com/liveforge/liveui/components"`.
+- A component of a Go package, such as liveview's ui kit or another
+  module's, is imported by its package and its name:
+  `import Dialog from "live/ui"`. `live/` is short for liveview's module
+  (`github.com/liveforge/laravel-go-liveview/ui` is the same package), as
+  `@/` is for the app's root; another module is named in full
+  (`github.com/acme/kit/charts`). `github.com/liveforge/liveui/components`,
+  where the kit was before v0.22.0, reads as `live/ui` for now.
   Several of one package's components come in one import, in braces:
-  `import { Row, Col, Card } from "github.com/liveforge/liveui/components"`,
+  `import { Row, Col, Card } from "live/ui"`,
   on one line or one name per line as Vue writes it.
   Braces take a package of components only, at a path of at least
-  host/owner/repo; any other (`import { ref } from "vue"`) stays the
+  host/owner/repo, or `live/…`; any other (`import { ref } from "vue"`) stays the
   script's. The app imports the package somewhere (a blank import, or
   the kit's package in `bootstrap/app.go`) so it registers. When the app
   has a `Dialog` of its own, the kit's is imported with its module's name
-  in front: `import LiveuiDialog from "github.com/liveforge/liveui/components"`,
-  or `import { LiveuiDialog }`.
+  in front, `live` for liveview's: `import LiveDialog from "live/ui"`,
+  or `import { LiveDialog }`.
   See [Component kits](#component-kits).
 - A whole folder or package comes under a lowercase name, its components
   written as `<name.Component>`:
-  `import ui from "github.com/liveforge/liveui/components"` is
+  `import ui from "live/ui"` is
   `<ui.Card>`, `<ui.Badge>`; `import shared from "@/handlers/components"`
   is `<shared.PageHeader>`. A name the folder lacks fails, with its list.
 - Props are kebab case, so `MaxLen` is `max-len`. A plain attribute is a
@@ -913,20 +918,32 @@ whatever their folders. A kit's components are the exception (below).
 
 ### Component kits
 
-A component kit is a Go module of co-located components that apps
-import: its packages commit their `zz_live_register.go`, so importing a
-package registers its components and templates. Inside the app a kit's
-components are named after its module (liveui's `Dialog` is
-`liveui--dialog`), so an app's `Dialog` and a kit's live side by side,
-and a kit's components are not the app's pages.
+liveview's own kit is its `ui` package, in the same module and at the
+same version as the engine. The Laravel package imports it, so an app
+that lists `livelaravel.New` in its Packages has it with no other import,
+whether its templates are co-located or in `Config.Templates`; without
+Laravel, import it once (`_ "github.com/liveforge/laravel-go-liveview/ui"`).
+A kit's templates never make an app co-located. A component kit is any Go package of
+co-located components that apps import: it commits its
+`zz_live_register.go`, so importing the package registers its
+components and templates. Inside the app a kit's components are named
+after its module (the ui package's `Dialog` is `live--dialog`, a
+`github.com/acme/kit` component's `kit--dialog`), so an app's `Dialog`
+and a kit's live side by side, and a kit's components are not the app's
+pages.
 
 A kit whose components carry `<script setup>` code or islands is also an
 npm package from the same repository, holding a `live-kit.json` with its
-Go module:
+Go module, and the folder of its components when that isn't the
+package's root. liveview's npm package is the ui kit's:
 
 ```json
-{ "module": "github.com/liveforge/liveui" }
+{ "module": "github.com/liveforge/laravel-go-liveview", "dir": "ui" }
 ```
+
+Its styles are `laravel-go-liveview/ui/css`, after Tailwind, with
+`laravel-go-liveview/ui/css/theme.css` before them for an app without
+shadcn colour tokens of its own.
 
 The Vite plugin finds kits in `node_modules` by that file and bundles
 their scripts. A Go-package import is the server's, so the plugin drops
@@ -1158,7 +1175,7 @@ A page's `<script setup>` may hold browser state and functions, as Vue's: the pa
 
 ```html
 <script setup>
-  import { Button, Dialog } from "github.com/liveforge/liveui/components"
+  import { Button, Dialog } from "live/ui"
 
   const open = ref(false)                      // browser state
   const editing = ref(null)
@@ -1728,9 +1745,9 @@ into your project.
 - `live doctor` (`laravel live:doctor`) checks the setup without changing
   it and exits non-zero on a problem, naming the command that fixes it.
 - `live add <component>... [--dry-run] [--force] [--list] [--from module] [--dir handlers/components]`
-  (`laravel live:add`) copies components from a kit (liveui by default)
-  into the app, to change as its own. A component comes with its package
-  (`live add dialog` copies Dialog and ConfirmAction), the kit's packages
+  (`laravel live:add`) copies components from a kit (liveview's ui by
+  default) into the app, to change as its own. A component comes with its
+  package (`live add dialog` copies the ui package), the kit's packages
   it imports and the scripts its templates load; the app's imports of
   what was copied move to the copy. Each copied Go file starts with
   `// live:add <module> <package> <version>`, which `live upgrade` and
@@ -1738,16 +1755,21 @@ into your project.
   from. `--force` replaces a copy (with `--dry-run`, it shows the diff).
 - `live upgrade [version]` (`laravel live:upgrade` in an app) moves every
   liveview dependency to one version, the latest when none is given: the
-  Go modules (`go get`), the `laravel-go-liveview` npm package when
+  Go module (`go get`), the `laravel-go-liveview` npm package when
   `package.json` lists it, and the `live` command itself, which the editor
   runs. Then it runs `live:init`. The library is fetched from GitHub
   (`GONOPROXY`), so a tag just pushed arrives at once, and it is still
   checked against the checksum database. Restart `live:dev` and reload
-  the editor after it. Component kits move with it (one go.mod requires,
+  the editor after it. Moving an app from before v0.22.0, it first folds
+  it onto the one module: it drops `.../laravel`, `.../liveotel` and
+  `github.com/liveforge/liveui` from `go.mod`, rewrites liveui's imports
+  to the ui package (`ui.X` in Go, `"live/ui"` in templates,
+  `laravel-go-liveview/ui/css` in stylesheets) and uninstalls the `liveui`
+  npm package. Other component kits move with it (one go.mod requires,
   one npm installed, or one `live add` copied from): each to its newest
   release whose go.mod accepts the new version, or to the one named as
-  `liveui@v0.2.0`. Copies are left alone; those the kit has since
-  changed are listed.
+  `kit@v0.2.0`. Copies are left alone; those the kit (or the ui package)
+  has since changed are listed.
 - `live types` writes TypeScript types for component scripts into
   `.live/types` (gitignored), and `live dev` keeps them current from then
   on. See [Types](#types).

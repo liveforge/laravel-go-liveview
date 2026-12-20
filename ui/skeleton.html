@@ -1,0 +1,4 @@
+<div class="lu-skeleton-group lu-skeleton-{{ Shape }}" aria-hidden="true">
+  <span :for="$last := range .Rows" :if='Shape == "line"' class="lu-skeleton{{ if $last }} lu-skeleton-last{{ end }}"></span>
+  <span :else class="lu-skeleton"></span>
+</div>
