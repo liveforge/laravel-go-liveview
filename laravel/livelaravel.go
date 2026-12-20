@@ -33,14 +33,15 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/console"
 	"go.laravel.com/routing"
-	"go.laravel.com/session"
 	"go.laravel.com/vite"
 	"go.laravel.com/web"
 )
 
 // Config is the engine's configuration. Prefix defaults to "/_live";
 // Dev follows the app's Debug setting unless set; Owner defaults to the
-// framework session's id plus the signed-in user's id. ContextFuncs are
+// framework session's id plus the signed-in user's id, and OwnerValid
+// then to checking the session store still holds that session with that
+// user, so an open websocket ends at a sign-out. ContextFuncs are
 // the app's own template helpers, as laravel.Options.ViewFuncs: they are
 // registered for the app's plain views too, so both kinds of view share
 // one set. Read the request from ctx inside each helper, not before
@@ -203,6 +204,9 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	}
 	if p.cfg.Owner == nil {
 		p.cfg.Owner = owner
+		if p.cfg.OwnerValid == nil {
+			p.cfg.OwnerValid = p.ownerValid
+		}
 	}
 	p.appCfg = r.Config()
 	if c := r.Config(); c != nil {
@@ -338,21 +342,6 @@ func (p *Package) pageHandler(h http.Handler) web.Handler {
 		}
 		return web.WrapHandler(out)(r)
 	}
-}
-
-// owner is the default Config.Owner: the browser session, and the user
-// when one is signed in, so a sign-in or sign-out strands no page.
-func owner(r *http.Request) string {
-	wr := Request(r.Context())
-	if wr == nil {
-		return ""
-	}
-	s := wr.Session()
-	if s == nil {
-		return ""
-	}
-	uid := s.Get(session.UserIDKey)
-	return fmt.Sprintf("%s|%v", s.ID(), uid)
 }
 
 // Routes registers live pages on a framework router.

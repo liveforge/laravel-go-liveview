@@ -3,7 +3,6 @@ package live
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -118,7 +117,7 @@ func TestWithinOnEveryTransport(t *testing.T) {
 			if v, ok := e.sockets.Load(sid); ok {
 				s = v.(*pendingSession).s
 			} else {
-				s = e.borrow(sid, httptest.NewRequest("GET", "/", nil))
+				s = pendingOf(e, sid)
 			}
 			look := func() whoPage {
 				s.mu.Lock()

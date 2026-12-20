@@ -53,7 +53,7 @@ func TestURLFields(t *testing.T) {
 		t.Fatalf("first render: %s", body)
 	}
 	id := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(body)[1]
-	s := e.borrow(id, httptest.NewRequest("GET", "/", nil))
+	s := e.borrow(id, sameBrowser(httptest.NewRequest("GET", "/", nil), rec))
 	s.Render()
 
 	urlOf := func(p Patch) string {

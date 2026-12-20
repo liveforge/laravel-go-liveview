@@ -193,9 +193,28 @@ type Config struct {
 	Public fs.FS
 
 	// Owner names who a request comes from, such as a session id plus a
-	// user id. A page's socket joins only from a request with the same
-	// owner as the request that rendered it. Nil accepts any owner.
+	// user id. A page's session takes a websocket, an event or an upload
+	// only from a request with the same owner as the request that
+	// rendered it. Nil ties each browser to a random cookie the engine
+	// sets on its first page (Prefix's path plus "_owner": _live_owner),
+	// HttpOnly and SameSite=Lax, Secure over TLS. livelaravel names the
+	// framework's session and its user.
 	Owner func(r *http.Request) string
+
+	// NoOwnerCookie lets a session take requests from anyone who knows
+	// its id, as before the owner cookie, when Owner is nil: for a client
+	// that keeps no cookies. Leave it off otherwise.
+	NoOwnerCookie bool
+
+	// OwnerValid reports whether owner, who opened r, a websocket or an
+	// event stream that stays open, still is who r comes from: the
+	// request is fixed, so Owner can't tell. It runs before each
+	// websocket message and every minute; on false the browser is told
+	// to reload and the session ends. r's context lasts while the stream
+	// does. Nil: an open stream keeps the owner it opened with.
+	// livelaravel checks the session is still in its store, with the same
+	// user.
+	OwnerValid func(r *http.Request, owner string) bool
 
 	// Transport pins how browsers reach their sessions: "websocket",
 	// "sse" (server-sent events plus HTTP POST) or "http" (POST only).
@@ -726,7 +745,7 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			e.pageError(w, r, err)
 			return
 		}
-		e.pending.Store(s.id, &pendingSession{s: s, owner: e.owner(r), expires: time.Now().Add(e.cfg.SessionTTL)})
+		e.pending.Store(s.id, &pendingSession{s: s, owner: e.pageOwner(w, r), expires: time.Now().Add(e.cfg.SessionTTL)})
 		stored = true
 		e.serveDocument(w, r, page, doc, html)
 		if s.eager.Load() {
@@ -890,13 +909,6 @@ func titleOf(page any) string {
 		return t.Title()
 	}
 	return ""
-}
-
-func (e *Engine) owner(r *http.Request) string {
-	if e.cfg.Owner == nil {
-		return ""
-	}
-	return e.cfg.Owner(r)
 }
 
 // take hands a rendered page's session to the socket of r, once, when r

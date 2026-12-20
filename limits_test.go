@@ -30,7 +30,7 @@ func render(t *testing.T, e *Engine, h http.Handler) (int, string) {
 }
 
 func TestMaxSessions(t *testing.T) {
-	e, _ := New(Config{Templates: os.DirFS("testdata"), MaxSessions: 3})
+	e, _ := New(Config{Templates: os.DirFS("testdata"), MaxSessions: 3, NoOwnerCookie: true}) // borrowed below without the page's cookie
 	h := e.Page(func() any { return &counter{} })
 	var ids []string
 	for range 3 {

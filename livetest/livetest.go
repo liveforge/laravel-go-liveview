@@ -41,8 +41,10 @@ import (
 func init() { testhook.On.Store(true) }
 
 // Doer sends a request through the app and returns the response's
-// status and body. New makes one from an http.Handler; a framework's
-// test client makes one from its own (laravel/livetest does).
+// status and body, keeping cookies between requests as a browser does:
+// a session takes requests only from the browser its page went to. New
+// makes one from an http.Handler; a framework's test client makes one
+// from its own (laravel/livetest does).
 type Doer func(r *http.Request) (status int, body string)
 
 // Client visits live pages of one handler, keeping cookies between
@@ -339,7 +341,7 @@ func (p *Page) apply(msgs []msg) {
 func whyGone(why string) string {
 	switch why {
 	case "owner":
-		return "the owner check failed: Config.Owner names someone else than the page's request (a login, logout or new session cookie in between?)"
+		return "the owner check failed: Config.Owner names someone else than the page's request (a login, logout or new session cookie in between?), or the request lacks the owner cookie the page set (a Doer must keep cookies)"
 	case "expired":
 		return "the session expired (SessionTTL)"
 	case "taken":

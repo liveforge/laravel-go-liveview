@@ -1583,6 +1583,11 @@ livelaravel.New().Services(func(ctx context.Context) any { return services.From(
   and its errors are reported.
 - On a websocket, a session the message saves keeps its cookie; a
   sign-in or sign-out changes the page's owner, and the page reloads.
+  An open websocket checks the session store before each message and
+  every minute: once a sign-out (or a sign-in) has destroyed the session
+  it joined with, its next message reloads the page. With
+  `SESSION_DRIVER=cookie` there is no store to ask, so an open socket
+  keeps working until it reconnects.
 
 ### Testing live pages
 
@@ -1763,7 +1768,9 @@ Other editors can run `live lsp` as an HTML language server.
 | `Failure` | `ErrorText`, and the error's page under `Dev` (livelaravel: the framework's) | `func(ctx, err) live.Failure`: how a failed callback shows (text, status, page, redirect), and reports it |
 | `PageError` | the error's text (livelaravel: the framework's error page) | answers a page whose first render failed |
 | `Dev` | false | re-parses templates on every render and shows full errors |
-| `Owner` | none | ties a page's socket to whoever rendered it (the Laravel package sets it to the session and user) |
+| `Owner` | the owner cookie (livelaravel: the session and user) | `func(*http.Request) string`: names who a request comes from; a session takes a websocket, an event or an upload only from the owner of the request that rendered its page (see [Transports](#transports)) |
+| `NoOwnerCookie` | false | with no `Owner`, sets no owner cookie: anyone who knows a session's id may join it, as before. Only for a client that keeps no cookies |
+| `OwnerValid` | none (livelaravel: the session is still in the store, with the same user) | `func(r *http.Request, owner string) bool`: whether an open websocket's or event stream's owner still is; asked before each websocket message and every minute. On false the browser reloads and the session ends |
 | `NoTracking` | false | turns off skipping unchanged parts (see Performance) |
 | `Transport` | by use | pins `"websocket"`, `"sse"` or `"http"` (see Transports) |
 | `SameRoute` | same path | `func(a, b *url.URL) bool`: which addresses patch instead of navigate |
@@ -2376,5 +2383,27 @@ ask for every tree again if a reply went missing.
   proxy's `X-Forwarded-Proto`; an `http://` page can't post to an
   `https://` one. The socket and the event stream check it too. The client sends the `XSRF-TOKEN` cookie as
   `X-XSRF-TOKEN`, as Axios does.
+- A session belongs to the browser that rendered its page: knowing its
+  id (`data-lv-session`) is not enough to join it. With no
+  `Config.Owner`, the first page sets a random cookie, named after
+  `Prefix` (`_live_owner`), HttpOnly, SameSite=Lax, `Path=/`, and Secure
+  over TLS or behind a proxy that sends `X-Forwarded-Proto: https`. Every
+  POST, upload, event stream and websocket join must carry it.
+  `Config.Owner` names the owner instead, such as a session id and a
+  user id; livelaravel does.
+- A websocket or event stream stays open on the request it opened with,
+  so `Owner` can't see a sign-out after that. `Config.OwnerValid` can:
+  it is asked before each websocket message and every minute, and on
+  false the browser is told to reload (`why: "owner"`), the socket
+  closes and the session ends.
+
+  ```go
+  live.Config{
+  	Owner: func(r *http.Request) string { return shop.SessionID(r) },
+  	OwnerValid: func(r *http.Request, owner string) bool {
+  		return shop.SessionActive(r.Context(), owner) // not signed out since
+  	},
+  }
+  ```
 - Runtime serves them under `Prefix`: `POST /s/{id}`, `GET /s/{id}/events`
   and `GET /s/{id}/poll`.

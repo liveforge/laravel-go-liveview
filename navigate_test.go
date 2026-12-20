@@ -164,12 +164,19 @@ func TestNavigateInSession(t *testing.T) {
 	}
 	a := e.Page(func() any { return &navA{N: 7} })
 	b := e.Page(func() any { return &navB{Rows: []string{"x", "y"}} })
+	var cookies []*http.Cookie // the browser's
 	get := func(h http.Handler, sid string) navReply {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.Header.Set("X-Live-Navigate", "1")
 		req.Header.Set("X-Live-Session", sid)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		if cs := rec.Result().Cookies(); len(cs) > 0 {
+			cookies = cs
+		}
 		var r navReply
 		if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 			t.Fatalf("navigate reply: %v %s", err, rec.Body)
@@ -178,7 +185,7 @@ func TestNavigateInSession(t *testing.T) {
 	}
 	first := get(a, "")
 	sid := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(first.Root)[1]
-	s := e.borrow(sid, httptest.NewRequest("GET", "/", nil))
+	s := pendingOf(e, sid)
 	if s == nil || first.Patch != nil {
 		t.Fatalf("first navigate: %+v", first)
 	}
@@ -236,12 +243,19 @@ func TestNavigateConnectedContext(t *testing.T) {
 	withUser := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		page.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), navUserKey{}, "ada")))
 	})
+	var cookies []*http.Cookie // the browser's
 	get := func(h http.Handler, sid string) navReply {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.Header.Set("X-Live-Navigate", "1")
 		req.Header.Set("X-Live-Session", sid)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		if cs := rec.Result().Cookies(); len(cs) > 0 {
+			cookies = cs
+		}
 		var r navReply
 		if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 			t.Fatalf("navigate reply: %v %s", err, rec.Body)
@@ -250,7 +264,7 @@ func TestNavigateConnectedContext(t *testing.T) {
 	}
 	first := get(withUser, "")
 	sid := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(first.Root)[1]
-	s := e.borrow(sid, httptest.NewRequest("GET", "/", nil))
+	s := pendingOf(e, sid)
 	s.handle(context.Background(), clientMsg{T: "join"})
 	wait := func() []serverMsg {
 		select {
@@ -287,12 +301,19 @@ func TestNavigateSuspenseReady(t *testing.T) {
 	}
 	a := e.Page(func() any { return &navA{N: 7} })
 	d := e.Page(func() any { return &deferPage{} })
+	var cookies []*http.Cookie // the browser's
 	get := func(h http.Handler, sid string) navReply {
 		req := httptest.NewRequest("GET", "/", nil)
 		req.Header.Set("X-Live-Navigate", "1")
 		req.Header.Set("X-Live-Session", sid)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
+		if cs := rec.Result().Cookies(); len(cs) > 0 {
+			cookies = cs
+		}
 		var r navReply
 		if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
 			t.Fatalf("navigate reply: %v %s", err, rec.Body)
@@ -301,7 +322,7 @@ func TestNavigateSuspenseReady(t *testing.T) {
 	}
 	first := get(a, "")
 	sid := regexp.MustCompile(`data-lv-session="([^"]+)"`).FindStringSubmatch(first.Root)[1]
-	s := e.borrow(sid, httptest.NewRequest("GET", "/", nil))
+	s := pendingOf(e, sid)
 	s.Render()
 	r := get(d, sid)
 	if r.Patch == nil {
