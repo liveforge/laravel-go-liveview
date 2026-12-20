@@ -45,7 +45,7 @@ func TestScopedStyle(t *testing.T) {
 			t.Errorf("css missing\n  %s\nin\n%s", want, css)
 		}
 	}
-	if tag := string(e.bundle().scriptTag("/_live")); !strings.Contains(tag, `<link rel="stylesheet" href="/_live/components.css?v=`) {
+	if tag := string(e.bundle().scriptTag("/_live", "")); !strings.Contains(tag, `<link rel="stylesheet" href="/_live/components.css?v=`) {
 		t.Fatalf("link: %s", tag)
 	}
 	w := httptest.NewRecorder()

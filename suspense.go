@@ -81,8 +81,13 @@ const fallbackDelay = "200ms"
 
 // fallbackOpen wraps a fallback, which shows after fallbackDelay. Its
 // boxes keep their space while hidden, so nothing moves when it shows.
-const fallbackOpen = `<lv-fallback><style>lv-fallback{display:contents}lv-fallback>*{animation:lv-fallback 0s ` + fallbackDelay +
-	` backwards}@keyframes lv-fallback{from,to{visibility:hidden}}</style>`
+const fallbackOpen = `<lv-fallback>`
+
+// fallbackStyle is fallbackOpen's style, in the document's <head> with
+// the page's scripts, so it carries their nonce; live.js adds the same
+// rule (lv-fallbacks) for a fallback a later render brings.
+const fallbackStyle = `lv-fallback{display:contents}lv-fallback>*{animation:lv-fallback 0s ` + fallbackDelay +
+	` backwards}@keyframes lv-fallback{from,to{visibility:hidden}}`
 
 // suspend renders a <Suspense>: its fallback until a browser joins,
 // then its content, or its error slot when the content fails.

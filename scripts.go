@@ -648,17 +648,18 @@ func (b *scriptBundle) addFile(fsys fs.FS, from, spec, p string) error {
 	return nil
 }
 
-// scriptTag is the tag {{.Script}} adds for the component scripts.
-func (b *scriptBundle) scriptTag(prefix string) template.HTML {
+// scriptTag is the tag {{.Script}} adds for the component scripts;
+// nonce is the tags' nonce attribute (see nonceAttr).
+func (b *scriptBundle) scriptTag(prefix, nonce string) template.HTML {
 	if b == nil {
 		return ""
 	}
 	var tags template.HTML
 	if b.css != "" {
-		tags = template.HTML(`<link rel="stylesheet" href="` + template.HTMLEscapeString(prefix) + `/components.css?v=` + b.cssHash + `">`)
+		tags = template.HTML(`<link rel="stylesheet" href="` + template.HTMLEscapeString(prefix) + `/components.css?v=` + b.cssHash + `"` + nonce + `>`)
 	}
 	if b.index == "" {
 		return tags
 	}
-	return tags + template.HTML(`<script type="module" src="`+template.HTMLEscapeString(prefix)+`/components.js?v=`+b.hash+`"></script>`)
+	return tags + template.HTML(`<script type="module" src="`+template.HTMLEscapeString(prefix)+`/components.js?v=`+b.hash+`"`+nonce+`></script>`)
 }

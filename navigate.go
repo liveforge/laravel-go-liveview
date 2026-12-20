@@ -69,6 +69,8 @@ type navReply struct {
 	Layout string `json:"layout"`
 	Ops    []any  `json:"ops,omitempty"`
 	Text   string `json:"text,omitempty"`
+	// Nonce replaces each nonceMark in the layout's text.
+	Nonce string `json:"nonce,omitempty"`
 	// Patch, in place of Root, is the page's change in the browser's
 	// own session.
 	Patch *serverMsg `json:"patch,omitempty"`
@@ -96,9 +98,13 @@ func (e *Engine) serveDocument(w http.ResponseWriter, r *http.Request, page any,
 // the browser holds it, else its changes from the one it holds, or it
 // whole.
 func (e *Engine) layoutReply(r *http.Request, page any, text string) navReply {
+	text, marked := markNonce(text, nonceOf(r.Context()))
 	key := layoutKey(text)
 	e.layouts.put(key, text)
 	reply := navReply{Title: titleOf(page), Layout: key}
+	if marked {
+		reply.Nonce = nonceOf(r.Context())
+	}
 	if held := r.Header.Get("X-Live-Layout"); held != key {
 		if old, ok := e.layouts.get(held); ok && held != "" {
 			reply.Ops = layoutPatch(old, text)
@@ -111,6 +117,7 @@ func (e *Engine) layoutReply(r *http.Request, page any, text string) navReply {
 }
 
 func writeNav(w http.ResponseWriter, reply navReply) {
+	nosniff(w)
 	w.Header().Set("Content-Type", "application/vnd.live+json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(reply)

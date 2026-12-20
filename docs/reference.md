@@ -1785,6 +1785,68 @@ Other editors can run `live lsp` as an HTML language server.
 | `StrictHandlers` | false | the browser calls only handlers a template or script names, plus `Handlers` (see [Events](#events)) |
 | `Handlers` | none | handler names the browser may call under `StrictHandlers` that no template names |
 | `Middleware` | none | `func(live.HandlerFunc) live.HandlerFunc` wrappers around every event (see [Middleware](#middleware)) |
+| `NoSecurityHeaders` | false (livelaravel: true) | leaves out the headers a page's response gets unless its handler or the host set them first: `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`. Scripts, stylesheets and JSON replies keep `nosniff` (see [Security headers and CSP](#security-headers-and-csp)) |
+| `Nonce` | none (livelaravel: `vite.CSPNonce`) | `func(r *http.Request) string`: the Content-Security-Policy nonce of `r`'s response, added as `nonce="…"` to every `<script>`, `<style>` and stylesheet `<link>` the engine writes |
+
+### Security headers and CSP
+
+A page's response (its first load, a navigate's reply, the development
+error and debug pages) gets `X-Frame-Options: SAMEORIGIN`,
+`X-Content-Type-Options: nosniff` and
+`Referrer-Policy: strict-origin-when-cross-origin`, each unless the
+handler or the host's middleware set it first. A page another site
+frames, such as an embeddable product widget, sets
+`NoSecurityHeaders: true`, or its own `X-Frame-Options` before the page
+answers. Under livelaravel the framework's `SecurityHeaders` middleware
+sets them, and a route leaves them out with
+`.Without(middleware.SecurityHeaders{})`.
+
+The engine sets no Content-Security-Policy: the app writes its own and
+hands the engine its nonce. Every inline tag the engine writes carries
+it (the page's scripts, the `<Suspense>` fallback's style, the error and
+debug pages' styles), and live.js gives it to the `<style>` elements it
+adds and to the scripts a navigate brings, when they carried the
+reply's nonce:
+
+```go
+type nonceKey struct{}
+
+func withCSP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nonce := rand.Text()
+		w.Header().Set("Content-Security-Policy", "script-src 'nonce-"+nonce+"' 'strict-dynamic'; "+
+			"style-src 'self' 'nonce-"+nonce+"'; object-src 'none'; base-uri 'none'")
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), nonceKey{}, nonce)))
+	})
+}
+
+lv, _ := live.New(live.Config{
+	Templates: os.DirFS("views"),
+	Nonce: func(r *http.Request) string {
+		n, _ := r.Context().Value(nonceKey{}).(string)
+		return n
+	},
+})
+mux.Handle("/products", withCSP(lv.Page(func() any { return &Products{} })))
+mux.Handle("/_live/", withCSP(lv.Runtime()))
+```
+
+With livelaravel, the app's middleware calls `vite.WithCSPNonce`, as for
+its other views; `cspNonce` gives the same value to its own tags.
+
+What the policy still has to allow:
+
+- `style=""` attributes in the app's templates (an island's `$style`
+  among them) need `style-src-attr 'unsafe-inline'`; the engine writes
+  none itself, and live.js sets styles through `el.style`, which a policy
+  allows.
+- An island's `<link rel="modulepreload">` carries no nonce. Under
+  `'strict-dynamic'` the preload is refused but the module still loads,
+  imported by the nonced script; `'self'` in `script-src` allows both.
+- Component and page scripts, islands and the runtime load as files
+  under `Prefix` or from Vite: `'strict-dynamic'` (or `'self'` and the
+  Vite origin) allows them. An island framework that compiles templates
+  in the browser, as Vue's full build does, needs `'unsafe-eval'`.
 
 ## Event options
 

@@ -3,6 +3,9 @@
 (() => {
   "use strict";
   const PREFIX = "__LIVE_PREFIX__";
+  // The page's Content-Security-Policy nonce (Config.Nonce), for the
+  // <style> elements this script adds and the scripts a navigate brings.
+  const NONCE = (document.currentScript || document.querySelector("script[nonce]") || {}).nonce || "";
   // DOM event listened for -> the lv-* name templates use.
   const EVENTS = {
     click: "click", dblclick: "dblclick", submit: "submit", change: "change", input: "input",
@@ -913,6 +916,7 @@
     if (document.getElementById("lv-errors")) return;
     const style = document.createElement("style");
     style.id = "lv-errors";
+    style.nonce = NONCE;
     style.textContent =
       ":where(.lv-toasts){position:fixed;z-index:2147483646;right:1rem;bottom:1rem;display:flex;flex-direction:column;gap:.5rem;max-width:min(24rem,calc(100vw - 2rem))}" +
       ":where(.lv-toast){display:flex;gap:.75rem;align-items:flex-start;padding:.75rem 1rem;border-radius:.5rem;background:#18181b;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,.2)}" +
@@ -1029,7 +1033,7 @@
     root.dispatchEvent(ev);
     if (ev.defaultPrevented || !root.hasAttribute("data-lv-dev")) return;
     import(PREFIX + "/errors.js")
-      .then((m) => m.page(where, err))
+      .then((m) => m.page(where, err, NONCE))
       .then((html) => errorPage(null, html))
       .catch((e) => console.error("live: the error page:", e));
   }
@@ -2417,7 +2421,10 @@
       if (text == null || !text.includes("\0")) return null;
       patch = r.patch || null;
       if (patch && !held) return null;
-      html = text.replace("\0", () => (patch ? held.cloneNode(false).outerHTML : r.root));
+      // The server marks the request's nonce (\x01), so the text stays
+      // the same from one navigate to the next.
+      const full = r.nonce ? text.replaceAll("\x01", r.nonce) : text;
+      html = full.replace("\0", () => (patch ? held.cloneNode(false).outerHTML : r.root));
       next = { key: r.layout, text };
     } else if (type.includes("text/html")) html = await res.text();
     else return null;
@@ -2441,9 +2448,20 @@
   // lv-transition="none" turns it off.
   const transitions = new Map();
   Live.transition = (name, hooks) => transitions.set(name, hooks);
+  // A <Suspense> fallback shows after 200ms, as the server's first paint
+  // styles it (fallbackStyle in suspense.go), for one a later render brings.
+  if (!document.getElementById("lv-fallbacks")) {
+    const style = document.createElement("style");
+    style.id = "lv-fallbacks";
+    style.nonce = NONCE;
+    style.textContent =
+      "lv-fallback{display:contents}lv-fallback>*{animation:lv-fallback 0s 200ms backwards}@keyframes lv-fallback{from,to{visibility:hidden}}";
+    (document.head || document.documentElement).appendChild(style);
+  }
   if (!document.getElementById("lv-transitions")) {
     const style = document.createElement("style");
     style.id = "lv-transitions";
+    style.nonce = NONCE;
     style.textContent =
       ".lv-navigating .lv-page-wait{opacity:.6}" +
       ".lv-page-wait,.lv-page-enter-active{transition:opacity .15s ease}" +
@@ -2574,11 +2592,16 @@
       for (const r of fresh.slice(slots.length)) document.body.appendChild(document.adoptNode(r));
     }
     // Parsed scripts don't run: run the new ones, but not twice a file.
+    // One carrying the reply's nonce gets this page's, which the policy
+    // allows; one without stays blocked under it.
+    const runtime = doc.querySelector('script[src*="' + PREFIX + '/live.js"]');
+    const theirs = runtime ? runtime.nonce || runtime.getAttribute("nonce") : "";
     for (const old of document.body.querySelectorAll("script")) {
       if (kept.has(old) || (held && held.contains(old))) continue;
       if (old.src && have.has(new URL(old.getAttribute("src"), location.href).href)) continue;
       const el = document.createElement("script");
       for (const a of old.attributes) el.setAttribute(a.name, a.value);
+      if (NONCE && theirs && (old.nonce || old.getAttribute("nonce")) === theirs) el.nonce = NONCE;
       el.textContent = old.textContent;
       old.replaceWith(el);
     }

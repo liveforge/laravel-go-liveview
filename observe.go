@@ -104,14 +104,18 @@ func (e *Engine) Debug() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
+		var s *Session
 		if id := r.URL.Query().Get("s"); id != "" {
-			s := e.sessionByID(id)
-			if s == nil {
+			if s = e.sessionByID(id); s == nil {
 				http.NotFound(w, r)
 				return
 			}
+		}
+		e.securePage(w)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = debugTmpl.ExecuteTemplate(w, "head", nonceOf(e.withNonce(r).Context()))
+		if s != nil {
 			_ = debugTmpl.ExecuteTemplate(w, "session", e.describeSession(s))
 			return
 		}
@@ -205,14 +209,14 @@ var debugTmpl = template.Must(template.New("").Funcs(template.FuncMap{
 	"short": func(id string) string { return strings.TrimSpace(id[:min(8, len(id))]) },
 }).Parse(`
 {{define "head"}}<!doctype html><meta charset="utf-8"><title>live debug</title>
-<style>body{font:14px system-ui;margin:2em;color:#222}table{border-collapse:collapse;margin:1em 0}td,th{border-bottom:1px solid #ddd;padding:4px 10px;text-align:left;vertical-align:top}code{font:12px ui-monospace,monospace}.err{color:#b00}</style>{{end}}
+<style{{with .}} nonce="{{.}}"{{end}}>body{font:14px system-ui;margin:2em;color:#222}table{border-collapse:collapse;margin:1em 0}td,th{border-bottom:1px solid #ddd;padding:4px 10px;text-align:left;vertical-align:top}code{font:12px ui-monospace,monospace}.err{color:#b00}</style>{{end}}
 {{define "events"}}<table><tr><th>ago</th><th>handler</th><th>component</th><th>took</th><th>bytes</th><th>error</th></tr>
 {{range .}}<tr><td>{{ago .At}}</td><td><code>{{.Handler}}</code></td><td>{{.Component}}</td><td>{{.Duration}}</td><td>{{.Bytes}}</td><td class="err">{{.Error}}</td></tr>{{end}}</table>{{end}}
-{{define "list"}}{{template "head"}}<h1>Live sessions</h1>
+{{define "list"}}<h1>Live sessions</h1>
 <table><tr><th>session</th><th>page</th><th>transport</th><th>expires in</th></tr>
 {{range .Sessions}}<tr><td><a href="?s={{.ID}}"><code>{{short .ID}}</code></a></td><td><code>{{.Page}}</code></td><td>{{.Transport}}</td><td>{{.Expires}}</td></tr>{{else}}<tr><td colspan="4">none</td></tr>{{end}}</table>
 <h2>Recent events</h2>{{template "events" .Events}}{{end}}
-{{define "session"}}{{template "head"}}<p><a href="?">All sessions</a></p><h1><code>{{.Page}}</code></h1>
+{{define "session"}}<p><a href="?">All sessions</a></p><h1><code>{{.Page}}</code></h1>
 <p>Session <code>{{.ID}}</code>, {{.Transport}}</p>
 <h2>Fields</h2><table>{{range .Fields}}<tr><td><code>{{.Name}}</code></td><td><code>{{.Type}}</code></td><td><code>{{.Value}}</code></td></tr>{{end}}</table>
 <h2>Live components</h2><table><tr><th>path</th><th>id</th><th>type</th></tr>{{range .Components}}<tr><td><code>{{.Path}}</code></td><td>{{.CID}}</td><td><code>{{.Type}}</code></td></tr>{{else}}<tr><td colspan="3">none</td></tr>{{end}}</table>

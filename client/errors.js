@@ -80,7 +80,7 @@ async function source(f) {
 }
 
 // page is the error's page, as HTML.
-export async function page(where, err) {
+export async function page(where, err, nonce) {
   const name = (err && err.name) || "Error";
   const message = (err && err.message) || String(err);
   const stack = (err && err.stack) || "";
@@ -97,7 +97,7 @@ export async function page(where, err) {
   }
   const row = (k, v) => '<div class="row"><dt>' + esc(k) + '</dt><i></i><dd>' + esc(v) + "</dd></div>";
   return (
-    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>' + esc(message) + "</title><style>" + STYLE + "</style></head><body>" +
+    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>' + esc(message) + "</title><style" + (nonce ? ' nonce="' + esc(nonce) + '"' : "") + ">" + STYLE + "</style></head><body>" +
     '<div class="bar"><span class="dot">!</span>Script Error</div>' +
     '<section class="head"><h1>' + esc(name) + '</h1><div class="loc">' + esc(location_) + '</div><p class="msg">' + esc(message) + "</p>" +
     '<div class="badge">LIVE <b>' + esc(where) + "</b></div>" +
