@@ -552,6 +552,17 @@
 
     const busy = new Map(); // ref -> element
     root.lvBusy = busy;
+    // lvSent marks el busy while event ref runs; a form's errors, when
+    // a submit sent it, go to its fields.
+    root.lvSent = (el, ref, name, submit) => {
+      busy.set(ref, el);
+      if (submit) root.lvSubmits.set(ref, el);
+      el.lvEvents = (el.lvEvents || new Map()).set(ref, name);
+      el.setAttribute("aria-busy", "true");
+      el.setAttribute("data-loading", "");
+      el.classList.add("lv-busy");
+      loading(root);
+    };
     // lvFire runs el's lv-<type> event for ev: its modifiers, client
     // commands and handler. Window, document, outside-click and viewport
     // events come here too.
@@ -574,25 +585,11 @@
         const name = el.getAttribute("lv-" + type);
         if (!name) return;
         if (name.startsWith("$s:") || name.startsWith("$h:")) return scriptHandler(root, el, type, name, ev);
-        let args;
         const pos = el.getAttribute("lv-" + type + "-args");
-        if (pos !== null) args = { $args: JSON.parse(pos) };
-        else {
-          args = values(el);
-          if (type === "submit") Object.assign(args, formArgs(el));
-          else if ((type === "change" || type === "input" || type === "keydown" || type === "keyup" || type === "focus" || type === "blur") && "value" in el && el.tagName !== "BUTTON") {
-            args[el.name || "value"] = el.type === "checkbox" ? el.checked : el.value;
-          }
-        }
+        const args = pos !== null ? { $args: JSON.parse(pos) } : eventArgs(el, type);
         const msg = { t: "event", c: scope(root, el), name, args };
         send(msg);
-        busy.set(msg.ref, el);
-        if (type === "submit") root.lvSubmits.set(msg.ref, el);
-        el.lvEvents = (el.lvEvents || new Map()).set(msg.ref, name);
-        el.setAttribute("aria-busy", "true");
-        el.setAttribute("data-loading", "");
-        el.classList.add("lv-busy");
-        loading(root);
+        root.lvSent(el, msg.ref, name, type === "submit");
       };
       const ask = el.getAttribute("lv-confirm");
       if (ask !== null) {
@@ -865,9 +862,52 @@
     if (el) el.focus();
   }
 
+  // eventArgs is what el's lv-<type> event sends without (…): its
+  // lv-value-* attributes, and a submit's form fields or a field's value.
+  function eventArgs(el, type) {
+    const args = values(el);
+    if (type === "submit") Object.assign(args, formArgs(el));
+    else if ((type === "change" || type === "input" || type === "keydown" || type === "keyup" || type === "focus" || type === "blur") && "value" in el && el.tagName !== "BUTTON") {
+      args[el.name || "value"] = el.type === "checkbox" ? el.checked : el.value;
+    }
+    return args;
+  }
+
+  // eventCtx is the ctx a page script's function gets from the template
+  // (@submit="save"): the event, the element it is on, that element's
+  // form, the form's fields and the field's value. Passed to a Go call,
+  // Save(ctx), it sends what @submit="Save" would. Frozen: a script
+  // reads it, and its own fields are the browser's, as any event's.
+  function eventCtx(el, type, ev) {
+    const form = el instanceof HTMLFormElement ? el : el.form || el.closest("form");
+    return Object.freeze({
+      event: ev,
+      el,
+      form,
+      get fields() { return form ? formArgs(form) : {}; },
+      value: "value" in el && el.tagName !== "BUTTON" ? (el.type === "checkbox" ? el.checked : el.value) : undefined,
+      [ctxSends]: () => ({ el, args: eventArgs(el, type), submit: type === "submit" }),
+    });
+  }
+  const ctxSends = Symbol("lv.ctx");
+
+  // sentForm is what a script's Go call sends for its one argument when
+  // that is a ctx, a <form>, an event on one (a submit's) or a FormData:
+  // the fields, as @submit="Save" sends them; null for other arguments.
+  function sentForm(args) {
+    if (!args || args.length !== 1 || !args[0] || typeof args[0] !== "object") return null;
+    const a = args[0];
+    if (a[ctxSends]) return a[ctxSends]();
+    if (a instanceof FormData) return { el: null, args: formArgs(a), submit: true };
+    const el = a instanceof HTMLFormElement ? a : a instanceof Event && a.target instanceof Element ? a.target.closest("form") : null;
+    return el ? { el, args: Object.assign(values(el), formArgs(el)), submit: true } : null;
+  }
+
+  // formArgs is a form's fields (or a FormData's), a name given twice as
+  // a list.
   function formArgs(form) {
     const args = {};
-    for (const [k, v] of new FormData(form)) {
+    for (const [k, v] of form instanceof FormData ? form : new FormData(form)) {
       if (k in args) args[k] = [].concat(args[k], v);
       else args[k] = v;
     }
@@ -1787,11 +1827,17 @@
       field: (name) => (page.fieldsData || {})[name],
       fields: (fn) => page.fieldFns.push(fn),
       // go(name, args) calls the page's Go method: it resolves to null,
-      // or to { error, errors } when it failed.
+      // or to { error, errors } when it failed. Given a form, its submit
+      // event or a FormData, it sends the form's fields, as
+      // @submit="Save" does: the form is busy meanwhile and its fields
+      // show the errors.
       go: (name, args) => {
         page.flush();
+        const form = sentForm(args);
         return new Promise((resolve) => {
-          const ref = root.lvSend({ t: "event", c: scope(root, m), name, args: { $args: plain(args) } });
+          const el = form && form.el;
+          const ref = root.lvSend({ t: "event", c: scope(root, el || m), name, args: form ? form.args : { $args: plain(args) } });
+          if (el) root.lvSent(el, ref, name, form.submit);
           root.lvWaiters.set(ref, (r) => resolve(r.ok ? null : { error: r.error, errors: r.errors }));
         });
       },
@@ -1906,8 +1952,8 @@
     else r.value = el.value;
   }
 
-  // scriptHandler runs a page script's function ("$s:name", given the
-  // event, or the arguments the server wrote) or an inline handler
+  // scriptHandler runs a page script's function ("$s:name", given a
+  // ctx (eventCtx), or the arguments the server wrote) or an inline handler
   // ("$h:n"): the browser's, sent nowhere.
   function scriptHandler(root, el, type, name, ev) {
     const page = root.lvPage;
@@ -1922,7 +1968,7 @@
         const fn = page.scope[name.slice(3)];
         if (typeof fn !== "function") throw new Error("the script has no function " + name.slice(3));
         const pos = el.getAttribute("lv-" + type + "-args");
-        out = pos !== null ? fn(...JSON.parse(pos)) : fn(ev);
+        out = pos !== null ? fn(...JSON.parse(pos)) : fn(eventCtx(el, type, ev));
       }
       if (out && typeof out.catch === "function") out.catch(fail);
     } catch (e) {
