@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -96,6 +97,7 @@ type state struct {
 	b      *treeclient.Browser
 	ref    int
 	filled map[*node]string // values Fill typed into plain inputs, by element
+	refs   map[string]any   // the page script's refs, as the browser holds them
 	dom    *node            // the parsed page, until the next change
 
 	// Body is the page's first load.
@@ -118,6 +120,7 @@ type msg struct {
 	Errors  map[string][]string `json:"errors,omitempty"`
 	Valid   bool                `json:"valid,omitempty"`
 	Pending bool                `json:"pending,omitempty"`
+	Refs    map[string]any      `json:"refs,omitempty"`
 }
 
 var (
@@ -239,6 +242,37 @@ func (p *Page) Set(field string, value any) *Page {
 	return p.event("$set", map[string]any{"field": field, "value": value})
 }
 
+// SetRef sets a ref of the page's script as the browser does when its
+// code changes it (open.value = true): the server's mirror takes it and
+// draws what reads it (a component's :open, a :for). A click on a
+// browser handler (@click="open = true", @submit="save") can't run in
+// a test; set what it sets instead.
+func (p *Page) SetRef(name string, value any) *Page {
+	p.t.Helper()
+	p.Ref("")
+	p.refs[name] = value
+	q := &Page{state: p.state}
+	return q.event("$refs", map[string]any{name: value})
+}
+
+// Ref is a ref of the page's script as the browser holds it: its first
+// value, then what SetRef and the server's live.SetRef set. JSON
+// numbers are float64. nil for a name the script doesn't have.
+func (p *Page) Ref(name string) any {
+	p.t.Helper()
+	if p.refs == nil {
+		p.refs = map[string]any{}
+		if m := refsAttr.FindStringSubmatch(p.Body); m != nil {
+			if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &p.refs); err != nil {
+				p.t.Fatalf("livetest: the page's refs: %v", err)
+			}
+		}
+	}
+	return p.refs[name]
+}
+
+var refsAttr = regexp.MustCompile(`data-lv-refs="([^"]*)"`)
+
 // File is a file Upload sends.
 type File struct {
 	Name    string
@@ -329,6 +363,12 @@ func (p *Page) apply(msgs []msg) {
 				p.t.Fatalf("livetest: applying a reply: %v", err)
 			}
 			p.dom, p.filled = nil, nil // what the user typed goes with the elements
+		}
+		if len(m.Refs) > 0 {
+			p.Ref("") // the page's own first
+			for k, v := range m.Refs {
+				p.refs[k] = v // live.SetRef: the browser's ref follows
+			}
 		}
 		if m.T == "render" && m.Ref != 0 {
 			continue // the join's: not an action's

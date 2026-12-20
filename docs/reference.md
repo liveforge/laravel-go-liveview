@@ -1192,6 +1192,8 @@ A page's `<script setup>` may hold browser state and functions, as Vue's: the pa
 - **Go reads and sets refs**: `live.Ref[bool](ctx, "open")` is the browser's last value, `live.SetRef(ctx, "open", false)` sets it and the browser's ref follows with the reply.
 - **Moving state to Go**: give the page a field (`Open live.State[bool]`), drop the ref and write `Open` in the template; a ref that a field of the page now holds fails at startup, saying so.
 - Refs are deep (`items.value.push(x)` is seen); `v-model` on a number input gives a number. `watch`, `watchEffect`, `onMount` and `nextTick` are in scope.
+- **In the editor**, `live lsp` completes and describes the script's scope (`ref`, `computed`, `watch`…), the page's Go handlers and fields, the script's own names, `ctx`'s members in a function the template calls, and a ref's `.value`; it reports a `ctx` member that doesn't exist. **In tests**, `livetest`'s `SetRef` and `Ref` stand for the browser (see [Testing live pages](#testing-live-pages)).
+- **A page beside its Go files** (a struct embedding `live.LiveComponent`, as `live new page` writes) has a page script when its setup declares a `ref` or `computed`, or a function a lowercase `@event` calls; it is then read as a page only, not as a component tag too. A setup of imports, or of component code (`el`, `props`), stays a component's.
 - A layout's setup, and a page's that defines templates, still hold only imports. Under `Config.Vite` the page scripts are still served by the engine, so they import `.js` files by relative path, not npm packages.
 
 **Security.** The browser is untrusted, as for any event:
@@ -1645,6 +1647,14 @@ func TestLevels(t *testing.T) {
   and shows the route's 422 or runs `lv-success`, as the browser does.
 - `livetest.State[*Levels](page)` is the page's struct (or a live
   component's, after `Component`), to assert on Go values.
+- A [page script](#page-scripts)'s code runs in the browser, not in a
+  test: `SetRef("open", true)` sets a ref as the script would, and the
+  server draws what reads it from its mirror (a component's `:open`, a
+  `:for`); `Ref("open")` is the ref as the browser holds it, including
+  what a handler's `live.SetRef` set. Clicking an element whose handler
+  is the script's (`@click="open = true"`, `@submit="save"`) fails,
+  saying so: set the refs it sets, and `Call` or `Submit` the Go handler
+  it calls.
 - `livetest.Render(t, lv, &Card{Title: "x"})` renders one component
   with the app's engine, without a page.
 

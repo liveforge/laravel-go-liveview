@@ -430,7 +430,9 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			path = from.parent
 		}
 	}
-	// A State the event changed draws its owner again.
+	// A State the event changed draws its owner again; one given a ref
+	// writes the ref.
+	s.refStates(before)
 	path = s.statePath(path, before)
 	if path == "" {
 		entry = nil

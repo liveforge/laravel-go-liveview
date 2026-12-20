@@ -228,6 +228,9 @@ func (p *Page) inScope(n *node) *Page {
 func (p *Page) fire(el *node, typ string, extra map[string]any) *Page {
 	p.t.Helper()
 	name := el.get("lv-" + typ)
+	if strings.HasPrefix(name, "$s:") || strings.HasPrefix(name, "$h:") {
+		p.t.Fatalf("livetest: the @%s here runs in the browser (the page script's %s), which a test can't run: set what it sets with page.SetRef, and call Go handlers with Call or Submit", typ, map[bool]string{true: "function " + strings.TrimPrefix(name, "$s:"), false: "inline handler"}[strings.HasPrefix(name, "$s:")])
+	}
 	args := map[string]any{}
 	if pos, ok := el.attr("lv-" + typ + "-args"); ok {
 		var list []any

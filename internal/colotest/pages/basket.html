@@ -1,0 +1,14 @@
+<script setup>
+  import EmptyState from "../components/empty_state"
+
+  const open = ref(false)
+  async function place(ctx) {
+    if (!(await Place(ctx))) open.value = false
+  }
+</script>
+
+<main>
+  <EmptyState message="Basket" @click="open = true" />
+  <p class="state" :if="open">open</p>
+  <form @submit="place"><input name="Item"></form>
+</main>

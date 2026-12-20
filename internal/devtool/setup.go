@@ -194,6 +194,9 @@ func (s *lsp) setupCompletion(uri, text string, off int) ([]map[string]any, bool
 	if items, ok := s.importNameCompletion(uri, text, from, off); ok {
 		return items, true
 	}
+	if s.isPageScript(uri, text) {
+		return s.pageSetupCompletion(uri, text, from, to, off), true
+	}
 	c := s.fileComponent(uri)
 	items := []map[string]any{}
 	i := off
@@ -248,6 +251,9 @@ func (s *lsp) setupHover(uri, text string, off int) (string, int, int, bool) {
 	if !ok || off < from || off > to {
 		return "", 0, 0, false
 	}
+	if s.isPageScript(uri, text) {
+		return s.pageSetupHover(uri, text, from, to, off)
+	}
 	at, end := off, off
 	for at > from && isIdentByte(text[at-1]) {
 		at--
@@ -291,11 +297,11 @@ func (s *lsp) diagnoseSetup(uri, text string) []diag {
 	if !ok {
 		return nil
 	}
-	out := s.diagnoseOn(text, from, to)
-	c := s.fileComponent(uri)
-	if c == nil {
-		return out
+	if s.isPageScript(uri, text) {
+		return diagnosePageSetup(text, from, to)
 	}
+	c := s.fileComponent(uri)
+	out := s.diagnoseOn(text, from, to)
 	var keys []string
 	known := map[string]bool{}
 	for _, p := range c.Props {
