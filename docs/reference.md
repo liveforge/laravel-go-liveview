@@ -1728,7 +1728,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `Layout` | the one component embedding `live.Layout`, else a minimal document | the component that wraps a page on its first render (see below) |
 | `Prefix` | `/_live` | where `Runtime()` is mounted |
 | `SessionTTL` | 1 minute | how long a session waits for its browser to join, or to rejoin |
-| `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event; any other failure is logged with `slog` (the app's log, the terminal with `LOG_CHANNEL=stderr`), with a panic's stack under `Dev` |
+| `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event; any other failure is logged with `slog` (the app's log, the terminal with `LOG_CHANNEL=stderr`), with a panic's stack under `Dev`. A value the browser sent that doesn't fit its field shows plainly (`live: Count: must be a number`); under `Dev`, with the JSON decoder's text |
 | `Failure` | `ErrorText`, and the error's page under `Dev` (livelaravel: the framework's) | `func(ctx, err) live.Failure`: how a failed callback shows (text, status, page, redirect), and reports it |
 | `PageError` | the error's text (livelaravel: the framework's error page) | answers a page whose first render failed |
 | `Dev` | false | re-parses templates on every render and shows full errors |
@@ -2308,7 +2308,10 @@ These are measured on a 1,000-row table where one cell changes.
   and hidden inputs are not kept.
 - State the form implies, such as rows the user added, comes back
   through a `Recover` method taking the form's type. It is checked when
-  the page is registered, like `Mount`:
+  the page is registered, like `Mount`. The values bind as the form's
+  `@submit` would: fields tagged `live:"-"` or `json:"-"` stay empty, a
+  form with rules is validated and isn't recovered when it fails, and
+  under `StrictHandlers` the handler must be one the browser may call:
 
   ```go
   func (p *OrderEdit) Recover(ctx context.Context, f OrderForm) error {
@@ -2335,7 +2338,10 @@ ask for every tree again if a reply went missing.
   ref, and the server answers it from its last reply instead of running
   the handler twice.
 - POSTs need a same-origin `Origin` and a JSON body, and pass the same
-  owner check as the socket. The client sends the `XSRF-TOKEN` cookie as
+  owner check as the socket. Same origin means the host and, where the
+  server knows it, the scheme: `https` on a TLS connection, else a
+  proxy's `X-Forwarded-Proto`; an `http://` page can't post to an
+  `https://` one. The socket and the event stream check it too. The client sends the `XSRF-TOKEN` cookie as
   `X-XSRF-TOKEN`, as Axios does.
 - Runtime serves them under `Prefix`: `POST /s/{id}`, `GET /s/{id}/events`
   and `GET /s/{id}/poll`.

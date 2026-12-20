@@ -262,7 +262,21 @@ type Failure struct {
 }
 
 // PublicError is an error whose message is safe to show a visitor.
-type PublicError struct{ Msg string }
+type PublicError struct {
+	Msg    string
+	detail string // Msg with the cause's own text, shown in Config.Dev
+}
+
+// publicErr is a PublicError of prefix and err: a value that didn't
+// convert shows plainly, its decoder's text only in Config.Dev.
+func publicErr(prefix string, err error) *PublicError {
+	pe := &PublicError{Msg: prefix + ": " + err.Error()}
+	var ce *convertError
+	if errors.As(err, &ce) {
+		pe.detail = prefix + ": " + ce.err.Error()
+	}
+	return pe
+}
 
 func (e *PublicError) Error() string { return e.Msg }
 
@@ -899,6 +913,9 @@ func (e *Engine) errorText(err error) string {
 	}
 	var pe *PublicError
 	if errors.As(err, &pe) {
+		if e.cfg.Dev && pe.detail != "" {
+			return pe.detail
+		}
 		return pe.Msg
 	}
 	if e.cfg.Dev {
