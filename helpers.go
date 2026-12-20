@@ -198,8 +198,9 @@ func (cs *componentScript) importedHelpers() map[string]importedHelper {
 // pageHelpers keeps only a page's imported helpers: its scripts are the
 // page's to load, not a component's.
 func pageHelpers(cs *componentScript) *componentScript {
-	if cs == nil || len(cs.helpers) == 0 {
+	if cs == nil || len(cs.helpers) == 0 && cs.pageCode == "" {
 		return nil
 	}
-	return &componentScript{helpers: cs.helpers}
+	// A page's browser code goes with it too (pagescripts.go).
+	return &componentScript{helpers: cs.helpers, file: cs.file, setupLine: cs.setupLine, pageCode: cs.pageCode}
 }

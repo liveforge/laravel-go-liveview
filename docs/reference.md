@@ -1102,6 +1102,52 @@ loads.
 with its Go type's JSON. `on("ChartPoints", (m) => m.points)` knows
 `m.points` is a `number[]`, and a name nothing sends is an error.
 
+## Page scripts
+
+A page's `<script setup>` may hold browser state and functions, as Vue's: the page works like a frontend, and reaches the server only when it calls Go.
+
+```html
+<script setup>
+  import { Button, Dialog } from "github.com/liveforge/liveui/components"
+
+  const open = ref(false)                      // browser state
+  const editing = ref(null)
+  const title = computed(() => editing.value ? "Edit level" : "Add level")
+
+  function add() { editing.value = null; open.value = true }   // any JavaScript
+  function edit(row) { editing.value = row; open.value = true }
+  async function save() {
+    const err = await Save(editing.value?.ID ?? 0)              // Go: a live event
+    if (!err) open.value = false
+  }
+</script>
+
+<Button @click="add">Add</Button>
+<button @click="edit(row)">Edit</button>      <!-- row: the server's, sent as JSON -->
+<button @click="open = !open">Toggle</button>  <!-- an inline handler -->
+<p :if="open">{{ title }}</p>
+<input v-model="name">
+<Dialog :open="open">…</Dialog>
+```
+
+- **Lowercase names are the browser's**, exported names Go's. `@click="add"` runs the script's function in the browser; `@click="Save"` is a live event, as always. Inside a function, `Save(…)` calls the page's Go handler and resolves to `null`, or to `{ error, errors }` when it failed; `Rows` reads a page field (sent with the page and each patch).
+- **What the template reads changes at once** when the browser can work it out from the script's values alone: text (`{{ title }}`), a bound attribute (`:title`, `:href`), `:class="{ on: open }"`, an `:if`/`:else` chain (kept in the page and shown or hidden, as Vue's `v-show`) and `v-model`. Anything else that reads a ref (a component's prop, a `:for`, `len(items)`) is drawn by the server from its **mirror**: each ref is kept in the session, the browser sending what changed, so a redraw never sets a ref back.
+- **The first paint** is the server's: a ref starts as a literal (`false`, `0`, `""`, `null`, `[]`, `{…}`), and a computed the template reads is an expression (`computed(() => …)`, without `?.`, `??` or arrow functions inside). Function bodies are any JavaScript.
+- **A ref for a component's `live.State` prop** (`<Dialog :open="open">`) is shared: the component's `set("open", false)` writes the ref.
+- **Go reads and sets refs**: `live.Ref[bool](ctx, "open")` is the browser's last value, `live.SetRef(ctx, "open", false)` sets it and the browser's ref follows with the reply.
+- **Moving state to Go**: give the page a field (`Open live.State[bool]`), drop the ref and write `Open` in the template; a ref that a field of the page now holds fails at startup, saying so.
+- Refs are deep (`items.value.push(x)` is seen); `v-model` on a number input gives a number. `watch`, `watchEffect`, `onMount` and `nextTick` are in scope.
+- A layout's setup, and a page's that defines templates, still hold only imports. Under `Config.Vite` the page scripts are still served by the engine, so they import `.js` files by relative path, not npm packages.
+
+**Security.** The browser is untrusted, as for any event:
+
+- It may call only the page's event handlers (`func(ctx, …) error`), through the same checks and middleware as `@click`; a script calling any other method fails at startup.
+- It may write only the refs the script declares, each at most 64 KB as JSON and 64 per message; never a field.
+- The script reads only the page fields it names, never one tagged `live:"-"` or `json:"-"`; their values go to the browser.
+- Bindings set text, never HTML, bound URL attributes take only safe schemes (`javascript:` becomes `#unsafe`), and an event attribute (`:onclick`) can't be bound. The runtime uses no `eval` or `new Function`, so a strict CSP holds.
+
+`live lsp` knows the script's names: it completes refs and computed values in expressions and functions in `@events`, goes from a name to its declaration, and reports a function the script lacks.
+
 ## Streams
 
 A feed, a chat or a log can grow without bound. Make it a `live.Stream`:

@@ -2,6 +2,7 @@ package devtool
 
 import (
 	"fmt"
+	"github.com/liveforge/laravel-go-liveview/internal/pagescript"
 	"sort"
 	"strings"
 )
@@ -106,6 +107,15 @@ func (s *lsp) handlerItems(uri, text string, a xattr, off int) []map[string]any 
 		i--
 	}
 	r := rng{offsetPos(text, i), offsetPos(text, off)}
+	// A page script's functions: the browser's handlers.
+	for _, d := range pageScriptDecls(text) {
+		if d.Kind == pagescript.Func {
+			items = append(items, map[string]any{
+				"label": d.Name, "kind": 3, "detail": "the page script's function (the browser's)",
+				"textEdit": map[string]any{"range": r, "newText": d.Name},
+			})
+		}
+	}
 	if t := s.ownerOf(uri); t != nil {
 		for _, m := range t.handlers(true) {
 			insert := m.Name
@@ -250,13 +260,28 @@ func (s *lsp) diagnoseEvents(uri, text string) []diag {
 	}
 	sort.Strings(names)
 	var out []diag
+	decls := pageScriptDecls(text)
 	for _, tag := range scanAllTags(text) {
 		for _, a := range tag.attrs {
 			if !isEventAttr(a.name) || a.valAt < 0 {
 				continue
 			}
+			if inlineRefHandler(decls, text[a.valAt:a.valTo]) {
+				continue // sets a ref: the browser's
+			}
 			for _, c := range calls(text, a) {
 				name := text[c[0]:c[1]]
+				if decls != nil && lowerName(name) {
+					// Lowercase: a function of the page's script.
+					if scriptFunc(decls, name) == nil {
+						msg := "the script has no function " + name
+						if dm := didYouMean(name, scriptFuncNames(decls)); dm != "" {
+							msg += " (did you mean " + dm + "?)"
+						}
+						out = append(out, diag{c[0], c[1], msg})
+					}
+					continue
+				}
 				m := t.Methods[name]
 				switch {
 				case m == nil || reserved[name]:

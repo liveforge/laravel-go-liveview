@@ -36,6 +36,14 @@ type Session struct {
 	// their shared value (state.go).
 	states map[any]stateRef
 
+	// refs mirror the page script's refs (pagescripts.go): what the
+	// browser last sent, for the page instance refsPage; refsOut are those
+	// the server set since the last reply.
+	refsMu   sync.Mutex
+	refs     map[string]any
+	refsPage any
+	refsOut  map[string]any
+
 	mu sync.Mutex
 	sh *shadow // what the browser holds
 	js []Command
@@ -160,6 +168,9 @@ type Patch struct {
 	// Held, on a join's reply, says the page the browser shows is these
 	// trees already: it takes them without touching the page.
 	Held bool `json:"held,omitempty"`
+	// Refs are the page script's refs the server set while handling the
+	// event (live.SetRef, a component's set), for the browser's refs.
+	Refs map[string]any `json:"refs,omitempty"`
 }
 
 type sessionKey struct{}
@@ -312,7 +323,18 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 		switch name {
 		case SetEvent:
 			field, _ := args["field"].(string)
+			if ref, ok := strings.CutPrefix(field, refField); ok && target == s.page {
+				// A ref passed to a component's State prop.
+				err = s.browserRefs(map[string]any{ref: args["value"]}, true)
+				break
+			}
 			err = setField(target, field, args["value"])
+		case refsEvent:
+			if target != s.page {
+				err = &PublicError{Msg: "live: refs belong to the page"}
+				break
+			}
+			err = s.browserRefs(args, false)
 		case uploadEvent:
 			err = s.applyUpload(ctx, target)
 		case ValidateEvent:
@@ -394,7 +416,7 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 	if err != nil {
 		return s.fail(ctx, err, s.js)
 	}
-	return s.stamp(Patch{Trees: trees, JS: s.js, Listen: s.upgrade(), Errors: shown, Valid: valid})
+	return s.stamp(Patch{Trees: trees, JS: s.js, Listen: s.upgrade(), Errors: shown, Valid: valid, Refs: s.takeRefsOut()})
 }
 
 // upgrade moves a page on the HTTP transport that started listening to

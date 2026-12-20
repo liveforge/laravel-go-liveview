@@ -52,7 +52,10 @@
   };
   Live.components = (map) => {
     for (const [tag, load] of Object.entries(map)) loaders.set(tag, load);
-    roots.forEach((r) => mountSetups(r));
+    roots.forEach((r) => {
+      mountSetups(r);
+      mountPage(r);
+    });
   };
   // Live.scan() starts the component scripts of markup a page's own
   // script added (a row cloned from a <template>), and ends those of
@@ -79,6 +82,7 @@
     let dropped = false;
     let stopped = false;
     let failures = 0; // websockets that closed before the join's reply
+    let joinedOnce = false; // a join's reply came before: the next is a rejoin
     root.lvV = 0; // the version of the trees this page holds
 
     const send = (msg) => {
@@ -111,6 +115,9 @@
     trapFocus(root);
     mountIslands(root);
     mountSetups(root);
+    mountPage(root);
+    root.addEventListener("input", (ev) => modelInput(root, ev));
+    root.addEventListener("change", (ev) => modelInput(root, ev));
 
     // Typed input outlives a lost session: before the reload a gone
     // session asks for, the root's bound fields and form values are kept
@@ -238,6 +245,11 @@
       releaseParked();
       updateSetups(root, changed);
       mountSetups(root);
+      if (msg.refs && root.lvPage && root.lvPage.ready) root.lvPage.fromServer(msg.refs);
+      mountPage(root);
+      // A join: the server may have lost the refs' mirror (a restart).
+      if (msg.t === "render" && root.lvPage && root.lvPage.ready && joinedOnce) root.lvPage.resync();
+      if (msg.t === "render") joinedOnce = true;
       watchViewports(root);
       if (msg.t === "render") {
         early.splice(0).forEach(receive);
@@ -558,6 +570,7 @@
         if (js) JSON.parse(js).forEach((cmd) => run(root, cmd));
         const name = el.getAttribute("lv-" + type);
         if (!name) return;
+        if (name.startsWith("$s:") || name.startsWith("$h:")) return scriptHandler(root, el, type, name, ev);
         let args;
         const pos = el.getAttribute("lv-" + type + "-args");
         if (pos !== null) args = { $args: JSON.parse(pos) };
@@ -1510,6 +1523,13 @@
             const to = (parse(el, "data-lv-props").$states || {})[prop];
             if (!to) throw new Error("live: " + tag + ": set(" + JSON.stringify(prop) + "): no live.State prop " + prop + " was passed to it");
             inst.props[prop] = value;
+            // A page script's ref: set it, and the mirror follows.
+            const page = root.lvPage;
+            const r = to.f.startsWith("$ref:") && page && page.ready && page.scope[to.f.slice(5)];
+            if (r && r.__lvRef) {
+              r.value = value;
+              return;
+            }
             root.lvSend({ t: "event", c: to.c, name: "$set", args: { field: to.f, value } });
           },
         });
@@ -1525,6 +1545,382 @@
           }
         }
       }).catch((e) => scriptError(root, "the script of component " + tag, e));
+    }
+  }
+
+  // Page scripts (#147): a page's <script setup> declares browser state
+  // as Vue's (ref, computed, watch) and functions, any JavaScript. The
+  // server draws the first paint and mirrors each ref ($refs), so a patch
+  // never sets one back; bindings the template marked change at once.
+  let activeEffect = null;
+  const track = (subs) => {
+    if (activeEffect) {
+      subs.add(activeEffect);
+      activeEffect.deps.add(subs);
+    }
+  };
+  const trigger = (subs) => {
+    for (const e of [...subs]) e.schedule ? e.schedule() : e.run();
+  };
+  function makeEffect(fn, schedule) {
+    const e = {
+      deps: new Set(),
+      stopped: false,
+      schedule,
+      run() {
+        if (e.stopped) return;
+        for (const d of e.deps) d.delete(e);
+        e.deps.clear();
+        const prev = activeEffect;
+        activeEffect = e;
+        try {
+          return fn();
+        } finally {
+          activeEffect = prev;
+        }
+      },
+      stop() {
+        e.stopped = true;
+        for (const d of e.deps) d.delete(e);
+        e.deps.clear();
+      },
+    };
+    return e;
+  }
+  // deep makes an object or array a ref holds notify it when changed
+  // (list.value.push(x)), as Vue's refs are deep.
+  const raws = new WeakMap(); // proxy -> its object
+  function deep(v, notify, cache) {
+    if (v === null || typeof v !== "object" || raws.has(v)) return v;
+    if (cache.has(v)) return cache.get(v);
+    const p = new Proxy(v, {
+      get: (t, k, r) => deep(Reflect.get(t, k, r), notify, cache),
+      set: (t, k, val, r) => {
+        const old = t[k];
+        const ok = Reflect.set(t, k, raws.get(val) || val, r);
+        if (!Object.is(old, val) || k === "length") notify();
+        return ok;
+      },
+      deleteProperty: (t, k) => {
+        const ok = Reflect.deleteProperty(t, k);
+        notify();
+        return ok;
+      },
+    });
+    raws.set(p, v);
+    cache.set(v, p);
+    return p;
+  }
+  function makeRef(v, isDeep, onSet) {
+    const subs = new Set();
+    let cache = new WeakMap();
+    const changed = () => {
+      if (r.onSet) r.onSet(v);
+      trigger(subs);
+    };
+    const r = {
+      __lvRef: true,
+      onSet,
+      get value() {
+        track(subs);
+        return isDeep ? deep(v, changed, cache) : v;
+      },
+      set value(n) {
+        n = raws.get(n) || n;
+        if (Object.is(n, v)) return;
+        v = n;
+        cache = new WeakMap();
+        changed();
+      },
+      // quiet sets it without telling the server (a value from it).
+      quiet(n) {
+        if (Object.is(n, v)) return;
+        v = n;
+        cache = new WeakMap();
+        trigger(subs);
+      },
+      raw: () => v,
+    };
+    return r;
+  }
+  function makeComputed(fn) {
+    const subs = new Set();
+    let v, dirty = true;
+    const e = makeEffect(() => { v = fn(); }, () => {
+      if (!dirty) {
+        dirty = true;
+        trigger(subs);
+      }
+    });
+    return {
+      __lvRef: true,
+      get value() {
+        track(subs);
+        if (dirty) {
+          dirty = false;
+          e.run();
+        }
+        return v;
+      },
+    };
+  }
+  const unref = (x) => (x && x.__lvRef ? x.value : x);
+  // The page's ref values as plain data, for the server.
+  const plain = (v) => (v === undefined ? null : JSON.parse(JSON.stringify(v)));
+
+  // URL attributes a binding sets take only safe schemes, as
+  // html/template's do; event handler attributes are never set.
+  const urlAttrs = new Set(["href", "src", "action", "formaction", "poster", "xlink:href", "ping", "background", "cite", "data"]);
+  const safeURL = (v) => {
+    const s = String(v).trim();
+    return /^(?:https?:|mailto:|tel:|[^:]*$|[^:]*[/?#])/i.test(s) && !/^(?:javascript|data|vbscript):/i.test(s.replace(/[\s\u0000-\u001f]/g, "")) ? s : "#unsafe";
+  };
+  function setBound(el, attr, v) {
+    if (/^on/i.test(attr)) return;
+    if (attr === "class*") {
+      for (const [k, on] of Object.entries(v || {})) for (const c of k.split(/\s+/).filter(Boolean)) el.classList.toggle(c, !!on);
+      return;
+    }
+    if (v === false || v == null) {
+      if (el.hasAttribute(attr)) el.removeAttribute(attr);
+      return;
+    }
+    let s = v === true ? "" : String(v);
+    if (urlAttrs.has(attr.toLowerCase())) s = safeURL(s);
+    if (el.getAttribute(attr) !== s) el.setAttribute(attr, s);
+    if (attr === "value" && "value" in el && el !== document.activeElement && el.value !== s) el.value = s;
+  }
+
+  // mountPage starts the page's script, or, the same page, takes the
+  // fields the patch brought and binds the markup again.
+  function mountPage(root) {
+    const m = one(root, "template[data-lv-page]");
+    const tag = m && m.getAttribute("data-lv-page");
+    const page = root.lvPage;
+    if (page && page.tag === tag) {
+      if (page.ready) {
+        page.fieldsData = parse(m, "data-lv-fields");
+        for (const fn of page.fieldFns) fn();
+        bindPage(root);
+      }
+      return;
+    }
+    if (page) {
+      page.gone = true;
+      for (const e of page.effects) e.stop();
+      root.lvPage = null;
+    }
+    if (!tag) return;
+    const load = loaders.get(tag);
+    if (!load) return; // components.js registers it, then calls again
+    const next = { tag, marker: m, effects: [], fieldFns: [], mounts: [], pending: {}, ready: false };
+    root.lvPage = next;
+    if (!modules.has(tag)) modules.set(tag, load());
+    modules.get(tag).then((mod) => {
+      if (next.gone || root.lvPage !== next) return;
+      setupPage(root, next, mod);
+    }).catch((e) => scriptError(root, "the script of " + tag.slice(5), e));
+  }
+
+  function setupPage(root, page, mod) {
+    const m = page.marker;
+    page.fieldsData = parse(m, "data-lv-fields");
+    page.bindings = mod.bindings || [];
+    page.handlers = mod.handlers || [];
+    let queued = false;
+    // The refs the browser changed go to the server's mirror, a batch
+    // per task, before any call of a Go method.
+    page.flush = () => {
+      queued = false;
+      const names = Object.keys(page.pending);
+      if (!names.length || page.gone) return;
+      const args = {};
+      for (const n of names) args[n] = plain(page.pending[n]);
+      page.pending = {};
+      root.lvSend({ t: "event", c: scope(root, m), name: "$refs", args });
+    };
+    const changed = (name) => (v) => {
+      page.pending[name] = v;
+      if (!queued) {
+        queued = true;
+        queueMicrotask(page.flush);
+      }
+    };
+    const lv = {
+      ref: (v) => makeRef(v, true),
+      shallowRef: (v) => makeRef(v, false),
+      computed: makeComputed,
+      watch: (src, cb, opts = {}) => {
+        const get = typeof src === "function" ? src : Array.isArray(src) ? () => src.map(unref) : () => unref(src);
+        let old, first = true;
+        const e = makeEffect(() => {
+          const v = get();
+          if (opts.deep) JSON.stringify(v); // reads every key
+          if (first) {
+            first = false;
+            old = v;
+            if (opts.immediate) cb(v, undefined);
+            return;
+          }
+          const was = old;
+          old = v;
+          cb(v, was);
+        });
+        e.run();
+        return () => e.stop();
+      },
+      watchEffect: (fn) => {
+        const e = makeEffect(fn);
+        e.run();
+        return () => e.stop();
+      },
+      onMount: (fn) => page.mounts.push(fn),
+      nextTick: (fn) => Promise.resolve().then(fn),
+      u: unref,
+      call: (fn) => fn(page.scope, lv),
+      field: (name) => (page.fieldsData || {})[name],
+      fields: (fn) => page.fieldFns.push(fn),
+      // go(name, args) calls the page's Go method: it resolves to null,
+      // or to { error, errors } when it failed.
+      go: (name, args) => {
+        page.flush();
+        return new Promise((resolve) => {
+          const ref = root.lvSend({ t: "event", c: scope(root, m), name, args: { $args: plain(args) } });
+          root.lvWaiters.set(ref, (r) => resolve(r.ok ? null : { error: r.error, errors: r.errors }));
+        });
+      },
+    };
+    page.lv = lv;
+    try {
+      page.scope = mod.default(lv) || {};
+    } catch (e) {
+      return scriptError(root, "the script of " + page.tag.slice(5), e);
+    }
+    // The refs take the server's values (a reload kept them), then send
+    // what changes.
+    const held = parse(m, "data-lv-refs");
+    for (const [name, r] of Object.entries(page.scope)) {
+      if (!r || !r.__lvRef || !("quiet" in r)) continue;
+      if (Object.prototype.hasOwnProperty.call(held, name)) r.quiet(held[name]);
+      r.onSet = changed(name);
+    }
+    // resync sends every ref, for a server that lost its mirror.
+    page.resync = () => {
+      for (const [name, r] of Object.entries(page.scope)) if (r && r.__lvRef && "quiet" in r) page.pending[name] = r.raw();
+      page.flush();
+    };
+    // fromServer takes refs the server set (live.SetRef).
+    page.fromServer = (refs) => {
+      for (const [name, v] of Object.entries(refs)) {
+        const r = page.scope[name];
+        if (r && r.__lvRef && "quiet" in r) r.quiet(v);
+      }
+    };
+    page.ready = true;
+    bindPage(root);
+    for (const fn of page.mounts) {
+      try {
+        const undo = fn();
+        if (typeof undo === "function") page.effects.push({ stop: undo });
+      } catch (e) {
+        scriptError(root, page.tag.slice(5) + " onMount", e);
+      }
+    }
+  }
+
+  // bindPage binds the marked markup to the refs, again after each
+  // patch: <lv-t> text, data-lv-b attributes, data-lv-show branches and
+  // data-lv-model fields.
+  function bindPage(root) {
+    const page = root.lvPage;
+    if (!page || !page.ready) return;
+    for (const e of page.effects) if (!e.keep) e.stop();
+    page.effects = page.effects.filter((e) => e.keep);
+    const run = (n) => {
+      const fn = page.bindings[+n];
+      return fn ? fn(page.scope, page.lv) : undefined;
+    };
+    const add = (f) => {
+      const e = makeEffect(() => {
+        try {
+          f();
+        } catch (err) {
+          scriptError(root, page.tag.slice(5) + " (a binding)", err);
+        }
+      });
+      e.run();
+      page.effects.push(e);
+    };
+    for (const el of all(root, "lv-t[n]")) {
+      add(() => {
+        const v = run(el.getAttribute("n"));
+        const s = v == null ? "" : String(v);
+        if (el.textContent !== s) el.textContent = s;
+      });
+    }
+    for (const el of all(root, "[data-lv-show]")) {
+      add(() => {
+        const on = !!run(el.getAttribute("data-lv-show"));
+        if (el.hidden === on) el.hidden = !on;
+      });
+    }
+    for (const el of all(root, "[data-lv-b]")) {
+      for (const spec of el.getAttribute("data-lv-b").split(" ").filter(Boolean)) {
+        const i = spec.lastIndexOf(":");
+        const attr = spec.slice(0, i), n = spec.slice(i + 1);
+        add(() => setBound(el, attr, run(n)));
+      }
+    }
+    for (const el of all(root, "[data-lv-model]")) {
+      add(() => {
+        const r = page.scope[el.getAttribute("data-lv-model")];
+        const v = r && r.__lvRef ? r.value : undefined;
+        if (el === document.activeElement) return;
+        if (el.type === "checkbox") el.checked = !!v;
+        else if (el.type === "radio") el.checked = String(v) === el.value;
+        else {
+          const s = v == null ? "" : String(v);
+          if (el.value !== s) el.value = s;
+        }
+      });
+    }
+  }
+
+  // modelInput writes a v-model field's ref as it is typed in.
+  function modelInput(root, ev) {
+    const el = ev.target.closest && ev.target.closest("[data-lv-model]");
+    const page = root.lvPage;
+    if (!el || !page || !page.ready || !owns(root, el)) return;
+    const r = page.scope[el.getAttribute("data-lv-model")];
+    if (!r || !r.__lvRef) return;
+    if (el.type === "checkbox") r.value = el.checked;
+    else if (el.type === "radio") {
+      if (el.checked) r.value = el.value;
+    } else if (el.type === "number" || el.type === "range") r.value = el.value === "" ? null : +el.value;
+    else r.value = el.value;
+  }
+
+  // scriptHandler runs a page script's function ("$s:name", given the
+  // event, or the arguments the server wrote) or an inline handler
+  // ("$h:n"): the browser's, sent nowhere.
+  function scriptHandler(root, el, type, name, ev) {
+    const page = root.lvPage;
+    if (!page || !page.ready) return;
+    const fail = (e) => scriptError(root, page.tag.slice(5) + " " + name.slice(3), e);
+    try {
+      let out;
+      if (name.startsWith("$h:")) {
+        const fn = page.handlers[+name.slice(3)];
+        if (fn) out = fn(page.scope, ev, page.lv);
+      } else {
+        const fn = page.scope[name.slice(3)];
+        if (typeof fn !== "function") throw new Error("the script has no function " + name.slice(3));
+        const pos = el.getAttribute("lv-" + type + "-args");
+        out = pos !== null ? fn(...JSON.parse(pos)) : fn(ev);
+      }
+      if (out && typeof out.catch === "function") out.catch(fail);
+    } catch (e) {
+      fail(e);
     }
   }
 

@@ -58,7 +58,8 @@ type componentFile struct {
 // and @event attributes, and parses the result.
 func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.Template, map[string][]handlerUse, []*componentScript, map[string]error, error) {
 	handlers := map[string][]handlerUse{}
-	typed := map[string][]slotCheck{} // typed slot props' reads, by file key
+	typed := map[string][]slotCheck{}  // typed slot props' reads, by file key
+	byPage := map[string]*pageScript{} // the pages' browser scripts, by page name
 	// A page that doesn't load and imports nothing is kept out, with its
 	// error: the folder may hold another package's views. Using it as a
 	// page (Engine.Page) reports it.
@@ -341,6 +342,21 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			root = files2[f.tag].ct.typ
 		}
 		src, err := f.src, error(nil)
+		// A page's browser script: its template's bindings are marked and
+		// its values read from the mirror (pagescripts.go).
+		var ps *pageScript
+		if f.tag == "" && f.script != nil && f.script.pageCode != "" {
+			ps, err = f.script.pageScriptOf(f.name, f.src)
+			if err == nil {
+				src, err = ps.rewrite(src)
+			}
+			if err != nil {
+				if err := fail(fmt.Errorf("live: %w", err)); err != nil {
+					return nil, nil, nil, nil, err
+				}
+				continue
+			}
+		}
 		// A co-located component's file is read again as a page: its
 		// text here is the file's own, so it is translated again, read
 		// against the component's struct.
@@ -348,7 +364,11 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			root = translated[f.name]
 		}
 		if translated[f.name] == nil || f.copy {
-			src, err = translateTemplate(f.name, f.src, root, goFuncs, f.script.importedHelpers(), fo.dev)
+			src, err = translateTemplate(f.name, src, root, goFuncs, f.script.importedHelpers(), fo.dev)
+		}
+		if ps != nil && err == nil {
+			src = ps.postTranslate(src)
+			c.script = ps
 		}
 		if err != nil {
 			if err := fail(fmt.Errorf("live: %w", err)); err != nil {
@@ -363,6 +383,15 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			}
 		}
 		out, err := c.compile(src)
+		if ps != nil && err == nil {
+			out = ps.marker() + out
+			imports, code := hoistImports(f.script.pageCode)
+			f.script.pageModule, f.script.tag = ps.module(imports, code), ps.tag
+			scripts = append(scripts, f.script)
+			pageInits.Store(ps.tag, ps.initial)
+			byPage[pageName(f.name)] = ps
+			c.handlers = append(c.handlers, ps.uses()...) // checked with the page's own
+		}
 		out2 := ""
 		if err != nil {
 			if err := fail(fmt.Errorf("live: %s", spellTags(err.Error(), f.names))); err != nil {
@@ -464,6 +493,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	}
 	passDefer(t, dnames)
 	slotChecks.Store(t, typed)
+	pageScripts.Store(t, byPage)
 	for _, f := range files {
 		if f.tag == "" || files2[f.tag] == nil || files2[f.tag].ct.base != nil {
 			continue
@@ -743,6 +773,7 @@ type compiler struct {
 	// owner's type is known (checkSlotTypes).
 	callExprs map[string]string
 	typed     []slotCheck
+	script    *pageScript // a page's browser script: its names in events
 	// route and csrf: the set has the functions route and csrfToken,
 	// which an lv-action form uses.
 	route, csrf bool
@@ -1282,6 +1313,11 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		}
 		if p, isProp := ct.props[key]; isProp {
 			seen[key] = true
+			if m := refReadRe.FindStringSubmatch(strings.TrimSpace(a.value)); m != nil && isState(p.typ) {
+				// A page script's ref for a State prop: shared, so the
+				// component's set(prop, v) writes the ref.
+				expr = "(lvRefProp $ `" + m[1] + "`)"
+			}
 			if key == ct.show {
 				showExpr = expr
 			}
