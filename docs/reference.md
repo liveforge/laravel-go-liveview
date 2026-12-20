@@ -338,19 +338,45 @@ type Profile struct {
 	Photo live.Upload `upload:"direct" accept:"image/*" max:"20MB"`
 }
 
-live.Config{Presign: func(ctx context.Context, f live.FileInfo) (live.Presigned, error) {
-	key := "avatars/" + f.Name
-	url, err := presignPut(ctx, key, f.Type) // your storage client
-	return live.Presigned{URL: url, Key: key, Headers: map[string]string{"Content-Type": f.Type}}, err
-}}
+live.Config{
+	Presign: func(ctx context.Context, f live.FileInfo) (live.Presigned, error) {
+		key := "avatars/" + f.ID + path.Ext(f.Name)
+		// your storage client; sign Content-Type and Content-Length
+		url, err := presignPut(ctx, key, f.Type, f.Size)
+		return live.Presigned{URL: url, Key: key, Headers: map[string]string{"Content-Type": f.Type}}, err
+	},
+	StatUpload: func(ctx context.Context, key string) (live.Stored, error) {
+		h, err := headObject(ctx, key)
+		return live.Stored{Size: h.ContentLength, Type: h.ContentType}, err
+	},
+	DeleteUpload: deleteObject,
+}
 ```
 
 - The browser asks the server, which checks `accept` and `max` against
   the file's name, type and size and calls `Presign`; then it sends the
   file to `URL` (`Method`, PUT when empty, with `Headers`) and tells the
   server it is there. The field's `File().Key` is where it went.
+- What the browser says of the file is only its word. Sign `f.Type` and
+  `f.Size` into the URL (an S3 presigned PUT's Content-Type and
+  Content-Length; a POST policy's `content-length-range` up to `f.Max`)
+  so storage takes no other file. A field that accepts the file by
+  extension alone (`accept:".png"`) gets the type the extension names,
+  not the browser's, and when `Headers` has no Content-Type the browser
+  is told to send `f.Type`.
+- Build the key from `f.ID`, random and the server's, not from `f.Name`:
+  a user's name can collide with another's or name a path.
+- With `StatUpload`, the server asks storage what arrived once the
+  browser says it's done; a file whose size or type isn't what was
+  signed, or that is over `max`, is refused with the reason in `Error`
+  and passed to `DeleteUpload`, as is a file over the field's `files`
+  count. Without `StatUpload`, `File().Size` and `Type` are what the
+  browser said, and `Config.Dev` warns when the engine starts.
+- The token the browser finishes with was issued to its session, for
+  that component's field, and is good once.
 - The file never reaches the server, so `Open` and `SaveAs` return an
-  error; check the object in storage before you trust it.
+  error; serve it with `Content-Disposition: attachment` or from another
+  domain, since its contents are the user's.
 - A field tagged `upload:"direct"` with no `Config.Presign` fails when
   the page is registered.
 
@@ -1742,6 +1768,8 @@ Other editors can run `live lsp` as an HTML language server.
 | `Bus` | this process only | a `live.Bus` that carries `Publish` to the app's other servers (`livelaravel.RedisBus`) |
 | `Observer` | none | hears every event's handler, time and bytes, for metrics (see [Observability](#observability)) |
 | `Presign` | none | signs a storage URL for a `live.Upload` field tagged `upload:"direct"` (see [Uploads](#uploads)) |
+| `StatUpload` | none | what storage holds at a direct upload's key, checked against what `Presign` signed (see [Uploads](#uploads)) |
+| `DeleteUpload` | none | removes a direct upload `StatUpload` refused |
 | `StrictHandlers` | false | the browser calls only handlers a template or script names, plus `Handlers` (see [Events](#events)) |
 | `Handlers` | none | handler names the browser may call under `StrictHandlers` that no template names |
 | `Middleware` | none | `func(live.HandlerFunc) live.HandlerFunc` wrappers around every event (see [Middleware](#middleware)) |

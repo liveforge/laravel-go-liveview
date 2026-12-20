@@ -353,7 +353,7 @@ func previewable(t string) bool {
 
 func cleanName(n string) string {
 	n = filepath.Base(strings.ReplaceAll(n, "\\", "/"))
-	if n == "." || n == "/" {
+	if n == "." || n == ".." || n == "/" {
 		return "file"
 	}
 	return n
@@ -423,6 +423,11 @@ func (s *Session) applyUpload(ctx context.Context, target any) error {
 		u.files, u.Error = []*File{up.file}, ""
 	case len(u.files) >= rules.files:
 		up.file.remove()
+		if up.file.Key != "" && s.e.cfg.DeleteUpload != nil {
+			if err := s.e.cfg.DeleteUpload(ctx, up.file.Key); err != nil {
+				s.e.failure(ctx, err)
+			}
+		}
 		u.Error = fmt.Sprintf("at most %d files", rules.files)
 	default:
 		u.files, u.Error = append(u.files, up.file), ""

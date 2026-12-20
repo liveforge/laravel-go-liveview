@@ -230,8 +230,20 @@ type Config struct {
 	// Presign signs a URL the browser uploads a file to, straight to
 	// storage such as S3, for a live.Upload field tagged
 	// upload:"direct". The field's accept and max rules are checked
-	// first, against what the browser says of the file.
+	// first, against what the browser says of the file; sign f.Type
+	// and f.Size (or a size range up to f.Max) into the URL so storage
+	// takes no other file, and build the key from f.ID, not f.Name.
 	Presign func(ctx context.Context, f FileInfo) (Presigned, error)
+
+	// StatUpload reports what storage holds at a direct upload's key
+	// once the browser says it's there. A file whose size or type isn't
+	// what Presign signed, or that breaks the field's rules, is refused
+	// and handed to DeleteUpload. Nil: the field trusts what the browser
+	// said of the file.
+	StatUpload func(ctx context.Context, key string) (Stored, error)
+
+	// DeleteUpload removes a direct upload StatUpload refused.
+	DeleteUpload func(ctx context.Context, key string) error
 
 	// Observer hears every event (handler, time, bytes), for metrics.
 	// Each event also logs through slog at Debug.
@@ -388,6 +400,9 @@ func New(cfg Config) (*Engine, error) {
 	e.tmpl = t
 	if cfg.Dev && len(cfg.Choices) > 0 {
 		writeChoices(cfg.Choices)
+	}
+	if cfg.Dev && cfg.Presign != nil && cfg.StatUpload == nil {
+		slog.Warn("live: Config.Presign is set without Config.StatUpload, so a direct upload's size and type are only what the browser says; set StatUpload to check the stored file")
 	}
 	go e.sweep()
 	return e, nil
