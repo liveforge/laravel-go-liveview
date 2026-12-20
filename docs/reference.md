@@ -449,6 +449,13 @@ are the same.
 A component's children and slots read the variables around its tag, in
 either syntax: `{{ for _, r := range Rows }}<Card>{{ r.Name }}</Card>{{ end }}`.
 
+HTML comments are dropped as the templates load, as Vue's compiler drops
+them: markup commented out with `<!-- -->` is inert, its tags, `:props`,
+`@events` and `{{ }}` never compiled or run, and the page doesn't get the
+comment. A `<!--` inside `<script>`, `<style>`, `<textarea>`, `<title>` or
+a `{{ }}` action is text, and stays. `{{/* … */}}` is a note the
+template keeps to itself, as before.
+
 ### Bound attributes
 
 On a plain element, `:name` sets an attribute from an expression, `:class`

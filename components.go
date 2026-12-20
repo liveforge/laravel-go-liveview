@@ -214,7 +214,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			pageOnly[p] = comps[tag].typ
 			continue
 		}
-		text, script, names, err := extractScripts(p, tag, string(src), r)
+		text, script, names, err := extractScripts(p, tag, dropComments(string(src)), r)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
@@ -313,7 +313,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if st := structs[dir]; len(st) > 0 && !st[strings.ReplaceAll(pageName(p), "_", "")] && !hasDefine(string(src)) {
 			continue
 		}
-		text, script, names, err := extractScripts(p, "", string(src), r)
+		text, script, names, err := extractScripts(p, "", dropComments(string(src)), r)
 		if err == nil {
 			err = checkBuiltins(p, text)
 		}
