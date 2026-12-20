@@ -3,6 +3,7 @@ package devtool
 import (
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"io"
@@ -119,9 +120,10 @@ func hasNPMDep(pkg []byte, name string) bool {
 	return regexp.MustCompile(`"` + regexp.QuoteMeta(name) + `"\s*:`).Match(pkg)
 }
 
-// foldGo moves a Go file's imports of liveui's components to ui. An
-// import named otherwise (lu, lui) is renamed ui along with its uses,
-// unless the file already has a ui of its own; then it keeps its name.
+// foldGo moves a Go file's imports of liveui's components to ui. A blank
+// one goes: livelaravel imports the kit. An import named otherwise (lu,
+// lui) is renamed ui along with its uses, unless the file already has a
+// ui of its own; then it keeps its name.
 func foldGo(src []byte) ([]byte, bool) {
 	s := string(src)
 	if !strings.Contains(s, movedKit) && !strings.Contains(s, oldKitModule+"/") {
@@ -143,6 +145,10 @@ func foldGo(src []byte) ([]byte, bool) {
 			alias = im.Name.Name
 		}
 		switch {
+		case alias == "_":
+			// livelaravel, in the app's Packages, brings the kit: the
+			// blank import goes.
+			edits = append(edits, dropImport(fset, f, src, im))
 		case alias == "_" || alias == "." || alias == "ui":
 			edits = append(edits, srcEdit{from, to, alias + ` "` + uiPath + `"`})
 		case alias == "" || alias == "components":
@@ -170,7 +176,39 @@ func foldGo(src []byte) ([]byte, bool) {
 	for _, e := range edits {
 		out = out[:e.at] + e.text + out[e.to:]
 	}
+	if b, err := format.Source([]byte(out)); err == nil {
+		out = string(b)
+	}
 	return []byte(out), out != s
+}
+
+// dropImport is the edit taking im out of f: its line in an import block,
+// or the whole import declaration when im is its only spec.
+func dropImport(fset *token.FileSet, f *ast.File, src []byte, im *ast.ImportSpec) srcEdit {
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.IMPORT {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			if sp != im {
+				continue
+			}
+			from, to := fset.Position(im.Pos()).Offset, fset.Position(im.End()).Offset
+			if !gd.Lparen.IsValid() || len(gd.Specs) == 1 {
+				from, to = fset.Position(gd.Pos()).Offset, fset.Position(gd.End()).Offset
+			}
+			for from > 0 && (src[from-1] == ' ' || src[from-1] == '\t') {
+				from--
+			}
+			if to < len(src) && src[to] == '\n' {
+				to++
+			}
+			return srcEdit{from, to, ""}
+		}
+	}
+	from, to := fset.Position(im.Pos()).Offset, fset.Position(im.End()).Offset
+	return srcEdit{from, to, ""}
 }
 
 // srcEdit replaces a file's bytes [at, to) with text.

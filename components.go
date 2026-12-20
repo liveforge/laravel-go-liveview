@@ -146,7 +146,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			tag, kit = kitPrefix(pkg)+tag, true
 		}
 		ct, ok := comps[tag]
-		if len(fo.pkgs) > 0 {
+		if kit || appColocated(fo.pkgs) { // a kit's files are beside their structs in any app
 			if err := checkColocated(p, tag, ct, fo.pkgs); err != nil {
 				return err
 			}

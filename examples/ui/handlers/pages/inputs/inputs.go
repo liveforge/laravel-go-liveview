@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	live "github.com/liveforge/laravel-go-liveview"
-
-	_ "github.com/liveforge/laravel-go-liveview/ui"
 )
 
 // Inputs shows Input's states, and a form whose handler's error shows

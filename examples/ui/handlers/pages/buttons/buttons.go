@@ -5,8 +5,6 @@ import (
 	"time"
 
 	live "github.com/liveforge/laravel-go-liveview"
-
-	_ "github.com/liveforge/laravel-go-liveview/ui"
 )
 
 // Buttons shows Button's variants, sizes and states: busy while a

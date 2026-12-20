@@ -2,8 +2,6 @@ package layout
 
 import (
 	live "github.com/liveforge/laravel-go-liveview"
-
-	_ "github.com/liveforge/laravel-go-liveview/ui"
 )
 
 // Layout shows Row and Col: an order's page on the twelve-column grid.

@@ -6,8 +6,6 @@ import (
 	"time"
 
 	live "github.com/liveforge/laravel-go-liveview"
-
-	_ "github.com/liveforge/laravel-go-liveview/ui"
 )
 
 // Dates shows DatePicker in each mode, on its own and through Input, and

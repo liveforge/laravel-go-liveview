@@ -912,7 +912,11 @@ whatever their folders. A kit's components are the exception (below).
 ### Component kits
 
 liveview's own kit is its `ui` package, in the same module and at the
-same version as the engine. A component kit is any Go package of
+same version as the engine. The Laravel package imports it, so an app
+that lists `livelaravel.New` in its Packages has it with no other import,
+whether its templates are co-located or in `Config.Templates`; without
+Laravel, import it once (`_ "github.com/liveforge/laravel-go-liveview/ui"`).
+A kit's templates never make an app co-located. A component kit is any Go package of
 co-located components that apps import: it commits its
 `zz_live_register.go`, so importing the package registers its
 components and templates. Inside the app a kit's components are named

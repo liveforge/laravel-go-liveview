@@ -342,6 +342,9 @@ var buildModules = sync.OnceValues(func() (string, []string) {
 // (and "live--" for liveview's ui) when the app is another module; ""
 // for the app's own packages.
 func kitPrefix(pkg string) string {
+	if inModule(pkg, libModule+"/ui") {
+		return "live--" // the library's kit, in any build, its own tests too
+	}
 	main, deps := buildModules()
 	if main == "" || inModule(pkg, main) {
 		return ""

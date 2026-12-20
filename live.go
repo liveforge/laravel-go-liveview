@@ -415,7 +415,7 @@ type pendingSession struct {
 
 // New parses the templates and returns an Engine.
 func New(cfg Config) (*Engine, error) {
-	if cfg.Templates == nil && len(colocatedPackages()) == 0 {
+	if cfg.Templates == nil && !appColocated(colocatedPackages()) {
 		return nil, errors.New("live: Config.Templates is nil, and no package has co-located templates (live.Files)")
 	}
 	if cfg.Prefix == "" {
@@ -428,7 +428,7 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.Bus != nil {
 		setBus(cfg.Bus)
 	}
-	e := &Engine{cfg: cfg, colocated: len(colocatedPackages()) > 0}
+	e := &Engine{cfg: cfg, colocated: appColocated(colocatedPackages())}
 	t, err := e.parse()
 	if err != nil {
 		if !cfg.Dev {

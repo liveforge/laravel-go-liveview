@@ -15,10 +15,12 @@ func TestFoldGo(t *testing.T) {
 			"package p\n\nimport \"github.com/liveforge/laravel-go-liveview/ui\"\n\nvar q ui.TableQuery\n\nfunc f() { _ = ui.QueryOf(nil); lu := 1; _ = lu }\n"},
 		{"no alias", "package p\n\nimport \"github.com/liveforge/liveui/components\"\n\nvar t = components.Toast{Tone: components.Success}\n",
 			"package p\n\nimport \"github.com/liveforge/laravel-go-liveview/ui\"\n\nvar t = ui.Toast{Tone: ui.Success}\n"},
-		{"blank", "package p\n\nimport _ \"github.com/liveforge/liveui/components\"\n",
-			"package p\n\nimport _ \"github.com/liveforge/laravel-go-liveview/ui\"\n"},
+		{"blank: livelaravel brings the kit", "package p\n\nimport _ \"github.com/liveforge/liveui/components\"\n\nvar x = 1\n",
+			"package p\n\nvar x = 1\n"},
+		{"blank in a block", "package p\n\nimport (\n\t\"fmt\"\n\n\t_ \"github.com/liveforge/liveui/components\"\n)\n\nvar _ = fmt.Sprint\n",
+			"package p\n\nimport (\n\t\"fmt\"\n)\n\nvar _ = fmt.Sprint\n"},
 		{"ui taken", "package p\n\nimport (\n\tlui \"github.com/liveforge/liveui/components\"\n\t\"example.com/x/ui\"\n)\n\nvar a, b = lui.Success, ui.X\n",
-			"package p\n\nimport (\n\tlui \"github.com/liveforge/laravel-go-liveview/ui\"\n\t\"example.com/x/ui\"\n)\n\nvar a, b = lui.Success, ui.X\n"},
+			"package p\n\nimport (\n\t\"example.com/x/ui\"\n\tlui \"github.com/liveforge/laravel-go-liveview/ui\"\n)\n\nvar a, b = lui.Success, ui.X\n"},
 	}
 	for _, c := range cases {
 		got, changed := foldGo([]byte(c.in))

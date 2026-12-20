@@ -48,7 +48,8 @@ scripts and styles.
 > package. `laravel live:upgrade` moves an app across: it drops the old
 > modules from `go.mod` (Go refuses a package two required modules
 > provide), rewrites `liveui/components` imports to `ui` in Go (an alias
-> such as `lu` goes, its uses becoming `ui.X`) and to `"live/ui"` in
+> such as `lu` goes, its uses becoming `ui.X`; a blank import goes, since
+> livelaravel brings the kit) and to `"live/ui"` in
 > templates, moves `@import "liveui/css"` to `laravel-go-liveview/ui/css`
 > and uninstalls the `liveui` npm package. Templates that still import
 > `github.com/liveforge/liveui/components` keep working for now: it reads
@@ -400,9 +401,12 @@ Button, Input, Card, Dialog, DataTable, Row and Col, and more. It is part
 of the one module, at the same version as the engine, so there is nothing
 else to install or keep in step. Use it in either of two ways:
 
-- **As it is**: import the package once in Go so it registers
-  (`_ "github.com/liveforge/laravel-go-liveview/ui"`, or use its types:
-  `ui.TableQuery`), add
+- **As it is**: it comes with the Laravel package, so the one import
+  that registers liveview in `bootstrap/app.go`
+  (`Packages: []laravel.Package{livelaravel.New(…)}`) brings every
+  component; Go code imports `ui` only to use its types (`ui.TableQuery`).
+  Without Laravel, import it once: `_ "github.com/liveforge/laravel-go-liveview/ui"`.
+  Add
   `@import "laravel-go-liveview/ui/css/theme.css"; @import "laravel-go-liveview/ui/css";`
   to the app's CSS, and import components from `"live/ui"`, one a line
   or several in braces, on one line or one name per line:

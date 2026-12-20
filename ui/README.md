@@ -22,7 +22,7 @@ Nothing to install beyond liveview: the kit is in its Go module and its npm pack
 @import "laravel-go-liveview/ui/css";
 ```
 
-Import components in a template from `"live/ui"` (short for `github.com/liveforge/laravel-go-liveview/ui`), in braces as Vue writes it (or one per line: `import Button from "live/ui"`), and the package once in Go so it registers:
+Import components in a template from `"live/ui"` (short for `github.com/liveforge/laravel-go-liveview/ui`), in braces as Vue writes it (or one per line: `import Button from "live/ui"`). The Laravel package brings the kit, so `livelaravel.New` in `bootstrap/app.go`'s `Packages` is the only Go import it needs:
 
 ```html
 <script setup>
@@ -39,8 +39,10 @@ Import components in a template from `"live/ui"` (short for `github.com/liveforg
 ```
 
 ```go
-import _ "github.com/liveforge/laravel-go-liveview/ui"
+laravel.Options{Packages: []laravel.Package{livelaravel.New(livelaravel.Config{Vite: true})}}
 ```
+
+Without Laravel, import the package once so it registers: `import _ "github.com/liveforge/laravel-go-liveview/ui"`.
 
 To change a component as the app's own, copy it in: `laravel live:add button` (`--list`, `--dry-run`).
 

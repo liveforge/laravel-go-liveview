@@ -2,8 +2,6 @@ package display
 
 import (
 	live "github.com/liveforge/laravel-go-liveview"
-
-	_ "github.com/liveforge/laravel-go-liveview/ui"
 )
 
 // Display shows the components that only present: Badge, Card, Empty,

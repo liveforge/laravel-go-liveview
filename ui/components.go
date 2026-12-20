@@ -7,8 +7,9 @@
 //	</script>
 //
 // "live/ui" is short for this package's path,
-// github.com/liveforge/laravel-go-liveview/ui. Import the package once in
-// Go (a blank import is enough) so its components register. Their styles
+// github.com/liveforge/laravel-go-liveview/ui. The Laravel package
+// imports it, so livelaravel.New in an app's Packages registers its
+// components; without Laravel, import it once (a blank import). Their styles
 // ship in the npm package of the same version: @import
 // "laravel-go-liveview/ui/css" in the app's stylesheet.
 package ui
