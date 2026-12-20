@@ -1121,7 +1121,9 @@ func hasPageScript(src string) bool {
 
 var (
 	reSetupTag   = regexp.MustCompile(`(?i)<script\b[^>]*\bsetup\b[^>]*>`)
-	reImportLine = regexp.MustCompile(`(?m)^\s*import\s.*$`)
+	// reImportLine is an import statement, over several lines too:
+	// import {\n Button,\n Card\n} from "…".
+	reImportLine = regexp.MustCompile(`(?m)^[ \t]*import\b[^;"']*?["'][^"']*["'][ \t]*;?`)
 )
 
 // pageScriptOf reads a page's browser script; src is its template.

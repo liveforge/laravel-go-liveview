@@ -607,7 +607,8 @@ var _ = live.Register[Button]() // optional with the live command
 - A component of another Go module, such as a kit's, is imported by its
   package and its name: `import Dialog from "github.com/liveforge/liveui/components"`.
   Several of one package's components come in one import, in braces:
-  `import { Row, Col, Card } from "github.com/liveforge/liveui/components"`.
+  `import { Row, Col, Card } from "github.com/liveforge/liveui/components"`,
+  on one line or one name per line as Vue writes it.
   Braces take a package of components only, at a path of at least
   host/owner/repo; any other (`import { ref } from "vue"`) stays the
   script's. The app imports the package somewhere (a blank import, or
