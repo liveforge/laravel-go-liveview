@@ -334,7 +334,9 @@ func (cs *componentScript) takeImports(r *importResolver, page bool) error {
 	if strings.Trim(stripJSComments(cs.setup), " \t\r\n;") == "" {
 		cs.hasSetup, cs.setup = false, ""
 	} else if page {
-		return fmt.Errorf("%s:%d: a page's or layout's <script setup> holds only imports; move the code into a component's <script setup>", cs.file, cs.setupLine)
+		// A page's code is its browser script (pagescripts.go), read when
+		// its template compiles.
+		cs.pageCode, cs.hasSetup, cs.setup = cs.setup, false, ""
 	}
 	return nil
 }

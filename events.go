@@ -136,7 +136,8 @@ func (c *compiler) eventAttrs(a tagAttr, ln int) ([]tagAttr, error) {
 			}
 			dynamic, stmt = stmt[:end+2], "Dynamic"+strings.TrimSpace(stmt[end+2:])
 		}
-		name, args, hasParens, err := splitCall(stmt)
+		// A page script's names are lowercase, the browser's.
+		name, args, hasParens, err := splitCallOf(stmt, c.script != nil)
 		if err != nil {
 			return nil, fmt.Errorf("%s:%d: %s=%q: %v", c.file, ln, a.name, a.value, err)
 		}
@@ -144,9 +145,16 @@ func (c *compiler) eventAttrs(a tagAttr, ln int) ([]tagAttr, error) {
 		if hasParens {
 			nargs = len(args)
 		}
-		if dynamic != "" {
+		switch browser := c.scriptHandler(name); {
+		case dynamic != "":
 			name = dynamic
-		} else {
+		case browser != "":
+			// A page script's function, or an inline handler: the
+			// browser's, sent nowhere (pagescripts.go).
+			name = browser
+		case c.script != nil && name != "" && name[0] >= 'a' && name[0] <= 'z':
+			return nil, fmt.Errorf("%s:%d: %s=%q: the script has no function %s (lowercase names are the browser's; a Go method is exported)%s", c.file, ln, a.name, a.value, name, didYouMean(name, c.script.funcNames()))
+		default:
 			c.handlers = append(c.handlers, handlerUse{name: name, nargs: nargs, file: c.file, line: ln})
 		}
 		handler = name
@@ -234,6 +242,12 @@ func (c *compiler) eventName(a tagAttr, ln int, parts []string) (string, error) 
 
 // splitCall splits "Move(.ID, 1)" into Move and its arguments.
 func splitCall(s string) (name string, args []string, parens bool, err error) {
+	return splitCallOf(s, false)
+}
+
+// splitCallOf is splitCall; lower allows a lowercase name, a page
+// script's function.
+func splitCallOf(s string, lower bool) (name string, args []string, parens bool, err error) {
 	open := strings.IndexByte(s, '(')
 	if open < 0 {
 		name = s
@@ -258,7 +272,7 @@ func splitCall(s string) (name string, args []string, parens bool, err error) {
 			return "", nil, false, fmt.Errorf("%q is not a method name", name)
 		}
 	}
-	if name == "" || !unicode.IsUpper(rune(name[0])) {
+	if name == "" || !unicode.IsUpper(rune(name[0])) && !lower {
 		return "", nil, false, fmt.Errorf("%q is not an exported method name", name)
 	}
 	return name, args, parens, nil

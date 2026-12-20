@@ -68,14 +68,15 @@ func TestComponentImportErrors(t *testing.T) {
 		`<x-card title="a">x</x-card>`: `shop.html:1: <x-card>: components are imported; write <Card> and add import Card from "./components/card" to <script setup>`,
 		`<x-nope />`:                   `<x-nope>: components are imported; write <Name>`,
 		`<Card title="a">x</Card>`:     `shop.html:1: <Card> is not imported; add import Card from "./components/card" to <script setup>`,
-		`<script setup>import Card from "./components/card"</script><p></p>`:                                                  `shop.html:1: import Card from "./components/card" is unused; write <Card>, or remove the import`,
-		`<script setup>import Box from "./components/card"</script><Box title="a" />`:                                         `import Box from "./components/card": that is the Card component; import it as Card`,
-		`<script setup>import Card from "./components/crad"</script><Card title="a" />`:                                       `no component components/crad.html (did you mean ./components/card?)`,
-		"<script setup>\nimport Card from \"./components/card\"\nconsole.log(1)\n</script><Card title=\"a\" />":               `shop.html:1: a page's or layout's <script setup> holds only imports`,
-		`<script setup>import Card from "./components/card"; import Card from "./components/card"</script><Card title="a" />`: `Card is imported twice`,
-		`<script setup>import { Card, Crad } from "./components"</script><Card title="a" /><Crad />`:                          `import { Crad } from "./components": that folder's components are Button, Card`,
-		`<script setup>import { Card } from "./components"; import Card from "./components/card"</script><Card title="a" />`:  `Card is imported twice`,
-		`<script setup>import Star from "./star.vue"</script><Star />`:                                                        `importing an island needs the Vite plugin (Config.Vite)`,
+		`<script setup>import Card from "./components/card"</script><p></p>`:            `shop.html:1: import Card from "./components/card" is unused; write <Card>, or remove the import`,
+		`<script setup>import Box from "./components/card"</script><Box title="a" />`:   `import Box from "./components/card": that is the Card component; import it as Card`,
+		`<script setup>import Card from "./components/crad"</script><Card title="a" />`: `no component components/crad.html (did you mean ./components/card?)`,
+		// A page's code is its browser script; a layout's setup holds imports only.
+		"<!doctype html><script setup>\nimport Card from \"./components/card\"\nconsole.log(1)\n</script><Card title=\"a\" />": `a layout's <script setup>, or a page's that defines templates, holds only imports`,
+		`<script setup>import Card from "./components/card"; import Card from "./components/card"</script><Card title="a" />`:  `Card is imported twice`,
+		`<script setup>import { Card, Crad } from "./components"</script><Card title="a" /><Crad />`:                           `import { Crad } from "./components": that folder's components are Button, Card`,
+		`<script setup>import { Card } from "./components"; import Card from "./components/card"</script><Card title="a" />`:   `Card is imported twice`,
+		`<script setup>import Star from "./star.vue"</script><Star />`:                                                         `importing an island needs the Vite plugin (Config.Vite)`,
 		// Messages spell tags the way the file does.
 		"<script setup>import Card from \"./components/card\"</script>\n<Card>x</Card>": `shop.html:2: <Card>: title is required`,
 	}

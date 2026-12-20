@@ -116,6 +116,13 @@ func (s *templateSet) funcs() template.FuncMap {
 		// whether a component with a show State is drawn.
 		"lvState": lvState,
 		"lvShown": lvShown,
+		// A page script's refs (pagescripts.go): one read from the
+		// session's mirror, one passed to a prop, all as JSON, and the
+		// page's fields its code reads.
+		"lvRef":     lvRef,
+		"lvRefProp": lvRefProp,
+		"lvRefs":    lvRefs,
+		"lvFields":  lvFields,
 		"slotDot": func(root any) ([]any, error) {
 			f, err := frameOf(root)
 			if err != nil {
@@ -429,6 +436,16 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			rv := reflect.ValueOf(val)
 			if rv.Type().AssignableTo(f.Type()) {
 				f.Set(rv)
+				continue
+			}
+			if rp, ok := val.(refProp); ok && isState(f.Type()) {
+				// A page script's ref: the State takes its value, and its
+				// set(prop, v) writes the ref.
+				st := f.Addr().Interface().(stateRef)
+				if err := st.setAny(rp.v); err != nil && rp.v != nil {
+					return nil, fmt.Errorf("<%s %s>: %v", ct.typ.Name(), k, err)
+				}
+				st.adopt(stateOwner{field: refField + rp.name})
 				continue
 			}
 			if isState(f.Type()) {

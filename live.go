@@ -403,7 +403,15 @@ func (e *Engine) parse() (*template.Template, error) {
 		e.handlers = handlers
 	}
 	if e.cfg.Vite {
-		scripts = nil // the Vite plugin builds them
+		// The Vite plugin builds the components'; the pages' are served
+		// here.
+		var pages []*componentScript
+		for _, cs := range scripts {
+			if cs.pageModule != "" {
+				pages = append(pages, cs)
+			}
+		}
+		scripts = pages
 	}
 	b, err := bundleScripts(e.cfg.Prefix, fsys, scripts)
 	if err != nil {
@@ -1007,6 +1015,9 @@ func (e *Engine) checkHandlers(page any) error {
 		return err
 	}
 	if err := checkRecover(reflect.TypeOf(page)); err != nil {
+		return err
+	}
+	if err := checkPageScript(t, name, reflect.TypeOf(page)); err != nil {
 		return err
 	}
 	if err := fieldProblem(checkSlotTypes(t, name+".html", reflect.TypeOf(page)), e.cfg.Dev); err != nil {

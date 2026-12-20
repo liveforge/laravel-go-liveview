@@ -25,7 +25,8 @@ func (a action) scope() dotCtx { return dotCtx{a.dot, a.known, a.vars} }
 // actions walks a template's {{…}}, tracking the dot through range,
 // with and end.
 func actions(text string, root *typeInfo, ts map[string]*typeInfo, slots ...forRegion) []action {
-	stack := []dotCtx{{root, root != nil, nil}}
+	// A page script's refs and computed values are variables throughout.
+	stack := []dotCtx{{root, root != nil, scriptVars(text)}}
 	var out []action
 	defines := 0 // open {{define}}s, where $ is the call's data too
 	var opens []string

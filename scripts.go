@@ -42,6 +42,10 @@ type componentScript struct {
 	helpers      map[string]importedHelper // Go helpers setup imports, by the name the template writes
 	spaces       []importedSpace           // import ui from "…": <ui.Card> and ui.Helper
 	helperNames  []importedSpace           // helpers imported in braces, for the unused check
+	// pageCode is a page's <script setup> code past its imports: its
+	// browser script; pageModule is that, built (pagescripts.go).
+	pageCode   string
+	pageModule string
 }
 
 // importedSpace is a package or folder imported whole under a name.
@@ -563,6 +567,17 @@ func bundleScripts(prefix string, fsys fs.FS, scripts []*componentScript) (*scri
 	var idx strings.Builder
 	idx.WriteString("const c = {\n")
 	for _, cs := range scripts {
+		if cs.pageModule != "" {
+			src, err := b.rewriteImports(prefix, fsys, cs.file, cs.pageModule)
+			if err != nil {
+				return nil, err
+			}
+			sum := sha256.Sum256([]byte(src))
+			h := hex.EncodeToString(sum[:6])
+			b.modules[cs.tag], b.hashes[cs.tag] = src, h
+			fmt.Fprintf(&idx, "  %s: () => import(%s),\n", strconv.Quote(cs.tag), strconv.Quote(prefix+"/c/"+cs.tag+".js?v="+h))
+			continue
+		}
 		imports, setup := hoistImports(cs.setup)
 		var m strings.Builder
 		m.WriteString("// " + cs.file + "\n")
