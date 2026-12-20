@@ -346,6 +346,9 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			shown, err = s.actionDone(ctx, target, args)
 			valid = err == nil && len(shown) == 0
 		default:
+			if err = s.e.browserMayCall(target, name); err != nil {
+				break
+			}
 			err = s.call(ctx, target, name, args)
 			if fe := s.e.fieldErrors(err); fe != nil {
 				s.setErrors(name, fe)
@@ -786,8 +789,8 @@ func bindStruct(t reflect.Type, args map[string]any, lenient bool) (reflect.Valu
 	args = expandKeys(args)
 	for i := 0; i < base.NumField(); i++ {
 		f := base.Field(i)
-		if !f.IsExported() {
-			continue
+		if !f.IsExported() || keptFromBrowser(f.Tag) {
+			continue // the browser never sets it
 		}
 		key := f.Tag.Get("live")
 		raw, ok := lookup(args, key)

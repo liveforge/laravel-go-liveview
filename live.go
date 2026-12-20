@@ -38,6 +38,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/liveforge/laravel-go-liveview/internal/testhook"
@@ -120,6 +121,18 @@ type Config struct {
 
 	// Dev re-parses templates on every render.
 	Dev bool
+
+	// StrictHandlers lets the browser call only the handlers a template,
+	// a page script or a component's script names (@click="Save",
+	// await Save(), push("Save")), plus Handlers. Any other exported
+	// handler method, one only Go calls, can't be reached by a crafted
+	// message. Off, such a call still runs, and in Dev it is logged.
+	StrictHandlers bool
+
+	// Handlers are handler names the browser may call that no template
+	// names: ones called from hand-written JS, or named by data
+	// (@click="{{.Action}}"). Read with StrictHandlers.
+	Handlers []string
 
 	// NoTracking renders every part of a page on each event. By default
 	// a part whose values haven't changed since the browser got it is
@@ -282,6 +295,12 @@ type Engine struct {
 
 	handlers map[string][]handlerUse // file -> the @event handlers it names
 
+	// named are the handlers any template or script names, as the
+	// templates parsed last have them: what the browser may call under
+	// StrictHandlers.
+	named      atomic.Pointer[map[string]bool]
+	unnamedLog sync.Map // handler name -> logged, in Dev
+
 	statics staticTable // every frame's statics, once per process
 
 	scriptsMu sync.Mutex
@@ -402,6 +421,7 @@ func (e *Engine) parse() (*template.Template, error) {
 	if e.handlers == nil {
 		e.handlers = handlers
 	}
+	e.named.Store(namedHandlers(handlers))
 	if e.cfg.Vite {
 		// The Vite plugin builds the components'; the pages' are served
 		// here.
