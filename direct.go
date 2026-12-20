@@ -4,18 +4,38 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"mime"
 	"net/http"
+	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 )
 
 // FileInfo is a file the browser is about to upload straight to
-// storage, as it describes it: Config.Presign signs a URL for it.
+// storage, as it describes it: Config.Presign signs a URL for it. Size
+// and Type pass the field's rules but are only the browser's word: sign
+// them into the URL, and set Config.StatUpload to check what arrived.
 type FileInfo struct {
 	Field string // the live.Upload field, like "Photo"
 	Name  string // the user's file name, without its directory
 	Size  int64
-	Type  string // the type the browser gives, like image/png
+	// Type is the browser's type, like image/png; for a field that
+	// accepts the file by its extension alone, the type the extension
+	// names (application/octet-stream when none).
+	Type string
+	Max  int64  // the field's max, for a policy's content-length-range
+	ID   string // random, from the server: build the key from it
+}
+
+// Stored is what storage holds at a direct upload's key:
+// Config.StatUpload reports it.
+type Stored struct {
+	Size int64
+	Type string // the Content-Type storage serves it with
 }
 
 // Presigned is where the browser puts a file: Config.Presign returns it.
@@ -28,14 +48,20 @@ type Presigned struct {
 
 // direct is a presigned upload waiting for the browser to say it's done.
 type direct struct {
-	field string
-	file  *File
+	cid, field string
+	max        int64
+	file       *File
+	at         time.Time
 }
 
 type directs struct {
 	mu      sync.Mutex
 	pending map[string]direct
 }
+
+// maxPending is how many presigned uploads a session holds open; a
+// newer one drops the oldest.
+const maxPending = 64
 
 // isDirect reports whether an Upload field is tagged upload:"direct".
 func isDirect(f reflect.StructField) bool { return f.Tag.Get("upload") == "direct" }
@@ -74,9 +100,8 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	cid, field := q.Get("c"), q.Get("field")
-	var size int64
-	fmt.Sscan(q.Get("size"), &size)
-	info := FileInfo{Field: field, Name: cleanName(q.Get("name")), Size: size, Type: q.Get("type")}
+	size, sizeErr := strconv.ParseInt(q.Get("size"), 10, 64)
+	info := FileInfo{Field: field, Name: cleanName(q.Get("name")), Size: size, Type: mediaType(q.Get("type")), ID: newID()}
 	s.mu.Lock()
 	var target any = s.page
 	if cid != "" {
@@ -104,6 +129,10 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 	refuse := func(msg string) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": msg})
 	}
+	if sizeErr != nil || info.Size < 0 {
+		refuse("The upload failed. Try again.")
+		return
+	}
 	if info.Size > rules.max {
 		refuse(fmt.Sprintf("the file is larger than %s", sizeText(rules.max)))
 		return
@@ -112,6 +141,7 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 		refuse(fmt.Sprintf("%s is not an accepted file type", info.Name))
 		return
 	}
+	info.Type, info.Max = rules.directType(info.Name, info.Type), rules.max
 	ps, err := e.cfg.Presign(withBase(r.Context(), w, r), info)
 	if err != nil {
 		e.failure(r.Context(), err)
@@ -121,18 +151,36 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 	if ps.Method == "" {
 		ps.Method = http.MethodPut
 	}
+	if info.Type != "" && !hasHeader(ps.Headers, "Content-Type") {
+		// The browser would send the file's own type; StatUpload checks
+		// for the one signed.
+		h := map[string]string{"Content-Type": info.Type}
+		maps.Copy(h, ps.Headers)
+		ps.Headers = h
+	}
 	token := newID()
 	s.dir.mu.Lock()
 	if s.dir.pending == nil {
 		s.dir.pending = map[string]direct{}
 	}
-	s.dir.pending[token] = direct{field: field, file: &File{Name: info.Name, Size: info.Size, Type: info.Type, Key: ps.Key}}
+	if len(s.dir.pending) >= maxPending {
+		oldest := ""
+		for t, d := range s.dir.pending {
+			if oldest == "" || d.at.Before(s.dir.pending[oldest].at) {
+				oldest = t
+			}
+		}
+		delete(s.dir.pending, oldest)
+	}
+	s.dir.pending[token] = direct{cid: cid, field: field, max: rules.max, at: time.Now(),
+		file: &File{Name: info.Name, Size: info.Size, Type: info.Type, Key: ps.Key}}
 	s.dir.mu.Unlock()
 	_ = json.NewEncoder(w).Encode(map[string]any{"url": ps.URL, "method": ps.Method, "headers": ps.Headers, "token": token})
 }
 
 // finishDirect applies a direct upload the browser reports done: POST
-// Prefix/s/{id}/upload?c=&field=&token=, with no body.
+// Prefix/s/{id}/upload?c=&field=&token=, with no body. The token is one
+// this session issued, for this component's field, and is good once.
 func (s *Session) finishDirect(ctx context.Context, w http.ResponseWriter, cid, field, token string) {
 	s.dir.mu.Lock()
 	d, ok := s.dir.pending[token]
@@ -140,11 +188,75 @@ func (s *Session) finishDirect(ctx context.Context, w http.ResponseWriter, cid, 
 	s.dir.mu.Unlock()
 	up := uploaded{field: field}
 	switch {
-	case !ok || d.field != field:
+	case !ok || d.field != field || d.cid != cid:
 		up.err = "the upload expired; try again"
 	default:
-		up.file = d.file
+		up.err = s.e.checkStored(ctx, d)
+		if up.err == "" {
+			up.file = d.file
+		}
 	}
 	ctx = context.WithValue(ctx, uploadKey{}, &up)
 	writeMsgs(w, []serverMsg{{T: "ok", Patch: s.ComponentEvent(ctx, cid, uploadEvent, nil)}})
+}
+
+// checkStored asks Config.StatUpload what arrived at d's key and refuses
+// a file other than the one Presign signed, deleting it; "" passes.
+// Without StatUpload the browser's word stands.
+func (e *Engine) checkStored(ctx context.Context, d direct) string {
+	if e.cfg.StatUpload == nil {
+		return ""
+	}
+	st, err := e.cfg.StatUpload(ctx, d.file.Key)
+	if err != nil {
+		e.failure(ctx, err)
+		return "The upload failed. Try again."
+	}
+	msg := ""
+	switch typ := mediaType(st.Type); {
+	case st.Size > d.max:
+		msg = fmt.Sprintf("the file is larger than %s", sizeText(d.max))
+	case st.Size != d.file.Size:
+		msg = "the upload was cut off"
+	case !strings.EqualFold(typ, d.file.Type):
+		msg = fmt.Sprintf("%s is not an accepted file type", d.file.Name)
+	}
+	if msg == "" {
+		return ""
+	}
+	if e.cfg.DeleteUpload != nil {
+		if err := e.cfg.DeleteUpload(ctx, d.file.Key); err != nil {
+			e.failure(ctx, err)
+		}
+	}
+	return msg
+}
+
+// mediaType is t without parameters, lower case: "image/png".
+func mediaType(t string) string {
+	t, _, _ = strings.Cut(t, ";")
+	return strings.ToLower(strings.TrimSpace(t))
+}
+
+// directType is the type a direct upload is signed with: the browser's,
+// when the field's rules accept it by type; else, when they accept the
+// file by extension alone, the type the extension names, so a .png
+// can't be stored as text/html.
+func (r uploadRules) directType(name, typ string) string {
+	if len(r.accept) == 0 || (uploadRules{accept: r.accept}).accepts("", typ) {
+		return typ
+	}
+	if et := mediaType(mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))); et != "" {
+		return et
+	}
+	return "application/octet-stream"
+}
+
+func hasHeader(h map[string]string, name string) bool {
+	for k := range h {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
