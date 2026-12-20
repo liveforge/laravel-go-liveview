@@ -177,6 +177,30 @@ func Errors(ctx context.Context, bag ...string) FormErrors {
 	return s.form(bag...)
 }
 
+// ResetErrors drops the form errors ctx's session shows: of the forms
+// whose handlers bags names, else of every form. A handler that throws
+// away what was typed (a dialog's @close="Discard") calls it so the next
+// render shows the form clean.
+//
+//	func (p *Orders) Discard(ctx context.Context) error {
+//		p.Form = p.Saved
+//		live.ResetErrors(ctx, "Save")
+//		return nil
+//	}
+func ResetErrors(ctx context.Context, bags ...string) {
+	s, _ := ctx.Value(sessionKey{}).(*Session)
+	if s == nil {
+		return
+	}
+	if len(bags) == 0 {
+		clear(s.errs)
+		return
+	}
+	for _, b := range bags {
+		delete(s.errs, b)
+	}
+}
+
 // validateField answers a ValidateEvent: the touched fields of handler's
 // form are checked, without calling it; s.mu is held.
 func (s *Session) validateField(ctx context.Context, target any, args map[string]any) (map[string][]string, error) {

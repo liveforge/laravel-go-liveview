@@ -124,6 +124,8 @@ var setupScope = []struct{ name, detail, doc, example string }{
 		"const { ok, errors } = await call(\"Save\", { name: input.value });"},
 	{"set", "set(prop, value)", "Writes a live.State prop where its owner holds it, which draws again: a dialog's set(\"open\", false) closes it in the page that opened it.",
 		"el.addEventListener(\"cancel\", () => set(\"open\", false));"},
+	{"listens", "listens(event): boolean", "Says the caller handles event, which this live component emits with live.Emit (<Dialog @close=\"Reset\">): send it only then, and skip the round trip when nobody gets it.",
+		"if (listens(\"close\")) push(\"Close\");"},
 }
 
 // scopeDoc is the markdown of a setup name: what it is and an example.
@@ -434,6 +436,8 @@ export interface SetupContext<P, E extends Element = HTMLElement, Ev extends str
   call(event: Ev, args?: Record<string, unknown>): Promise<{ ok: boolean; errors: Record<string, string[]>; error: string | null }>;
   /** Writes a live.State prop where its owner holds it: set("open", false). */
   set<K extends keyof P & string>(prop: K, value: P[K]): void;
+  /** Says the caller handles event, which this live component emits: if (listens("close")) push("Close"). */
+  listens(event: string): boolean;
 }
 `
 

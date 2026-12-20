@@ -20,7 +20,7 @@ import (
 //
 //	<script setup> … </script>   runs for each instance when it appears,
 //	                              with el, props, onMount, onUpdate, onDestroy,
-//	                              onDisconnect, onReconnect, on, push, call and set in scope
+//	                              onDisconnect, onReconnect, on, push, call, set and listens in scope
 //	<script> … </script>         runs once per page, the first time the
 //	                              page shows the component
 //
@@ -355,7 +355,8 @@ func (ct *componentType) propKeys() []string {
 
 // setupProps is the JSON of a component's props, for data-lv-props:
 // all of them, or with keys only those (keys always names "$states",
-// where set writes each State prop).
+// where set writes each State prop, and "$on", the events its caller
+// handles).
 func setupProps(v any, keys ...string) (string, error) {
 	var only map[string]bool
 	if len(keys) > 0 {
@@ -384,12 +385,36 @@ func setupProps(v any, keys ...string) (string, error) {
 		if b := stateBindings(rv, ct); b != nil {
 			m["$states"] = b
 		}
+		// The events its caller handles (@close="Reset"), for listens.
+		if on := listenedEvents(v); len(on) > 0 {
+			m["$on"] = on
+		}
 	}
 	b, err := json.Marshal(m)
 	if err != nil {
 		return "", fmt.Errorf("live: %s's props for its script: %w", rv.Type().Name(), err)
 	}
 	return string(b), nil
+}
+
+// listenedEvents are the emitted events the caller of live component v
+// handles, sorted: a script's listens(name) sends an event only when
+// someone gets it.
+func listenedEvents(v any) []string {
+	f, err := frameOf(v)
+	if err != nil || f.path == "" || f.r == nil || f.r.s == nil {
+		return nil
+	}
+	en := f.r.s.comps[f.path]
+	if en == nil || len(en.on) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(en.on))
+	for name := range en.on {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func componentOf(t reflect.Type) *componentType {
@@ -589,7 +614,7 @@ func bundleScripts(prefix string, fsys fs.FS, scripts []*componentScript) (*scri
 		case cs.setupSrc != "":
 			m.WriteString("export { default } from " + strconv.Quote(relPath(path.Dir(cs.file), cs.setupSrc)) + ";\n")
 		case cs.hasSetup:
-			m.WriteString("export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, on, push, call, set }) => {" + setup + "};\n")
+			m.WriteString("export default ({ el, props, onMount, onUpdate, onDestroy, onDisconnect, onReconnect, on, push, call, set, listens }) => {" + setup + "};\n")
 		default:
 			m.WriteString("export default null;\n")
 		}

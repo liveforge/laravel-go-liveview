@@ -26,6 +26,12 @@ func (p *levelPage) Save(ctx context.Context, f levelForm) error {
 	return nil
 }
 
+// Discard drops what was typed, and the errors it got.
+func (p *levelPage) Discard(ctx context.Context) error {
+	ResetErrors(ctx, "Save")
+	return nil
+}
+
 func formEngine(t *testing.T) *Engine {
 	t.Helper()
 	e, err := New(Config{Templates: os.DirFS("testdata"), Validate: func(ctx context.Context, form any, data map[string]any) (map[string][]string, error) {
@@ -75,6 +81,27 @@ func TestFormValidation(t *testing.T) {
 	if !p.Valid || p.Errors != nil || !strings.Contains(b.html("c0"), "<i></i><b>PhD</b>") {
 		t.Fatalf("valid: %+v %s", p, b.html("c0"))
 	}
+}
+
+// A handler that throws a form away clears the errors it showed.
+func TestResetErrors(t *testing.T) {
+	s, _ := newSession(formEngine(t), &levelPage{})
+	if _, err := s.renderRoot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	b := newBrowser()
+	b.apply(t, s.Render().Trees)
+	ctx := context.Background()
+	b.apply(t, s.Event(ctx, "Save", map[string]any{"name": "", "level": ""}).Trees)
+	if !strings.Contains(b.html("c0"), "<i>The name field is required.</i>") {
+		t.Fatalf("no error to reset: %s", b.html("c0"))
+	}
+	p := s.Event(ctx, "Discard", nil)
+	b.apply(t, p.Trees)
+	if strings.Contains(b.html("c0"), "required") {
+		t.Fatalf("the errors stayed: %s", b.html("c0"))
+	}
+	ResetErrors(context.Background()) // outside a session: nothing to do
 }
 
 func TestValidateOnBlur(t *testing.T) {
