@@ -94,14 +94,31 @@ func (e *Engine) whyGone(id string, r *http.Request) string {
 }
 
 // sameOrigin refuses a request another site's page made: a browser sends
-// Origin on POST and on cross-origin GETs.
+// Origin on POST and on cross-origin GETs. Its scheme must be the
+// request's too, where that is known (see requestScheme).
 func sameOrigin(r *http.Request) bool {
 	o := r.Header.Get("Origin")
 	if o == "" {
 		return r.Header.Get("Sec-Fetch-Site") != "cross-site"
 	}
 	u, err := url.Parse(o)
-	return err == nil && u.Host == r.Host
+	if err != nil || u.Host != r.Host {
+		return false
+	}
+	scheme := requestScheme(r)
+	return scheme == "" || strings.EqualFold(u.Scheme, scheme)
+}
+
+// requestScheme is "https" for a TLS connection, else what a proxy that
+// ended TLS says in X-Forwarded-Proto, else "" (not known). A page on
+// another site can't set that header (a fetch would need a preflight,
+// a websocket can't), so it only ever narrows what sameOrigin takes.
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	p, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	return strings.ToLower(strings.TrimSpace(p))
 }
 
 func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {

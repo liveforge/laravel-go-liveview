@@ -386,7 +386,7 @@ func setPath(page any, path string, raw any) error {
 	}
 	val, err := convert(v.Type(), raw)
 	if err != nil {
-		return &PublicError{Msg: fmt.Sprintf("live: %s: %v", path, err)}
+		return publicErr("live: "+path, err)
 	}
 	v.Set(val)
 	return nil

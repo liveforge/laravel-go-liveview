@@ -142,7 +142,7 @@ func setField(page any, field string, raw any) error {
 	f, ok := v.Type().FieldByName(field)
 	if ok && f.IsExported() && len(f.Index) == 1 && isState(f.Type) {
 		if err := v.FieldByIndex(f.Index).Addr().Interface().(stateRef).setAny(raw); err != nil {
-			return &PublicError{Msg: fmt.Sprintf("live: %s: %v", field, err)}
+			return publicErr("live: "+field, err)
 		}
 		return nil
 	}
@@ -151,7 +151,7 @@ func setField(page any, field string, raw any) error {
 	}
 	val, err := convert(f.Type, raw)
 	if err != nil {
-		return &PublicError{Msg: fmt.Sprintf("live: %s: %v", field, err)}
+		return publicErr("live: "+field, err)
 	}
 	v.FieldByIndex(f.Index).Set(val)
 	return nil

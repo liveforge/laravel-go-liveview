@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 )
@@ -28,10 +29,26 @@ func (s *Session) recoverForm(ctx context.Context, target any, args map[string]a
 	if handler == "" || reservedMethods[handler] || !hm.IsValid() || hm.Type().NumIn() != 2 || hm.Type().In(1) != rm.Type().In(1) {
 		return nil // a form of another type
 	}
+	if s.e.browserMayCall(target, handler) != nil {
+		return nil // a handler the browser couldn't submit to
+	}
+	// The values bind as the handler's would: a form with rules is
+	// validated, and one that fails isn't recovered.
 	data, _ := args["data"].(map[string]any)
-	v, err := bindArg(rm.Type().In(1), data)
+	t := rm.Type().In(1)
+	var v reflect.Value
+	var err error
+	if s.e.validates(t) {
+		v, err = s.bindForm(ctx, t, data)
+		var inv *InvalidError
+		if errors.As(err, &inv) {
+			return nil
+		}
+	} else {
+		v, err = bindArg(t, data)
+	}
 	if err != nil {
-		return &PublicError{Msg: fmt.Sprintf("live: Recover: %v", err)}
+		return publicErr("live: Recover", err)
 	}
 	out := rm.Call([]reflect.Value{reflect.ValueOf(ctx), v})
 	if !out[0].IsNil() {

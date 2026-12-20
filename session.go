@@ -724,7 +724,7 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 		for i, raw := range pos {
 			v, err := convert(mt.In(i+1), raw)
 			if err != nil {
-				return &PublicError{Msg: fmt.Sprintf("live: %s argument %d: %v", name, i+1, err)}
+				return publicErr(fmt.Sprintf("live: %s argument %d", name, i+1), err)
 			}
 			in = append(in, v)
 		}
@@ -739,7 +739,7 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 	} else if mt.NumIn() == 2 {
 		v, err := bindArg(mt.In(1), args)
 		if err != nil {
-			return &PublicError{Msg: fmt.Sprintf("live: %s: %v", name, err)}
+			return publicErr("live: "+name, err)
 		}
 		in = append(in, v)
 	}
@@ -927,11 +927,42 @@ func convertValue(t reflect.Type, raw any) (reflect.Value, error) {
 	}
 	b, err := json.Marshal(raw)
 	if err != nil {
-		return reflect.Value{}, err
+		return reflect.Value{}, &convertError{err: err}
 	}
 	v := reflect.New(t)
 	if err := json.Unmarshal(b, v.Interface()); err != nil {
-		return reflect.Value{}, err
+		return reflect.Value{}, &convertError{err: err}
 	}
 	return v.Elem(), nil
 }
+
+// convertError is a value the JSON decoder refused. Its text is plain,
+// for a visitor ("must be a number"); the decoder's, which names Go
+// types, shows only in Config.Dev (see publicErr).
+type convertError struct{ err error }
+
+func (e *convertError) Error() string {
+	var te *json.UnmarshalTypeError
+	if !errors.As(e.err, &te) || te.Type == nil {
+		return "is not a valid value"
+	}
+	t := te.Type
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return "must be a number"
+	case reflect.Bool:
+		return "must be true or false"
+	case reflect.String:
+		return "must be text"
+	case reflect.Slice, reflect.Array:
+		return "must be a list"
+	}
+	return "is not a valid value"
+}
+
+func (e *convertError) Unwrap() error { return e.err }
