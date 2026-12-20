@@ -1759,7 +1759,9 @@ Other editors can run `live lsp` as an HTML language server.
 
   `js.Navigate(url)` and `js.Patch(url)` move like an `lv-navigate` link
   (see [Navigation](#navigation)), as `live.PushNavigate` and
-  `live.PushPatch` do. A `js.Cmd` also marshals inside a
+  `live.PushPatch` do. An address with a script scheme (`javascript:`,
+  `data:`) is never followed: the server doesn't send it and the browser
+  doesn't go there, so a user's value can't run script as a redirect. A `js.Cmd` also marshals inside a
   [`live.Send`](#sending-to-browser-code) message. `live.Command` still works.
 - While an event is in flight, its element has `aria-busy="true"`,
   `data-loading` and the `lv-busy` class.
@@ -2077,7 +2079,9 @@ func (p *Report) Refresh(ctx context.Context) error {
   attributes replace. With several root elements, mark one with `attrs`.
   An attribute the root element can't take is an error, unless the struct
   has a `live.Attrs` field to collect it. `on*` attributes never fall
-  through.
+  through, `srcdoc` is an error, and a URL attribute (`href`, `src`, …)
+  that isn't relative, http(s), mailto or tel is written `#ZgotmplZ`, as
+  html/template writes it.
 - Pages sit in any folder except a `components` one, named by their base
   name. Beside Go files, an `.html` is a page only if a struct there owns
   it (`counter.html` and `Counter`) or it defines templates, as a layout

@@ -1886,7 +1886,14 @@ func renderAttrs(data map[string]any, defaults []any) (template.HTMLAttr, error)
 				sb.WriteString(" " + k)
 			}
 		default:
-			sb.WriteString(" " + k + `="` + template.HTMLEscapeString(fmt.Sprint(v)) + `"`)
+			text := fmt.Sprint(v)
+			switch lk := strings.ToLower(k); {
+			case urlAttrs[lk] && !safeURL(text):
+				text = "#ZgotmplZ" // as html/template writes an unsafe URL
+			case lk == "srcdoc":
+				return "", fmt.Errorf("live: attrs: srcdoc is HTML, which a component doesn't take as an attribute")
+			}
+			sb.WriteString(" " + k + `="` + template.HTMLEscapeString(text) + `"`)
 		}
 	}
 	return template.HTMLAttr(strings.TrimPrefix(sb.String(), " ")), nil
