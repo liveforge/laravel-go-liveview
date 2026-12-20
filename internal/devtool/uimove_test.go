@@ -143,3 +143,20 @@ func TestLSPCompletesTheUIPackage(t *testing.T) {
 		t.Errorf("definition of <Card>: %s", got)
 	}
 }
+
+// From v0.22.0 an app's go.mod names go.laravel.com and liveview's one
+// module, not livelaravel's: the framework's helpers still complete.
+func TestLSPKnowsLaravelFromTheOneModule(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n\nrequire (\n\t"+modPath+" v0.22.0\n\tgo.laravel.com v0.3.0\n)\n"), 0o644)
+	dir := filepath.Join(root, "resources", "views", "live")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "counter.go"), []byte("package live\n\ntype Counter struct{ Clicks int }\n"), 0o644)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(dir, "counter.html"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "{{cs}}"}})
+	res := c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{0, 4}}, nil)
+	if !strings.Contains(string(res), `"label":"csrfField"`) {
+		t.Errorf("no framework helpers: %s", res)
+	}
+}

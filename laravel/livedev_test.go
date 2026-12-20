@@ -74,6 +74,7 @@ func TestLiveDev(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	inApp(t) // live:dev writes the registration into the module it runs in
 	var stdout bytes.Buffer
 	if err := a.Call(context.Background(), console.New(nil, &stdout, &stdout), "live:dev"); err != nil {
 		t.Fatalf("live:dev: %v\n%s", err, stdout.String())
@@ -82,6 +83,19 @@ func TestLiveDev(t *testing.T) {
 	if !strings.HasPrefix(string(got), "dev -overlay=") || !strings.Contains(string(got), "overlay.json") {
 		t.Fatalf("laravel got %q", got)
 	}
+}
+
+// inApp runs the rest of the test in an app module of its own, so what
+// the live commands write lands there, not in liveview's module.
+func inApp(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n\ngo 1.27\n\nrequire go.laravel.com v0.3.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
 }
 
 // live:build runs go build with the overlay, so the binary registers
@@ -112,6 +126,7 @@ func TestLiveBuild(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	inApp(t)
 	var stdout bytes.Buffer
 	if err := a.Call(context.Background(), console.New(nil, &stdout, &stdout), "live:build", "-o", "bin/app"); err != nil {
 		t.Fatalf("live:build: %v\n%s", err, stdout.String())
