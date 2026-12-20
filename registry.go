@@ -316,7 +316,7 @@ func (ct *componentType) newInstance(ctx context.Context) (reflect.Value, error)
 
 // tagOf is t's tag: its name in kebab case, after its module's name when
 // t comes from another module than the app's, such as a component kit's:
-// liveui's Dialog is liveui--dialog, so the app can have a Dialog too.
+// the ui package's Dialog is live--dialog, so the app can have a Dialog too.
 // Templates still name it Dialog, and its file is dialog.html.
 func tagOf(t reflect.Type) string { return kitPrefix(t.PkgPath()) + kebab(t.Name()) }
 
@@ -338,9 +338,9 @@ var buildModules = sync.OnceValues(func() (string, []string) {
 	return bi.Main.Path, deps
 })
 
-// kitPrefix is "liveui--" for a package of the module
-// github.com/liveforge/liveui when the app is another module; "" for
-// the app's own packages.
+// kitPrefix is "kit--" for a package of the module github.com/acme/kit
+// (and "live--" for liveview's ui) when the app is another module; ""
+// for the app's own packages.
 func kitPrefix(pkg string) string {
 	main, deps := buildModules()
 	if main == "" || inModule(pkg, main) {
@@ -358,9 +358,13 @@ func kitPrefix(pkg string) string {
 	return kitName(mod) + "--"
 }
 
-// kitName is a module's last element, as a tag: liveui, or ui for
-// example.com/ui/v2.
+// kitName is a module's last element, as a tag: kit for
+// github.com/acme/kit, or ui for example.com/ui/v2. liveview's own
+// module is live: its ui package's Dialog is live--dialog.
 func kitName(mod string) string {
+	if mod == libModule {
+		return "live"
+	}
 	parts := strings.Split(mod, "/")
 	last := parts[len(parts)-1]
 	if len(parts) > 1 && len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == "" {

@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// modPath is the library's module; its laravel package is a module of
-// its own under it.
+// modPath is the library's module: the engine, its ui kit, the laravel
+// adapter and liveotel (one module from v0.22.0).
 const modPath = "github.com/liveforge/laravel-go-liveview"
 
 // upgrade moves the project to version of the library (latest when
@@ -56,7 +56,22 @@ func upgrade(ov *overlay, args []string) error {
 	if err != nil {
 		return err
 	}
+	fold := foldsInto(version) && needsFold(root)
+	if fold {
+		if err := foldModules(root, os.Stdout); err != nil {
+			return err
+		}
+	}
 	kits := kitsOf(root)
+	if foldsInto(version) {
+		var keep []string // liveui is the library's ui now
+		for _, k := range kits {
+			if k != oldKitModule {
+				keep = append(keep, k)
+			}
+		}
+		kits = keep
+	}
 	for _, m := range moved {
 		if m != modPath && !strings.HasPrefix(m, modPath+"/") && !contains(kits, m) {
 			kits = append(kits, m)
@@ -74,7 +89,7 @@ func upgrade(ov *overlay, args []string) error {
 		return err
 	}
 	mods := []string{modPath + "@" + version}
-	if strings.Contains(string(gomod), modPath+"/laravel ") || contains(moved, modPath+"/laravel") {
+	if !foldsInto(version) && (strings.Contains(string(gomod), modPath+"/laravel ") || contains(moved, modPath+"/laravel")) {
 		mods = append(mods, modPath+"/laravel@"+version)
 	}
 	kitVersion := map[string]string{}
@@ -131,6 +146,13 @@ func upgrade(ov *overlay, args []string) error {
 			}
 		}
 	}
+	// Copies of the library's own ui package.
+	for _, c := range copiedPackages(root) {
+		if c.mod == modPath && !internalPkg(c.rel) && kitChanged(root, modPath, c.rel, c.version, got) {
+			rel, _ := filepath.Rel(root, c.dir)
+			behind = append(behind, fmt.Sprintf("%s (from %s %s; the library is at %s)", rel, c.rel, c.version, got))
+		}
+	}
 	if len(npm) > 0 {
 		if err := step(root, nil, "npm", append([]string{"install"}, npm...)...); err != nil {
 			return err
@@ -159,21 +181,21 @@ func upgrade(ov *overlay, args []string) error {
 	return nil
 }
 
-// kitsOf are the component kits the app uses: those go.mod requires
-// whose npm package npm installed, the default kit when go.mod requires
-// it, and those live add copied from.
+// kitsOf are the component kits the app uses besides the library's own
+// ui: those go.mod requires whose npm package npm installed, liveui when
+// go.mod requires it, and those live add copied from.
 func kitsOf(root string) []string {
 	var out []string
 	for _, k := range npmKits(root) {
-		if required(root, k.mod) != "" {
+		if k.mod != modPath && required(root, k.mod) != "" {
 			out = append(out, k.mod)
 		}
 	}
-	if required(root, defaultKit) != "" && !contains(out, defaultKit) {
-		out = append(out, defaultKit)
+	if required(root, oldKitModule) != "" && !contains(out, oldKitModule) {
+		out = append(out, oldKitModule)
 	}
 	for _, c := range copiedPackages(root) {
-		if !contains(out, c.mod) {
+		if c.mod != modPath && !contains(out, c.mod) {
 			out = append(out, c.mod)
 		}
 	}
@@ -227,7 +249,7 @@ func npmKitDir(root, mod string) string {
 // kitModuleNamed is the kit module a short name (liveui) names.
 func kitModuleNamed(root, name string) string {
 	cands := kitsOf(root)
-	cands = append(cands, defaultKit)
+	cands = append(cands, oldKitModule)
 	for _, k := range cands {
 		if kitTagName(k) == strings.ToLower(name) {
 			return k

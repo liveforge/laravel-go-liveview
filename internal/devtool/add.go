@@ -12,8 +12,9 @@ import (
 	"strings"
 )
 
-// defaultKit is the component kit live add copies from.
-const defaultKit = "github.com/liveforge/liveui"
+// defaultKit is the component kit live add copies from: the library's
+// own, its ui package.
+const defaultKit = modPath
 
 // live add copies a kit's components into the app, shadcn-style: the
 // copy is the app's own, to change. A component comes with its package
@@ -71,6 +72,11 @@ func readKit(mod, version, dir string) (*kit, error) {
 		}
 		if d.IsDir() {
 			if n := d.Name(); p != dir && (strings.HasPrefix(n, ".") || n == "node_modules" || n == "testdata") {
+				return filepath.SkipDir
+			}
+			// The library's kit is its ui package; its other packages,
+			// examples and tests aren't components to copy.
+			if rel, _ := filepath.Rel(dir, p); mod == modPath && rel != "." && rel != "ui" && !strings.HasPrefix(filepath.ToSlash(rel), "ui/") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -608,6 +614,9 @@ func componentNamed(kp *kitPackage, name, mod string) string {
 
 // kitTagName is a module's name in tags, as the engine spells it.
 func kitTagName(mod string) string {
+	if mod == modPath {
+		return "live"
+	}
 	parts := strings.Split(mod, "/")
 	last := parts[len(parts)-1]
 	if len(parts) > 1 && regexp.MustCompile(`^v\d+$`).MatchString(last) {
@@ -641,10 +650,17 @@ func rewriteApp(root string, e *edits, mod string, k *kit, moved map[string]bool
 			return nil
 		}
 		b, err := e.read(p)
-		if err != nil || !strings.Contains(string(b), mod+"/") {
+		if err != nil {
 			return nil
 		}
 		src := string(b)
+		short := false // the template writes the library's packages as live/ui
+		if isHTML && mod == modPath && strings.Contains(src, `"live/`) {
+			src, short = strings.ReplaceAll(src, `"live/`, `"`+modPath+"/"), true
+		}
+		if !strings.Contains(src, mod+"/") {
+			return nil
+		}
 		var out string
 		if isGo {
 			out = goRe.ReplaceAllStringFunc(src, func(s string) string {
@@ -674,6 +690,10 @@ func rewriteApp(root string, e *edits, mod string, k *kit, moved map[string]bool
 			})
 			for from, to := range renames {
 				out = regexp.MustCompile(`(</?)`+regexp.QuoteMeta(from)+`([\s/>])`).ReplaceAllString(out, "${1}"+to+"${2}")
+			}
+			if short {
+				out = strings.ReplaceAll(out, `"`+modPath+"/", `"live/`)
+				src = string(b)
 			}
 		}
 		if out != src {

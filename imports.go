@@ -22,13 +22,15 @@ import (
 // ("@/components/card" in resources/views). The tag <CartItem> exists only in that file. A page may
 // hold a <script setup> of imports only.
 //
-// A component of another module, such as a kit's, is imported by its Go
-// package and its name:
+// A component of a Go package, such as liveview's ui kit or another
+// module's, is imported by its package and its name:
 //
-//	import Dialog from "github.com/liveforge/liveui/dialog"
+//	import { Button, Dialog } from "live/ui"
+//	import Chart from "github.com/acme/kit/charts"
 //
-// When the app has a Dialog of its own, the kit's is imported with its
-// module's name before it: import LiveuiDialog from "…/liveui/dialog".
+// live/ is short for liveview's own module. When the app has a Dialog of
+// its own, another module's is imported with that module's name before
+// it: import KitDialog from "github.com/acme/kit/components".
 
 // importedComponent is a component a template imports.
 type importedComponent struct {
@@ -65,6 +67,44 @@ func (r *importResolver) atPath(rest string) string {
 	return rest
 }
 
+// libModule is liveview's own module. A template names its packages by
+// the short form live/…: import { Button } from "live/ui" is its ui
+// package, as "@/" names the app's root.
+const libModule = "github.com/liveforge/laravel-go-liveview"
+
+// movedPackages are component packages that moved into liveview. A
+// template that still names one gets the new package, unless the old
+// package registered components of its own (an app still on it).
+var movedPackages = map[string]string{
+	"github.com/liveforge/liveui/components": libModule + "/ui",
+}
+
+// goSpec is the Go package spec names: live/ui as liveview's ui, a moved
+// package as where it went, any other spec as it is.
+func (r *importResolver) goSpec(spec string) string {
+	if rest, ok := strings.CutPrefix(spec, "live/"); ok && rest != "" {
+		return libModule + "/" + rest
+	}
+	if to, ok := movedPackages[spec]; ok && len(r.componentsOf(spec)) == 0 {
+		return to
+	}
+	return spec
+}
+
+var importFrom = regexp.MustCompile(`(\bfrom\s*)(["'])([^"'\n]+)(["'])`)
+
+// goSpecs writes each import's path in setup as goSpec reads it, so
+// live/ui and a moved package resolve as their full paths.
+func (r *importResolver) goSpecs(setup string) string {
+	return importFrom.ReplaceAllStringFunc(setup, func(m string) string {
+		s := importFrom.FindStringSubmatch(m)
+		if to := r.goSpec(s[3]); to != s[3] {
+			return s[1] + s[2] + to + s[4]
+		}
+		return m
+	})
+}
+
 // namesTemplate reports whether a component template elsewhere has p's
 // name: an @/ path that misses it is a wrong path, not Vite's alias.
 func (r *importResolver) namesTemplate(p string) bool {
@@ -93,9 +133,9 @@ func (r *importResolver) spec(file, to string) string {
 var (
 	defaultImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s+([A-Z][\w$]*)\s+from\s*["']([^"']+)["']`)
 	// namedImport brings several of a Go package's components:
-	// import { Row, Col } from "github.com/liveforge/liveui/components".
+	// import { Row, Col } from "live/ui".
 	// spaceImport brings a whole package or folder under a name:
-	// import ui from "github.com/liveforge/liveui/components".
+	// import ui from "live/ui".
 	spaceImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s+([a-z_][\w$]*)\s+from\s*["']([^"']+)["']`)
 	namedImport = regexp.MustCompile(`(?m)(?:^|;)[ \t]*import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']`)
 )
@@ -162,7 +202,7 @@ func (r *importResolver) resolve(file, spec string, ln int) (string, bool, error
 }
 
 // goPackage reports whether spec names a Go package: a path whose first
-// element is a domain, github.com/liveforge/liveui/dialog.
+// element is a domain, github.com/acme/kit/charts.
 func goPackage(spec string) bool {
 	first, rest, ok := strings.Cut(spec, "/")
 	return ok && rest != "" && strings.Contains(first, ".") && !strings.HasPrefix(first, ".")
@@ -196,7 +236,7 @@ func (r *importResolver) resolveGo(file, name, spec string, ln int) (string, boo
 // takeImports moves setup's component and island imports out of its code.
 // A setup left with no code is no setup.
 func (cs *componentScript) takeImports(r *importResolver, page bool) error {
-	body := cs.setup
+	body := r.goSpecs(cs.setup)
 	var cut [][2]int
 	for _, m := range defaultImport.FindAllStringSubmatchIndex(body, -1) {
 		name, spec := body[m[2]:m[3]], body[m[4]:m[5]]

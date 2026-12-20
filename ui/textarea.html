@@ -1,0 +1,31 @@
+{{ $msg := .Message (error .Name .Bag) }}<div class="lu-field">
+  <label :if='Label != ""' class="lu-label" {{ if InputID != "" }}for="{{ InputID }}"{{ end }}>{{ Label }}<span :if="Required" class="lu-required" aria-hidden="true">*</span></label>
+  <div class="lu-textarea{{ Disabled ? " lu-input-disabled" : "" }}{{ if $msg }} lu-input-invalid{{ end }}{{ AutoGrow ? " lu-textarea-grow" : "" }}">
+    <textarea
+      attrs
+      rows="{{ Rows }}"
+      {{ if InputID != "" }}id="{{ InputID }}"{{ end }}
+      {{ if Name != "" }}name="{{ Name }}"{{ end }}
+      {{ if Placeholder != "" }}placeholder="{{ Placeholder }}"{{ end }}
+      {{ if MaxLength > 0 }}maxlength="{{ MaxLength }}"{{ end }}
+      {{ if Required }}required{{ end }}
+      {{ if Disabled }}disabled{{ end }}
+      {{ if ReadOnly }}readonly{{ end }}
+      {{ if $msg }}aria-invalid="true"{{ end }}
+      {{ if and (.Note $msg) .InputID }}aria-describedby="{{ InputID }}-note"{{ end }}
+    >{{ Value }}</textarea>
+  </div>
+  <div class="lu-field-foot">
+    {{ with $note := .Note $msg }}<p class="{{ if $msg }}lu-field-error{{ else }}lu-field-help{{ end }}" {{ if $.InputID }}id="{{ $.InputID }}-note"{{ end }} {{ if $msg }}role="alert"{{ end }}>{{ $note }}</p>{{ end }}
+    <span :if="MaxLength > 0" class="lu-field-count" aria-live="polite" data-count>{{ Count }}/{{ MaxLength }}</span>
+  </div>
+</div>
+<script setup>
+  const area = el.matches("textarea") ? el : el.querySelector("textarea");
+  const count = () => {
+    const out = area.closest(".lu-field")?.querySelector("[data-count]");
+    if (out && props.maxLength) out.textContent = [...area.value].length + "/" + props.maxLength;
+  };
+  area.addEventListener("input", count);
+  onUpdate(count);
+</script>

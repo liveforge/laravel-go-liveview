@@ -1,0 +1,24 @@
+{{ $msg := .Message (error .Name .Bag) }}<div class="lu-check-field lu-switch-field">
+  <label class="lu-check">
+    <input
+      attrs
+      type="checkbox"
+      role="switch"
+      class="lu-switch"
+      {{ if InputID != "" }}id="{{ InputID }}"{{ end }}
+      {{ if Name != "" }}name="{{ Name }}"{{ end }}
+      {{ if Value != "" }}value="{{ Value }}"{{ end }}
+      {{ if Checked }}checked{{ end }}
+      {{ if Required }}required{{ end }}
+      {{ if Disabled }}disabled{{ end }}
+      {{ if $msg }}aria-invalid="true"{{ end }}
+      {{ if and $msg .InputID }}aria-describedby="{{ InputID }}-note"{{ end }}
+    >
+    <span class="lu-check-text">
+      <span class="lu-check-label">{{ Label }}{{ Children }}<span :if="Required" class="lu-required" aria-hidden="true">*</span></span>
+      <span :if='Description != ""' class="lu-check-description">{{ Description }}</span>
+    </span>
+  </label>
+  <p :if="$msg" class="lu-field-error" {{ if $.InputID }}id="{{ $.InputID }}-note"{{ end }} role="alert">{{ $msg }}</p>
+
+</div>

@@ -1,0 +1,20 @@
+<input
+  attrs
+  class="lu-picker-input lu-picker-{{ Mode }}"
+  type="{{ NativeType }}"
+  {{ if ID != "" }}id="{{ ID }}"{{ end }}
+  {{ if Name != "" }}name="{{ Name }}"{{ end }}
+  {{ if Value != "" }}value="{{ Value }}"{{ end }}
+  {{ if Min != "" }}min="{{ Min }}"{{ end }}
+  {{ if Max != "" }}max="{{ Max }}"{{ end }}
+  {{ if Mode == "year" }}step="1" inputmode="numeric"{{ end }}
+  placeholder="{{ Hint }}"
+  autocomplete="off"
+  {{ if Required }}required{{ end }}
+  {{ if Disabled }}disabled{{ end }}
+  {{ if ReadOnly }}readonly{{ end }}
+  {{ if Invalid }}aria-invalid="true"{{ end }}
+  {{ if DescribedBy != "" }}aria-describedby="{{ DescribedBy }}"{{ end }}
+>
+
+<script setup src="./date_picker.js"></script>

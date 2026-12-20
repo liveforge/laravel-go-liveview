@@ -1,0 +1,43 @@
+<main class="mx-auto flex max-w-5xl flex-col gap-8 p-8">
+  <script setup>
+    import Card from "live/ui"
+    import Col from "live/ui"
+    import Heading from "live/ui"
+    import Row from "live/ui"
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+  <Heading level="1">Order #1042</Heading>
+
+  <section class="flex flex-col gap-3" data-example="page">
+    <Heading level="3">A page: full width on phones, two columns from md</Heading>
+    <Row>
+      <Col span="12" md="8" row-span="2">
+        <Card title="Lines" description="2 × Canvas tote, navy · 1 × Linen shirt">Two products, three items.</Card>
+      </Col>
+      <Col span="12" md="4"><Card title="Customer">Northwind Traders</Card></Col>
+      <Col span="12" md="4"><Card title="Total">$184.00, paid by card</Card></Col>
+      <Col span="6" md="4"><Card title="Shipping">Berlin, 3 to 5 days</Card></Col>
+      <Col span="6" md="4"><Card title="Invoice">INV-2026-1042</Card></Col>
+      <Col span="12" md="4"><Card title="Notes">Gift wrap.</Card></Col>
+    </Row>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="spans">
+    <Heading level="3">Spans and starts</Heading>
+    <Row gap="sm">
+      <Col :for="_, n := range Spans()" :span="n"><div class="rounded-md bg-muted px-2 py-3 text-center text-xs tabular-nums">{{ n }}</div></Col>
+      <Col span="4" start="5"><div class="rounded-md border border-dashed px-2 py-3 text-center text-xs">span 4, start 5</div></Col>
+    </Row>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="align">
+    <Heading level="3">Columns of different heights, centred</Heading>
+    <Row align="center" gap="lg">
+      <Col span="6" lg="3"><Card title="Orders">57</Card></Col>
+      <Col span="6" lg="3"><Card title="Revenue" description="This month">$9,412</Card></Col>
+      <Col span="6" lg="3"><Card title="Returns">2</Card></Col>
+      <Col span="6" lg="3"><Card title="Customers">41</Card></Col>
+    </Row>
+  </section>
+</main>

@@ -1,11 +1,16 @@
 {
   "name": "laravel-go-liveview",
   "version": "0.1.0",
-  "description": "Client, island adapters and Vite plugin for laravel-go-liveview.",
+  "description": "Client, island adapters, Vite plugin and the ui kit's scripts and styles for laravel-go-liveview.",
   "type": "module",
   "repository": "https://github.com/liveforge/laravel-go-liveview",
   "files": [
-    "client/"
+    "client/",
+    "ui/*.go",
+    "ui/*.html",
+    "ui/*.js",
+    "ui/css/",
+    "live-kit.json"
   ],
   "exports": {
     "./vite": {
@@ -19,14 +24,28 @@
     "./vue": {
       "types": "./client/vue.d.ts",
       "default": "./client/vue.js"
-    }
+    },
+    "./ui/css": {
+      "style": "./ui/css/ui.css",
+      "default": "./ui/css/ui.css"
+    },
+    "./ui/css/theme.css": {
+      "style": "./ui/css/theme.css",
+      "default": "./ui/css/theme.css"
+    },
+    "./live-kit.json": "./live-kit.json"
   },
   "peerDependencies": {
-    "vite": ">=5"
+    "vite": ">=5",
+    "tailwindcss": "^4"
   },
   "peerDependenciesMeta": {
     "vite": {
       "optional": true
+    },
+    "tailwindcss": {
+      "optional": true
     }
-  }
+  },
+  "style": "ui/css/ui.css"
 }

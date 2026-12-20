@@ -1,0 +1,4 @@
+<blockquote :if='Variant == "quote"' class="lu-quote">{{ Children }}</blockquote>
+<code :else-if='Variant == "code"' class="lu-code">{{ Children }}</code>
+<small :else-if='Variant == "small" || Variant == "muted"' class="lu-text-{{ Variant }}">{{ Children }}</small>
+<p :else class="lu-text-{{ Variant }}">{{ Children }}</p>

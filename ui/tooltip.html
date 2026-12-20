@@ -1,0 +1,56 @@
+<span class="lu-tooltip-trigger">
+  {{ Children }}
+  <span role="tooltip" class="lu-tooltip" hidden>{{ if Content != "" }}{{ Content }}{{ else }}{{ Text }}{{ end }}</span>
+</span>
+<script setup>
+  const tip = el.querySelector(":scope > .lu-tooltip");
+  const target = () => el.querySelector("button, a, input, select, textarea, [tabindex]") || el.firstElementChild || el;
+  tip.id ||= "lu-tip-" + Math.random().toString(36).slice(2, 9);
+  const describe = () => {
+    const t = target();
+    const ids = (t.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
+    if (!ids.includes(tip.id)) t.setAttribute("aria-describedby", [...ids, tip.id].join(" "));
+  };
+  describe();
+
+  let timer;
+  const place = () => {
+    const r = target().getBoundingClientRect();
+    const w = tip.offsetWidth, h = tip.offsetHeight, gap = 6;
+    let side = props.side || "top";
+    if (side === "top" && r.top < h + gap) side = "bottom";
+    else if (side === "bottom" && innerHeight - r.bottom < h + gap) side = "top";
+    let x = side === "left" ? r.left - w - gap : side === "right" ? r.right + gap : r.left + r.width / 2 - w / 2;
+    let y = side === "top" ? r.top - h - gap : side === "bottom" ? r.bottom + gap : r.top + r.height / 2 - h / 2;
+    x = Math.max(8, Math.min(x, innerWidth - w - 8));
+    y = Math.max(8, Math.min(y, innerHeight - h - 8));
+    tip.style.left = x + "px";
+    tip.style.top = y + "px";
+    tip.dataset.side = side;
+  };
+  const show = (now) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      tip.hidden = false;
+      place();
+    }, now ? 0 : 400);
+  };
+  const hide = () => {
+    clearTimeout(timer);
+    tip.hidden = true;
+  };
+  el.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && show(false));
+  el.addEventListener("pointerleave", hide);
+  el.addEventListener("focusin", (e) => e.target.matches(":focus-visible") && show(true));
+  el.addEventListener("focusout", hide);
+  el.addEventListener("pointerdown", hide);
+  const esc = (e) => e.key === "Escape" && !tip.hidden && hide();
+  document.addEventListener("keydown", esc);
+  addEventListener("scroll", hide, true);
+  onUpdate(describe);
+  onDestroy(() => {
+    hide();
+    document.removeEventListener("keydown", esc);
+    removeEventListener("scroll", hide, true);
+  });
+</script>

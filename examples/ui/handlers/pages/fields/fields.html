@@ -1,0 +1,57 @@
+<main class="mx-auto flex max-w-md flex-col gap-8 p-8">
+  <script setup>
+    import Button from "live/ui"
+    import Checkbox from "live/ui"
+    import Combobox from "live/ui"
+    import Input from "live/ui"
+    import Switch from "live/ui"
+    import Textarea from "live/ui"
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+  <h1 class="text-xl font-semibold">Form fields</h1>
+
+  <section class="flex flex-col gap-4" data-example="checks">
+    <h2 class="text-sm font-semibold text-muted-foreground">Checkbox and Switch</h2>
+    <Checkbox name="news" label="Email me about new products" description="At most one email a week." checked />
+    <Checkbox name="some" label="Some categories" indeterminate />
+    <Checkbox name="off" label="Disabled" disabled />
+    <Switch name="dark" label="Compact tables" description="Tighter rows on every list." @change="Compact" />
+    <Switch name="on" label="On and disabled" checked disabled />
+  </section>
+
+  <section class="flex flex-col gap-4" data-example="group">
+    <h2 class="text-sm font-semibold text-muted-foreground">Input group: start and end slots</h2>
+    <Input name="find" type="search" placeholder="Search orders" aria-label="Search orders">
+      <slot:start><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></slot:start>
+      <slot:end><kbd>⌘K</kbd></slot:end>
+    </Input>
+    <Input name="invite" type="email" placeholder="teammate@example.com" aria-label="Invite by email">
+      <slot:end><Button size="sm" variant="secondary">Invite</Button></slot:end>
+    </Input>
+    <Input label="Website" name="site" prefix="https://" placeholder="example.com" />
+  </section>
+
+  <section class="flex flex-col gap-4" data-example="combobox">
+    <h2 class="text-sm font-semibold text-muted-foreground">Combobox</h2>
+    <Combobox label="Country (local list)" name="country_demo" :options="Countries" value="ke" clearable @change="Pick" />
+    <Combobox label="Supplier (searched on the server)" name="supplier_demo" url='{{ route "suppliers.search" false }}' value="102" selected="Fabrikam Goods" />
+    <Combobox label="Disabled" name="locked" :options="Countries" value="tz" disabled />
+  </section>
+
+  <section class="flex flex-col gap-4" data-example="form">
+    <h2 class="text-sm font-semibold text-muted-foreground">In a form: errors found by name</h2>
+    <form class="flex flex-col gap-4" @submit="Request">
+      <Combobox label="Ship to" name="country" :options="Countries" required />
+      <Combobox label="Supplier" name="supplier" url='{{ route "suppliers.search" false }}' placeholder="Find a supplier…" required />
+      <Combobox label="City (follows Ship to)" name="city" url='{{ route "cities.index" "country" "{country}" false }}' fetch="once"
+        waiting="Choose where to ship first." />
+      <Input label="Budget" name="budget" type="number" prefix="USD" />
+      <Textarea label="What do you need?" name="details" max-length="300" auto-grow help="Quantities, sizes, colours." required />
+      <Checkbox name="terms" label="I accept the terms of sale" required />
+      <Switch name="updates" label="Send me updates on this request" />
+      <div><Button type="submit">Request a quote</Button></div>
+    </form>
+    <p :if='Got != ""' class="rounded-md bg-secondary p-3 font-mono text-xs" data-got>{{ Got }}</p>
+  </section>
+</main>

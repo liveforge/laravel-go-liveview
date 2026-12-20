@@ -1,0 +1,19 @@
+tmp_dir = "storage/framework/air"
+
+[build]
+# Live templates are read from disk on each render in development: a
+# save needs a refresh, not a rebuild.
+exclude_regex = ["handlers/.*\\.html$"]
+include_ext = ["go"]
+include_file = ["go.mod", "go.sum", ".env"]
+exclude_dir = ["bootstrap/ssr", "node_modules", "public", "resources", "storage"]
+delay = 300
+send_interrupt = true
+kill_delay = "500ms"
+
+[log]
+main_only = true
+
+[misc]
+clean_on_exit = true
+startup_banner = ""

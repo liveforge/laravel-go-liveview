@@ -1,0 +1,68 @@
+<main class="mx-auto flex max-w-md flex-col gap-8 p-8">
+  <script setup>
+    import Button from "live/ui"
+    import ButtonGroup from "live/ui"
+    import Collapsible from "live/ui"
+    import Toaster from "live/ui"
+    import Tooltip from "live/ui"
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+  <h1 class="text-xl font-semibold">Actions</h1>
+
+  <section class="flex flex-col gap-3" data-example="groups">
+    <h2 class="text-sm font-semibold text-muted-foreground">ButtonGroup</h2>
+    <ButtonGroup aria-label="View">
+      <Button variant="outline" @click="Show('list')" :pressed='Pressed("list")'>List</Button>
+      <Button variant="outline" @click="Show('board')" :pressed='Pressed("board")'>Board</Button>
+      <Button variant="outline" @click="Show('calendar')" :pressed='Pressed("calendar")'>Calendar</Button>
+    </ButtonGroup>
+    <p class="text-sm text-muted-foreground" data-view>Showing the {{ Current }} view.</p>
+    <ButtonGroup aria-label="Save">
+      <Button>Save</Button>
+      <Button aria-label="More save options">▾</Button>
+    </ButtonGroup>
+    <ButtonGroup orientation="vertical" aria-label="Zoom">
+      <Button variant="outline" size="sm">Zoom in</Button>
+      <Button variant="outline" size="sm">Zoom out</Button>
+    </ButtonGroup>
+  </section>
+
+  <section class="flex flex-col gap-2" data-example="collapsible">
+    <h2 class="text-sm font-semibold text-muted-foreground">Collapsible</h2>
+    <Collapsible title="Shipping details">
+      <ul class="ml-5 list-disc space-y-1 text-muted-foreground">
+        <li>Orders before noon ship the same day.</li>
+        <li>Free returns within 30 days.</li>
+      </ul>
+    </Collapsible>
+    <Collapsible title="Rules (opened from the server)" :open="Rules">
+      <p class="text-muted-foreground">The server opened this. What you open yourself stays open while the page updates.</p>
+    </Collapsible>
+    <div><Button variant="outline" size="sm" @click="ToggleRules">Toggle rules from the server</Button></div>
+    <Collapsible title="Order history (loads when opened)" @toggle="History" data-order-history>
+      <p :if="len(Events) == 0" class="text-muted-foreground">Loading…</p>
+      <ul :else class="ml-5 list-disc space-y-1 text-muted-foreground" data-history><li :for="_, e := range Events">{{ e }}</li></ul>
+    </Collapsible>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="tooltips">
+    <h2 class="text-sm font-semibold text-muted-foreground">Tooltip</h2>
+    <div class="flex gap-3">
+      <Tooltip text="Download the invoice as PDF"><Button variant="outline" size="icon" aria-label="Download">⤓</Button></Tooltip>
+      <Tooltip text="Shown to the right" side="right"><Button variant="outline">Right</Button></Tooltip>
+      <Tooltip text="Below" side="bottom"><Button variant="outline">Bottom</Button></Tooltip>
+    </div>
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="toasts">
+    <h2 class="text-sm font-semibold text-muted-foreground">Toast, sent by a handler</h2>
+    <div class="flex flex-wrap gap-2">
+      <Button @click="Send">Send invoice</Button>
+      <Button variant="destructive" @click="Fail">Fail</Button>
+      <Button variant="outline" @click="Note">Save draft</Button>
+    </div>
+  </section>
+
+  <Toaster />
+</main>

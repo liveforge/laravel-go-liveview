@@ -1,0 +1,38 @@
+<main class="mx-auto flex max-w-md flex-col gap-8 p-8">
+  <script setup>
+    import DatePicker from "live/ui"
+    import Input from "live/ui"
+    import Button from "live/ui"
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+  <h1 class="text-xl font-semibold">DatePicker</h1>
+
+  <section class="flex flex-col gap-5" data-example="modes">
+    <h2 class="text-sm font-semibold text-muted-foreground">Modes, through Input</h2>
+    <Input label="Date of birth" name="dob" type="date" value="1994-03-08" max="2008-12-31" help="You must be 18 or older to order." />
+    <Input label="Meeting starts" name="meeting" type="datetime" value="2026-12-18T09:30" />
+    <Input label="Opening time" name="opening" type="time" min="07:00" max="18:00" />
+    <Input label="Billing month" name="billing_month" type="month" value="2026-12" />
+    <Input label="Year founded" name="founded" type="year" min="1980" max="2026" />
+  </section>
+
+  <section class="flex flex-col gap-3" data-example="alone">
+    <h2 class="text-sm font-semibold text-muted-foreground">On its own</h2>
+    <div class="lu-input"><DatePicker name="alone" placeholder="Pick a day" /></div>
+    <div class="lu-input lu-input-disabled"><DatePicker name="locked" value="2026-01-05" disabled /></div>
+  </section>
+
+  <section class="flex flex-col gap-4" data-example="form">
+    <h2 class="text-sm font-semibold text-muted-foreground">In a form: the handler reads ISO</h2>
+    <form class="flex flex-col gap-4" @submit="Book">
+      <Input label="Delivery day" name="day" type="date" min="2026-12-01" help="Monday to Friday." required />
+      <Input label="Call starts" name="starts" type="datetime" required />
+      <Input label="Arrive by" name="at" type="time" />
+      <Input label="Billing month" name="month" type="month" />
+      <Input label="Tax year" name="year" type="year" />
+      <div><Button type="submit">Book delivery</Button></div>
+    </form>
+    <p :if='Got != ""' class="font-mono text-xs" data-got>{{ Got }}</p>
+  </section>
+</main>

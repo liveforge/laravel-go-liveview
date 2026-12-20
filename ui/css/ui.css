@@ -1,0 +1,21 @@
+/* The ui package's styles. Import after Tailwind in the app's stylesheet:
+ *
+ *   @import "tailwindcss";
+ *   @import "laravel-go-liveview/ui/css";
+ *
+ * They use the shadcn colour tokens (background, foreground, primary,
+ * secondary, muted, border, input, ring, destructive and their -foreground pairs).
+ * An app without them imports "laravel-go-liveview/ui/css/theme.css" first. */
+
+@source "../*.html";
+@source "../*.go";
+@source "../*.js";
+
+@import "./components/button.css";
+@import "./components/input.css";
+@import "./components/date-picker.css";
+@import "./components/display.css";
+@import "./components/forms.css";
+@import "./components/actions.css";
+@import "./components/overlays.css";
+@import "./components/layout.css";

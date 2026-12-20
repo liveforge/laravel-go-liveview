@@ -1,0 +1,88 @@
+<main class="mx-auto flex max-w-2xl flex-col gap-8 p-8">
+  <script setup>
+    import {
+      AlertDialog,
+      Badge,
+      Button,
+      Combobox,
+      Dialog,
+      DropdownMenu,
+      Input,
+      MenuItem,
+      MenuLink,
+      MenuLabel,
+      MenuSeparator,
+      TabPanel,
+      Tabs,
+      Toaster
+    } from "live/ui"
+
+    const editing = ref(false)
+    const deleting = ref(false)
+
+    // The dialog closes in the browser once Save succeeds; on an error
+    // it stays, its fields showing what failed.
+    async function save(ctx) {
+      if (!(await Save(ctx))) editing.value = false
+    }
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+
+  <header class="flex items-center justify-between gap-4" data-example="menu">
+    <div>
+      <h1 class="text-xl font-semibold">Order #1042</h1>
+      <p class="text-sm text-muted-foreground" data-product>{{ Product }}<template :if="Deleted"> · <Badge tone="danger">Deleted</Badge></template></p>
+    </div>
+    <div class="flex gap-2">
+      <Button variant="outline" data-edit @click="editing = true">Edit</Button>
+      <DropdownMenu label="More" align="end">
+        <MenuLabel>Order #1042</MenuLabel>
+        <MenuItem @click="Duplicate" shortcut="⌘D"><slot:icon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></slot:icon>Duplicate</MenuItem>
+        <MenuLink href="#invoice"><slot:icon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg></slot:icon>Download invoice</MenuLink>
+        <MenuItem disabled>Refund (paid by card)</MenuItem>
+        <MenuSeparator />
+        <MenuItem tone="danger" @click="deleting = true"><slot:icon><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></slot:icon>Delete</MenuItem>
+      </DropdownMenu>
+    </div>
+  </header>
+
+  <section data-example="tabs" class="flex flex-col gap-3">
+    <Tabs :value="Tab">
+      <TabPanel value="details" label="Details"><p class="text-muted-foreground">2 × {{ Product }}, navy. Paid by card.</p></TabPanel>
+      <TabPanel value="shipping" label="Shipping"><p class="text-muted-foreground">Ships from Berlin. Arrives in 3 to 5 days.</p></TabPanel>
+      <TabPanel value="history" label="History" count="3"><p class="text-muted-foreground">Placed, paid, packed.</p></TabPanel>
+      <TabPanel value="returns" label="Returns" disabled><p>None.</p></TabPanel>
+    </Tabs>
+    <p class="text-xs text-muted-foreground" data-tab>The page holds tab “{{ Tab }}”.</p>
+    <div><Button variant="ghost" size="sm" @click="ShowHistory">Show history from the server</Button></div>
+    <Tabs value="week" variant="segment" @select="Period">
+      <TabPanel value="day" label="Today"><p>12 orders</p></TabPanel>
+      <TabPanel value="week" label="This week"><p>84 orders</p></TabPanel>
+      <TabPanel value="month" label="This month"><p>301 orders</p></TabPanel>
+    </Tabs>
+  </section>
+
+  <ul :if="len(Log) > 0" class="font-mono text-xs" data-log><li :for="_, l := range Log">{{ l }}</li></ul>
+
+  <Dialog :open="editing" @close="Discard">
+    <slot:title>Edit order</slot:title>
+    <slot:description>Changes reach the customer by email.</slot:description>
+    <form id="edit-order" class="flex flex-col gap-4" @submit="save">
+      <Input label="Product" name="product" :value="Form.Product" required />
+      <Combobox label="Ship to" name="country" :options="Countries" :value="Form.Country" />
+      <Input label="Ships on" name="ships" type="date" :value="Form.Ships" />
+    </form>
+    <slot:footer>
+      <Button variant="outline" data-close>Cancel</Button>
+      <Button type="submit" form="edit-order">Save</Button>
+    </slot:footer>
+  </Dialog>
+
+  <AlertDialog :open="deleting" tone="danger" action="Delete order" @confirm="Delete">
+    <slot:title>Delete order #1042?</slot:title>
+    The customer won't be told, and this can't be undone.
+  </AlertDialog>
+
+  <Toaster />
+</main>

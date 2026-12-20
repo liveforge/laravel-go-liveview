@@ -122,8 +122,9 @@ func TestLiveBuild(t *testing.T) {
 	}
 }
 
-// live:upgrade moves every liveview dependency to one version: both Go
-// modules, the npm package and the live command.
+// live:upgrade moves every liveview dependency to one version: the Go
+// module, the npm package and the live command. The laravel module of
+// versions before v0.22.0 is dropped: the adapter is in the one module.
 func TestLiveUpgrade(t *testing.T) {
 	dir, bin := t.TempDir(), t.TempDir()
 	log := filepath.Join(t.TempDir(), "log")
@@ -155,7 +156,8 @@ func TestLiveUpgrade(t *testing.T) {
 		t.Fatalf("live:upgrade: %v\n%s", err, stdout.String())
 	}
 	got, _ := os.ReadFile(log)
-	want := "go get github.com/liveforge/laravel-go-liveview@latest github.com/liveforge/laravel-go-liveview/laravel@latest GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n" +
+	want := "go mod edit -droprequire=github.com/liveforge/laravel-go-liveview/laravel -dropreplace=github.com/liveforge/laravel-go-liveview/laravel GONOPROXY= GOPRIVATE=\n" +
+		"go get github.com/liveforge/laravel-go-liveview@latest GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n" +
 		"npm install github:liveforge/laravel-go-liveview#v0.13.0 GONOPROXY= GOPRIVATE=\n" +
 		"go install github.com/liveforge/laravel-go-liveview/cmd/live@v0.13.0 GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n"
 	if string(got) != want {

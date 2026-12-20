@@ -1,0 +1,14 @@
+<section class="lu-tab-panel" role="tabpanel" data-tab="{{ Value }}" data-label="{{ Label }}" {{ if Count != "" }}data-count="{{ Count }}"{{ end }} {{ if Disabled }}data-disabled{{ end }} tabindex="0">
+  <h3 class="lu-tab-heading">{{ Label }}</h3>
+  {{ Children }}
+</section>
+<script setup>
+  // Tabs hides the panels not chosen. With a script of its own, a panel
+  // keeps that hidden through patches; it follows its Tabs' choice too.
+  const sync = () => {
+    const current = el.parentElement?.dataset.current;
+    if (current) el.hidden = el.dataset.tab !== current;
+  };
+  sync();
+  onUpdate(sync);
+</script>

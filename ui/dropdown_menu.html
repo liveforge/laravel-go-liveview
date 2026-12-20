@@ -1,0 +1,7 @@
+<div class="lu-menu">
+  <button type="button" class="{{ ButtonClasses }} lu-menu-trigger" aria-haspopup="menu" aria-expanded="false">
+    {{ if Trigger != "" }}{{ Trigger }}{{ else }}{{ Label }}{{ Chevron }}{{ end }}
+  </button>
+  <div class="lu-menu-panel" role="menu" {{ if Label != "" }}aria-label="{{ Label }}"{{ end }}>{{ Children }}</div>
+</div>
+<script setup src="./dropdown_menu.js"></script>

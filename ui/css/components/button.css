@@ -1,0 +1,84 @@
+@layer components {
+    /* Button. lu-button is the primary look; a variant or size class
+       after it changes it. lu-button-secondary also stands alone. */
+    .lu-button {
+        @apply relative inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border
+            border-transparent bg-primary px-4 text-sm font-semibold whitespace-nowrap text-primary-foreground
+            shadow-xs transition-[color,background-color,border-color,box-shadow] outline-none select-none
+            hover:bg-primary/90 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:translate-y-px
+            disabled:pointer-events-none disabled:opacity-55;
+    }
+    .lu-button svg {
+        @apply pointer-events-none size-4 shrink-0;
+    }
+    .lu-button-lead {
+        @apply -ml-0.5 inline-flex;
+    }
+    .lu-button-trail {
+        @apply -mr-0.5 inline-flex;
+    }
+
+    /* Busy: liveview sets aria-busy on the button while its request runs,
+       or on the form a submit button sends; Loading sets it too. The
+       spinner takes the leading icon's place. */
+    .lu-button-spinner {
+        @apply hidden;
+    }
+    .lu-button[aria-busy="true"],
+    form[aria-busy="true"] .lu-button[type="submit"] {
+        @apply pointer-events-none cursor-progress;
+    }
+    .lu-button[aria-busy="true"]:not(:disabled),
+    form[aria-busy="true"] .lu-button[type="submit"]:not(:disabled) {
+        @apply opacity-80;
+    }
+    .lu-button[aria-busy="true"] .lu-button-spinner,
+    form[aria-busy="true"] .lu-button[type="submit"] .lu-button-spinner {
+        @apply -ml-0.5 inline-flex;
+    }
+    .lu-button-icon[aria-busy="true"] .lu-button-spinner,
+    form[aria-busy="true"] .lu-button-icon[type="submit"] .lu-button-spinner {
+        @apply ml-0;
+    }
+    .lu-button[aria-busy="true"] .lu-button-lead,
+    form[aria-busy="true"] .lu-button[type="submit"] .lu-button-lead {
+        @apply hidden;
+    }
+    .lu-button-secondary {
+        @apply inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-md border border-border
+            bg-background px-4 text-sm font-semibold text-foreground shadow-xs outline-none hover:bg-muted
+            focus-visible:ring-[3px] focus-visible:ring-ring/50;
+    }
+    .lu-button.lu-button-secondary {
+        @apply border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80;
+    }
+    .lu-button-outline {
+        @apply border-border bg-background text-foreground hover:bg-muted;
+    }
+    .lu-button-ghost {
+        @apply bg-transparent text-foreground shadow-none hover:bg-muted;
+    }
+    .lu-button-destructive {
+        @apply bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/30;
+    }
+    .lu-button-link {
+        @apply h-auto bg-transparent px-0 text-primary shadow-none hover:bg-transparent hover:underline
+            underline-offset-4 active:translate-y-0;
+    }
+    .lu-button-sm {
+        @apply h-8 gap-1.5 px-3 text-[0.8125rem];
+    }
+    .lu-button-lg {
+        @apply h-11 px-6 text-[0.9375rem];
+    }
+    .lu-button-icon.lu-button,
+    .lu-button.lu-button-icon {
+        @apply size-9 px-0;
+    }
+    .lu-spinner {
+        @apply animate-spin;
+    }
+    .lu-link {
+        @apply inline-flex cursor-pointer items-center gap-1.5 font-medium text-primary hover:underline;
+    }
+}

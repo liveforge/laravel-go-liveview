@@ -1,0 +1,51 @@
+@layer components {
+    /* Input. The box draws the border and focus ring, so a prefix or
+       suffix sits inside it. */
+    .lu-field {
+        @apply flex flex-col gap-1.5;
+    }
+    .lu-label {
+        @apply text-sm leading-none font-medium text-foreground;
+    }
+    .lu-required {
+        @apply ml-0.5 text-destructive;
+    }
+    .lu-input {
+        @apply flex h-9 w-full min-w-0 items-center overflow-hidden rounded-md border border-input bg-background
+            text-sm shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px]
+            focus-within:ring-ring/50;
+    }
+    .lu-input input {
+        @apply h-full w-full min-w-0 flex-1 bg-transparent px-3 text-foreground outline-none
+            placeholder:text-muted-foreground disabled:cursor-not-allowed read-only:text-muted-foreground;
+    }
+    .lu-input-affix {
+        @apply flex h-full shrink-0 items-center border-input bg-muted px-3 text-muted-foreground select-none;
+    }
+    .lu-input-affix:first-child {
+        @apply border-r;
+    }
+    .lu-input-affix:last-child {
+        @apply border-l;
+    }
+    .lu-input-disabled {
+        @apply cursor-not-allowed opacity-55;
+    }
+    /* Red until the user edits the field: liveview marks it data-lv-edited
+       and hides the error until the server names it again. */
+    .lu-input-invalid:not(:has([data-lv-edited])) {
+        @apply border-destructive focus-within:border-destructive focus-within:ring-destructive/25;
+    }
+    .lu-field-help {
+        @apply text-[0.8125rem] text-muted-foreground;
+    }
+    .lu-field-error {
+        @apply text-[0.8125rem] font-medium text-destructive;
+    }
+    /* Hidden while the field is edited, it keeps its space so nothing
+       below it moves. */
+    .lu-field-error[hidden] {
+        display: block;
+        visibility: hidden;
+    }
+}

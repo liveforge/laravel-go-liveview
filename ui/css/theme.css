@@ -1,0 +1,38 @@
+/* Default colour tokens, for an app that has no shadcn theme of its own.
+ * Import before the ui package's styles:
+ *
+ *   @import "tailwindcss";
+ *   @import "laravel-go-liveview/ui/css/theme.css";
+ *   @import "laravel-go-liveview/ui/css";
+ *
+ * Change any of them in the app's own :root. */
+
+@theme inline {
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+    --color-destructive: var(--destructive);
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.21 0.006 285.885);
+    --primary: oklch(0.21 0.006 285.885);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.967 0.001 286.375);
+    --secondary-foreground: oklch(0.21 0.006 285.885);
+    --muted: oklch(0.967 0.001 286.375);
+    --muted-foreground: oklch(0.552 0.016 285.938);
+    --border: oklch(0.92 0.004 286.32);
+    --input: oklch(0.871 0.006 286.286);
+    --ring: oklch(0.705 0.015 286.067);
+    --destructive: oklch(0.577 0.245 27.325);
+}

@@ -1,0 +1,11 @@
+<dialog class="lu-dialog lu-dialog-sm lu-alert-dialog" role="alertdialog" data-backdrop="static">
+  <div class="lu-alert-body">
+    <h2 class="lu-dialog-title">{{ Title }}</h2>
+    <div :if='Children != ""' class="lu-dialog-description">{{ Children }}</div>
+  </div>
+  <footer class="lu-alert-footer">
+    <button type="button" class="lu-button lu-button-outline lu-alert-cancel" data-close>{{ Cancel }}</button>
+    <button type="button" class="{{ ActionClasses }}" @click="Confirm"><span class="lu-button-spinner" aria-hidden="true">{{ Spinner }}</span>{{ Action }}</button>
+  </footer>
+</dialog>
+<script setup src="./dialog.js"></script>
