@@ -54,6 +54,12 @@ type Session struct {
 	byCID   map[string]string     // DOM id -> path
 	nextC   int
 	joined  bool // a browser has joined: Connected has run
+	// born is when the page rendered; reached says a browser has sent
+	// it a message since: MaxSessions evicts the oldest unreached first.
+	born    time.Time
+	reached atomic.Bool
+	// limit is the browser's event allowance (EventRate).
+	limit eventLimit
 	// suspended says a render showed a <Suspense> fallback, which the
 	// page renders again once a browser joins.
 	suspended atomic.Bool

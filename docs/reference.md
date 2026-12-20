@@ -373,7 +373,9 @@ live.Config{
   count. Without `StatUpload`, `File().Size` and `Type` are what the
   browser said, and `Config.Dev` warns when the engine starts.
 - The token the browser finishes with was issued to its session, for
-  that component's field, and is good once.
+  that component's field, and is good once. It lasts an hour, and a
+  session has at most 32 waiting: one more fails with "Too many uploads
+  at once." A finish after that answers "the upload expired; try again".
 - The file never reaches the server, so `Open` and `SaveAs` return an
   error; serve it with `Content-Disposition: attachment` or from another
   domain, since its contents are the user's.
@@ -1754,6 +1756,9 @@ Other editors can run `live lsp` as an HTML language server.
 | `Layout` | the one component embedding `live.Layout`, else a minimal document | the component that wraps a page on its first render (see below) |
 | `Prefix` | `/_live` | where `Runtime()` is mounted |
 | `SessionTTL` | 1 minute | how long a session waits for its browser to join, or to rejoin |
+| `MaxSessions` | 10000 | sessions a process holds, pending or joined; negative for no cap. When full, the oldest pages no browser has reached yet (and expired ones) are dropped; if none can be, a new page answers 503 with `Retry-After`, logged once |
+| `EventRate`, `EventBurst` | 20 a second, bursts of 60 | messages a session's browser may send (events, patches); a negative `EventRate` turns it off. One over the limit doesn't run: it fails with "Too many events." (status 429, through `ErrorText`). A browser that keeps on is disconnected: its websocket closes (policy violation), an HTTP POST answers 429 and the browser retries with backoff. A presign counts too |
+| `MaxMessage` | 1 MiB | the largest message the browser may send over the websocket or an HTTP POST: a larger websocket message closes it, a larger POST answers 400. Uploads have their field's `max` instead |
 | `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event; any other failure is logged with `slog` (the app's log, the terminal with `LOG_CHANNEL=stderr`), with a panic's stack under `Dev`. A value the browser sent that doesn't fit its field shows plainly (`live: Count: must be a number`); under `Dev`, with the JSON decoder's text |
 | `Failure` | `ErrorText`, and the error's page under `Dev` (livelaravel: the framework's) | `func(ctx, err) live.Failure`: how a failed callback shows (text, status, page, redirect), and reports it |
 | `PageError` | the error's text (livelaravel: the framework's error page) | answers a page whose first render failed |

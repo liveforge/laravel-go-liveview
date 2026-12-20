@@ -59,6 +59,7 @@ func (e *Engine) borrow(id string, r *http.Request) *Session {
 		}
 		next := &pendingSession{s: p.s, owner: p.owner, expires: time.Now().Add(e.cfg.SessionTTL)}
 		if e.pending.CompareAndSwap(id, v, next) {
+			p.s.reached.Store(true)
 			return p.s
 		}
 	}
@@ -127,7 +128,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var m clientMsg
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&m); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, e.maxMessage())).Decode(&m); err != nil {
 		http.Error(w, "live: bad message", http.StatusBadRequest)
 		return
 	}
@@ -141,6 +142,17 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 	if m.Ref != 0 && m.Ref == s.lastRef {
 		writeMsgs(w, s.lastReply) // a retry: the handler ran already
 		return
+	}
+	if m.T != "join" {
+		ok, flood := s.allow()
+		if flood {
+			http.Error(w, "live: too many events", http.StatusTooManyRequests)
+			return
+		}
+		if !ok {
+			writeMsgs(w, []serverMsg{s.tooMany(m.Ref)})
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(withBase(r.Context(), w, r), 30*time.Second)
 	defer cancel()

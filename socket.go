@@ -161,6 +161,7 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.CloseNow()
+	c.SetReadLimit(e.maxMessage())
 	ctx := r.Context()
 
 	var join clientMsg
@@ -214,6 +215,15 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 		var m clientMsg
 		if err := wsjson.Read(ctx, c, &m); err != nil {
 			return
+		}
+		if ok, flood := s.allow(); flood {
+			c.Close(websocket.StatusPolicyViolation, "too many events")
+			return
+		} else if !ok {
+			if err := wsjson.Write(ctx, c, s.tooMany(m.Ref)); err != nil {
+				return
+			}
+			continue
 		}
 		if m.T == "resync" {
 			if err := wsjson.Write(ctx, c, serverMsg{T: "render", Ref: m.Ref, Patch: s.RenderContext(ctx)}); err != nil {
