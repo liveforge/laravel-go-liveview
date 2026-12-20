@@ -216,6 +216,23 @@ type Config struct {
 	// user.
 	OwnerValid func(r *http.Request, owner string) bool
 
+	// NoSecurityHeaders leaves out the headers a page's response gets
+	// when neither its handler nor the host set them:
+	// X-Frame-Options: SAMEORIGIN, X-Content-Type-Options: nosniff and
+	// Referrer-Policy: strict-origin-when-cross-origin. Set it for pages
+	// another site frames, or when the host's middleware sets its own
+	// after the page answers (livelaravel's does). Scripts, stylesheets
+	// and JSON replies keep nosniff.
+	NoSecurityHeaders bool
+
+	// Nonce is the Content-Security-Policy nonce of r's response, which
+	// the host makes per request and names in its policy's script-src
+	// and style-src. The engine adds nonce="…" to each <script>,
+	// <style> and stylesheet <link> it writes, and live.js to the
+	// <style> elements it adds and the scripts a navigate brings. Nil
+	// writes none. The engine sets no policy itself.
+	Nonce func(r *http.Request) string
+
 	// Transport pins how browsers reach their sessions: "websocket",
 	// "sse" (server-sent events plus HTTP POST) or "http" (POST only).
 	// Empty picks by use: a page with live components uses the
@@ -698,6 +715,8 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		page := newPage()
+		e.securePage(w)
+		r = e.withNonce(r)
 		r = r.WithContext(e.injecting(r.Context()))
 		e.inject(r.Context(), page)
 		fillURL(reflect.ValueOf(page), r.URL.Query())
@@ -782,12 +801,20 @@ func (e *Engine) layoutFor(page any) (*componentType, error) {
 // document is the page's first render inside its layout; ctx is the
 // request's, for the layout's Init and its components.
 func (e *Engine) document(ctx context.Context, ct *componentType, page any, content string) (string, error) {
+	nonce := nonceAttr(nonceOf(ctx))
 	data := LayoutData{
 		Title:   titleOf(page),
 		Content: template.HTML(content),
-		Script:  e.bundle().scriptTag(e.cfg.Prefix) + template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"></script>`),
+		Script: e.bundle().scriptTag(e.cfg.Prefix, nonce) +
+			template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"`+nonce+`></script>`),
 	}
+	// A fallback in the first paint is styled before live.js runs, which
+	// styles the later ones.
+	style := template.HTML(`<style` + nonce + `>` + fallbackStyle + `</style>`)
 	if ct == nil {
+		if strings.Contains(content, fallbackOpen) {
+			data.Script = style + data.Script
+		}
 		var b strings.Builder
 		err := defaultLayout.Execute(&b, data)
 		return b.String(), err
@@ -810,7 +837,11 @@ func (e *Engine) document(ctx context.Context, ct *componentType, page any, cont
 	if err != nil {
 		return "", err
 	}
-	return withScripts(stripMarkers(out), string(data.Script)), nil
+	out = stripMarkers(out)
+	if strings.Contains(out, fallbackOpen) {
+		data.Script = style + data.Script
+	}
+	return withScripts(out, string(data.Script)), nil
 }
 
 // withScripts puts the page's scripts in a layout's <head>: before its

@@ -106,7 +106,8 @@ func (e *Engine) serveError(w http.ResponseWriter, r *http.Request) {
 		At     string
 		Causes []string
 		Stack  string
-	}{Status: statusOf(err), Text: err.Error()}
+		Nonce  string
+	}{Status: statusOf(err), Text: err.Error(), Nonce: nonceOf(e.withNonce(r).Context())}
 	if f, ok := Frame(err); ok {
 		page.At = f.File + ":" + strconv.Itoa(f.Line)
 	}
@@ -121,6 +122,7 @@ func (e *Engine) serveError(w http.ResponseWriter, r *http.Request) {
 	if errors.As(err, &p) {
 		page.Stack = string(p.stack)
 	}
+	e.securePage(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(page.Status)
@@ -129,6 +131,6 @@ func (e *Engine) serveError(w http.ResponseWriter, r *http.Request) {
 
 var errorPage = template.Must(template.New("error").Parse(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>{{.Status}} {{.Text}}</title>
-<style>body{margin:0;padding:2rem;font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#111;background:#fff}h1{font-size:1.25rem;margin:0 0 1rem;color:#b91c1c}li{margin:.25rem 0}pre{background:#f4f4f5;padding:1rem;overflow:auto;font:12px/1.5 ui-monospace,monospace}</style>
+<style{{with .Nonce}} nonce="{{.}}"{{end}}>body{margin:0;padding:2rem;font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#111;background:#fff}h1{font-size:1.25rem;margin:0 0 1rem;color:#b91c1c}li{margin:.25rem 0}pre{background:#f4f4f5;padding:1rem;overflow:auto;font:12px/1.5 ui-monospace,monospace}</style>
 </head><body><h1>{{.Text}}</h1>{{with .At}}<p><code>{{.}}</code></p>{{end}}{{with .Causes}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{with .Stack}}<pre>{{.}}</pre>{{end}}</body></html>
 `))

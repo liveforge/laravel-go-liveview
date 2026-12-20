@@ -247,6 +247,12 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.PageError == nil {
 		p.cfg.PageError = pageError
 	}
+	// The framework's SecurityHeaders middleware sets a page's headers,
+	// and a route leaves them out with Without(SecurityHeaders{}).
+	p.cfg.NoSecurityHeaders = true
+	if p.cfg.Nonce == nil {
+		p.cfg.Nonce = cspNonce
+	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
 	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, addCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
@@ -343,6 +349,10 @@ func (p *Package) pageHandler(h http.Handler) web.Handler {
 		return web.WrapHandler(out)(r)
 	}
 }
+
+// cspNonce is the default Config.Nonce: the one the app's middleware
+// set with vite.WithCSPNonce, which its views read as cspNonce.
+func cspNonce(r *http.Request) string { return vite.CSPNonce(r.Context()) }
 
 // Routes registers live pages on a framework router.
 type Routes struct {

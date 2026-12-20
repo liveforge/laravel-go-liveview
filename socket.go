@@ -82,6 +82,7 @@ func (e *Engine) Runtime() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/live.js", func(w http.ResponseWriter, r *http.Request) {
 		c := e.client()
+		nosniff(w)
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Add("Vary", "Accept-Encoding")
 		if r.URL.Query().Get("v") == c.hash {
@@ -98,12 +99,14 @@ func (e *Engine) Runtime() http.Handler {
 	})
 	for name, src := range map[string][]byte{"vue.js": vueJS, "react.js": reactJS, "errors.js": errorsJS} {
 		mux.HandleFunc("GET "+e.cfg.Prefix+"/"+name, func(w http.ResponseWriter, r *http.Request) {
+			nosniff(w)
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			_, _ = w.Write(src)
 		})
 	}
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/components.css", func(w http.ResponseWriter, r *http.Request) {
 		b := e.bundle()
+		nosniff(w)
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		if r.URL.Query().Get("v") == b.cssHash && b.cssHash != "" {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -148,6 +151,7 @@ func (e *Engine) Runtime() http.Handler {
 // serveJS serves a script; a request naming its current hash (?v=) may
 // cache it for good.
 func serveJS(w http.ResponseWriter, r *http.Request, src, hash string) {
+	nosniff(w)
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	if hash != "" && r.URL.Query().Get("v") == hash {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

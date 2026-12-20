@@ -117,7 +117,7 @@ func TestComponentScripts(t *testing.T) {
 			t.Errorf("%s: %d, want %d", p, got, code)
 		}
 	}
-	if s := string(e.bundle().scriptTag("/_live")); !strings.Contains(s, `type="module" src="/_live/components.js?v=`) {
+	if s := string(e.bundle().scriptTag("/_live", "")); !strings.Contains(s, `type="module" src="/_live/components.js?v=`) {
 		t.Errorf("script tag %s", s)
 	}
 }

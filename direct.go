@@ -130,6 +130,7 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
+	nosniff(w)
 	w.Header().Set("Content-Type", "application/json")
 	if target == nil || err != nil || !isDirectField || e.cfg.Presign == nil {
 		_ = json.NewEncoder(w).Encode(map[string]any{"plain": true})

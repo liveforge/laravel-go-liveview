@@ -202,6 +202,7 @@ func (s *Session) handle(ctx context.Context, m clientMsg) []serverMsg {
 }
 
 func writeMsgs(w http.ResponseWriter, msgs []serverMsg) {
+	nosniff(w)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(msgs)
