@@ -46,22 +46,26 @@ type Presigned struct {
 	Key     string            // where the file ends up; File.Key gives it back
 }
 
-// direct is a presigned upload waiting for the browser to say it's done.
+// direct is a presigned upload waiting for the browser to say it's done,
+// until expires.
 type direct struct {
 	cid, field string
 	max        int64
 	file       *File
-	at         time.Time
+	expires    time.Time
 }
+
+// A presigned upload's token lasts directTTL; a session has at most
+// maxDirects waiting.
+const (
+	directTTL  = time.Hour
+	maxDirects = 32
+)
 
 type directs struct {
 	mu      sync.Mutex
 	pending map[string]direct
 }
-
-// maxPending is how many presigned uploads a session holds open; a
-// newer one drops the oldest.
-const maxPending = 64
 
 // isDirect reports whether an Upload field is tagged upload:"direct".
 func isDirect(f reflect.StructField) bool { return f.Tag.Get("upload") == "direct" }
@@ -96,6 +100,11 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 	s := e.heldSession(r.PathValue("id"), r)
 	if s == nil {
 		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
+		return
+	}
+	if ok, _ := s.allow(); !ok {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": e.errorText(errTooMany)})
 		return
 	}
 	q := r.URL.Query()
@@ -142,6 +151,10 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info.Type, info.Max = rules.directType(info.Name, info.Type), rules.max
+	if !s.dir.room() {
+		refuse("Too many uploads at once. Try again later.")
+		return
+	}
 	ps, err := e.cfg.Presign(withBase(r.Context(), w, r), info)
 	if err != nil {
 		e.failure(r.Context(), err)
@@ -163,16 +176,7 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 	if s.dir.pending == nil {
 		s.dir.pending = map[string]direct{}
 	}
-	if len(s.dir.pending) >= maxPending {
-		oldest := ""
-		for t, d := range s.dir.pending {
-			if oldest == "" || d.at.Before(s.dir.pending[oldest].at) {
-				oldest = t
-			}
-		}
-		delete(s.dir.pending, oldest)
-	}
-	s.dir.pending[token] = direct{cid: cid, field: field, max: rules.max, at: time.Now(),
+	s.dir.pending[token] = direct{cid: cid, field: field, max: rules.max, expires: time.Now().Add(directTTL),
 		file: &File{Name: info.Name, Size: info.Size, Type: info.Type, Key: ps.Key}}
 	s.dir.mu.Unlock()
 	_ = json.NewEncoder(w).Encode(map[string]any{"url": ps.URL, "method": ps.Method, "headers": ps.Headers, "token": token})
@@ -188,7 +192,7 @@ func (s *Session) finishDirect(ctx context.Context, w http.ResponseWriter, cid, 
 	s.dir.mu.Unlock()
 	up := uploaded{field: field}
 	switch {
-	case !ok || d.field != field || d.cid != cid:
+	case !ok || d.field != field || d.cid != cid || time.Now().After(d.expires):
 		up.err = "the upload expired; try again"
 	default:
 		up.err = s.e.checkStored(ctx, d)
@@ -259,4 +263,17 @@ func hasHeader(h map[string]string, name string) bool {
 		}
 	}
 	return false
+}
+
+// room drops the expired tokens and reports whether another fits.
+func (d *directs) room() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	for token, p := range d.pending {
+		if now.After(p.expires) {
+			delete(d.pending, token)
+		}
+	}
+	return len(d.pending) < maxDirects
 }

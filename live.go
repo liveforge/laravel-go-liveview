@@ -103,6 +103,25 @@ type Config struct {
 	// join before its state is dropped; 1 minute when zero.
 	SessionTTL time.Duration
 
+	// MaxSessions caps the sessions a process holds, rendered pages
+	// waiting for their browser and joined ones alike; 10000 when zero,
+	// no cap when negative. When full, the oldest pages no browser has
+	// reached yet go first; when none can, a new page answers 503.
+	MaxSessions int
+
+	// EventRate is how many messages a second a session's browser may
+	// send (events, patches), with bursts of EventBurst; 20 and 60 when
+	// zero, no limit when EventRate is negative. A message over it fails
+	// with "Too many events." instead of running; a browser that keeps
+	// on is disconnected (HTTP: 429).
+	EventRate  float64
+	EventBurst int
+
+	// MaxMessage is the largest message, in bytes, the browser may send
+	// over the websocket or an HTTP POST; 1 MiB when zero. Uploads have
+	// their own limit (the field's max).
+	MaxMessage int64
+
 	// ErrorText decides the text a visitor sees for a failed event.
 	// Nil shows PublicError messages and a generic text for the rest.
 	ErrorText func(error) string
@@ -315,6 +334,13 @@ type Engine struct {
 	stateNames map[string]bool
 
 	pending sync.Map // session id -> *pendingSession
+
+	// live counts the sessions held, pending or on a websocket
+	// (MaxSessions); evictMu runs one eviction at a time, full says the
+	// cap refused a page since it last admitted one.
+	live    atomic.Int64
+	evictMu sync.Mutex
+	full    atomic.Bool
 
 	layouts layoutCache // recent layouts, for navigates (navigate.go)
 	sockets sync.Map    // session id -> *pendingSession, while a websocket holds it
@@ -672,11 +698,23 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 				}
 			}
 		}
+		if !e.admit() {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "live: too many sessions", http.StatusServiceUnavailable)
+			return
+		}
+		stored := false
+		defer func() {
+			if !stored {
+				e.live.Add(-1)
+			}
+		}()
 		s, err := newSession(e, page)
 		if err != nil {
 			http.Error(w, "live: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
+		s.born = time.Now()
 		s.req = r.Clone(context.Background())
 		html, err := s.renderRoot(r.Context())
 		if err != nil {
@@ -689,6 +727,7 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			return
 		}
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.owner(r), expires: time.Now().Add(e.cfg.SessionTTL)})
+		stored = true
 		e.serveDocument(w, r, page, doc, html)
 		if s.eager.Load() {
 			// <Suspense eager>: the deferred values load while the
@@ -875,11 +914,10 @@ func (e *Engine) take(id string, r *http.Request) *Session {
 		return nil
 	}
 	if time.Now().After(p.expires) {
-		hub.drop(p.s, nil)
-		p.s.dropFiles()
-		p.s.stopAsync(nil)
+		e.release(p.s)
 		return nil
 	}
+	p.s.reached.Store(true)
 	e.sockets.Store(id, p)
 	return p.s
 }
@@ -903,9 +941,7 @@ func (e *Engine) sweep() {
 		now := time.Now()
 		e.pending.Range(func(k, v any) bool {
 			if p := v.(*pendingSession); now.After(p.expires) && e.pending.CompareAndDelete(k, v) {
-				hub.drop(p.s, nil)
-				p.s.dropFiles()
-				p.s.stopAsync(nil)
+				e.release(p.s)
 			}
 			return true
 		})

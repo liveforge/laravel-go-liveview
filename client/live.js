@@ -934,6 +934,8 @@
       box.className = "lv-toasts";
       document.body.appendChild(box);
     }
+    // The same text showing already, such as "Too many events.": once.
+    for (const t of box.children) if (t.firstChild && t.firstChild.textContent === text) return;
     const el = document.createElement("div");
     el.className = "lv-toast" + (kind ? " lv-flash-" + String(kind).replace(/[^\w-]/g, "") : "");
     el.setAttribute("role", "alert");
