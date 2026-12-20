@@ -217,7 +217,9 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - A handler reports what it finds itself with
   `return live.Invalid("name", "Already taken.")`.
 - Errors are kept per handler: `{{error "name" "Save"}}` reads one form's
-  when a page has several.
+  when a page has several. They stay until that form is sent again, or a
+  handler that throws the form away calls `live.ResetErrors(ctx, "Save")`
+  (with no names: every form's), as a dialog's `@close="Discard"` does.
 - `validate="blur"` on the form checks each field as the user leaves it
   (`validate="input"`: as they type), without calling the handler.
 - From an island, `live.call("Save", data)` resolves with
@@ -2338,9 +2340,11 @@ type Layout struct {
 - In scope in `<script setup>`: `el` (the root element), `props`,
   `onMount(fn)` (a function it returns runs on destroy), `onUpdate(fn)`,
   `onDestroy(fn)`, `onDisconnect(fn)`, `onReconnect(fn)`,
-  `on(name, fn)`, `push(event, args)`, `call(event, args)` and
-  `set(prop, value)` (a `live.State` prop, see [Shared state](#shared-state)). Variables
-  belong to the instance.
+  `on(name, fn)`, `push(event, args)`, `call(event, args)`,
+  `set(prop, value)` (a `live.State` prop, see [Shared state](#shared-state)) and
+  `listens(event)`: whether the caller handles an event this live
+  component emits (`<Dialog @close="Reset">`), so the script sends it
+  only when someone gets it. Variables belong to the instance.
 - Setup needs one root element, the one attributes fall through to.
 - Imports at the top of setup are hoisted into the module. Without Vite,
   relative imports of `.js` files resolve beside the template and are

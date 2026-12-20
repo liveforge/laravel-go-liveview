@@ -1540,6 +1540,7 @@
         if (inst.gone || !setup) return;
         Object.assign(inst.props, parse(el, "data-lv-props"));
         delete inst.props.$states;
+        delete inst.props.$on;
         const on = (kind) => (fn) => {
           if (typeof fn !== "function") throw new Error("live: " + tag + ": on" + kind[0].toUpperCase() + kind.slice(1) + " takes a function");
           inst[kind].push(fn);
@@ -1578,6 +1579,10 @@
             }
             root.lvSend({ t: "event", c: to.c, name: "$set", args: { field: to.f, value } });
           },
+          // listens(name) says the caller handles the event name this live
+          // component emits (<Dialog @close="Reset">), so a script sends
+          // it only when someone gets it.
+          listens: (name) => (parse(el, "data-lv-props").$on || []).includes(name),
         });
         inst.ready = true;
         // onMount runs once setup is done; a function it returns runs
