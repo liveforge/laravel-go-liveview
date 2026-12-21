@@ -3,6 +3,7 @@
 Everything the [README](../README.md) leaves out: every option, rule and
 edge case, by topic.
 
+- [Install](#install)
 - [How it works](#how-it-works)
 - [Events](#events)
 - [Components](#components)
@@ -23,6 +24,20 @@ edge case, by topic.
 - [Performance](#performance)
 - [Browser and reconnects](#browser-and-reconnects)
 - [Transports](#transports)
+
+## Install
+
+| Where | Steps |
+| --- | --- |
+| A go.laravel.com app | 1. `go run github.com/liveforge/laravel-go-liveview/cmd/live@latest install`<br>2. `laravel live:doctor`<br>3. `laravel live:dev` |
+| Any other Go app | 1. `go get github.com/liveforge/laravel-go-liveview`<br>2. Optionally, `go install github.com/liveforge/laravel-go-liveview/cmd/live@latest`, then `live dev` |
+| Upgrade | `laravel live:upgrade [version]` (or `live upgrade`) |
+| CI or a Dockerfile | `laravel live:sync` before `npm ci` |
+
+Each step is explained in
+[In a go.laravel.com app](#in-a-golaravelcom-app) and
+[The live command](#the-live-command). You never install the npm package
+separately: it is copied from the Go module (see [`live sync`](#the-live-command)).
 
 ## How it works
 
@@ -1449,8 +1464,11 @@ Live.island("Stars", (el, props, live) => {
 ## In a go.laravel.com app
 
 ```sh
-go get github.com/liveforge/laravel-go-liveview/laravel
+go run github.com/liveforge/laravel-go-liveview/cmd/live@latest install
 ```
+
+`live install` writes the following for you. By hand, it is
+`go get github.com/liveforge/laravel-go-liveview` and:
 
 ```go
 // bootstrap/app.go

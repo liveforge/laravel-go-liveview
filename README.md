@@ -7,6 +7,38 @@ its methods handle events. After each event the server sends only what
 changed, over HTTP, server-sent events or a websocket. You don't need a
 JavaScript build step.
 
+## Install
+
+**In a go.laravel.com app**, from the app's folder:
+
+1. Install it. You need nothing installed first:
+
+   ```sh
+   go run github.com/liveforge/laravel-go-liveview/cmd/live@latest install
+   ```
+
+   This adds the Go module, `livelaravel.New(…)` in `bootstrap/app.go`,
+   a layout, the npm package and Vite setup, then runs `npm install`.
+   `--dry-run` shows the changes without making them.
+2. Check the setup: `laravel live:doctor`.
+3. Add a page with `laravel make:live Counter handlers/pages`, then route
+   it in `routes/web.go`:
+   `livelaravel.Live("/counter", &pages.Counter{})`.
+4. Run the app with `laravel live:dev` and open `/counter`.
+
+To upgrade later, run `laravel live:upgrade`. It moves the Go module, the
+npm package and the `live` command together. In CI or a Dockerfile, run
+`laravel live:sync` before `npm ci`.
+
+**In any other Go app:**
+
+1. Run `go get github.com/liveforge/laravel-go-liveview`.
+2. Write a page and serve it, as below.
+3. Optionally, run `go install github.com/liveforge/laravel-go-liveview/cmd/live@latest`,
+   then `live dev` rebuilds and restarts the app on save.
+
+## A first page
+
 ```go
 type Counter struct{ Count int }
 
