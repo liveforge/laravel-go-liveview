@@ -82,7 +82,7 @@ func install(root string, args []string, w io.Writer) error {
 
 	cli := cliVersion()
 	cliOK := cli == version
-	npmOK := exists(filepath.Join(root, "node_modules", "laravel-go-liveview"))
+	npmOK := exists(filepath.Join(root, "node_modules", "laravel-go-liveview")) && (npmSpecOf(root) != npmSpec || npmLinked(root))
 	if !needGet && !s.e.changed() && s.todo == 0 && cliOK && npmOK {
 		fmt.Fprintf(w, "live install: liveview %s is already installed; nothing to change. live doctor checks it.\n", version)
 		return nil
@@ -145,7 +145,7 @@ func (s *setup) run() error {
 	if err := s.register(layoutPkg); err != nil {
 		return err
 	}
-	pkgChanged, todo, err := initSteps(s.e, s.root, gitRef(s.version), s.w, false)
+	pkgChanged, todo, err := initSteps(s.e, s.root, s.w, false)
 	s.pkgChanged, s.todo = pkgChanged, s.todo+todo
 	return err
 }

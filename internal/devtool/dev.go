@@ -24,6 +24,7 @@ func dev(o *overlay, args []string) error {
 	if _, err := o.refresh(); err != nil {
 		return err
 	}
+	ensureNPM(o.root, os.Stderr) // the npm package at the Go module's version
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 

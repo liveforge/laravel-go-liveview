@@ -1357,7 +1357,8 @@ resources/views/live/
 Once, add the plugin and load the app's scripts in the live layout:
 
 ```sh
-npm i -D github:liveforge/laravel-go-liveview react react-dom   # or vue
+laravel live:sync                  # the npm package, copied from the Go module into .live/npm
+npm i -D react react-dom           # or vue
 ```
 
 ```js
@@ -1744,6 +1745,18 @@ into your project.
   diffs.
 - `live doctor` (`laravel live:doctor`) checks the setup without changing
   it and exits non-zero on a problem, naming the command that fixes it.
+- `live sync` (`laravel live:sync`) copies the npm package from the Go
+  module go.mod resolves into `.live/npm/laravel-go-liveview` (the files
+  its `package.json` lists: the client, the Vite plugin, the ui kit's
+  scripts and styles) and points `package.json` at it
+  (`"laravel-go-liveview": "file:./.live/npm/laravel-go-liveview"`). A
+  version already copied is left alone; a `replace`'s folder is copied
+  again when its files change. `live dev`, `live build`, `live init`,
+  `live install` and `live upgrade` do it themselves, with `npm install`
+  when `node_modules` doesn't link to the copy yet; run it before `npm ci`
+  in CI or a Dockerfile, where no other live command runs first.
+  `.live` is gitignored. A `package.json` that links the package elsewhere
+  (`file:../laravel-go-liveview`, a checkout) is left as it is.
 - `live add <component>... [--dry-run] [--force] [--list] [--from module] [--dir handlers/components]`
   (`laravel live:add`) copies components from a kit (liveview's ui by
   default) into the app, to change as its own. A component comes with its
@@ -1755,9 +1768,9 @@ into your project.
   from. `--force` replaces a copy (with `--dry-run`, it shows the diff).
 - `live upgrade [version]` (`laravel live:upgrade` in an app) moves every
   liveview dependency to one version, the latest when none is given: the
-  Go module (`go get`), the `laravel-go-liveview` npm package when
-  `package.json` lists it, and the `live` command itself, which the editor
-  runs. Then it runs `live:init`. The library is fetched from GitHub
+  Go module (`go get`), the npm package's copy in `.live/npm` (moving a
+  `package.json` that installed it from GitHub to the copy), and the
+  `live` command itself, which the editor runs. Then it runs `live:init`. The library is fetched from GitHub
   (`GONOPROXY`), so a tag just pushed arrives at once, and it is still
   checked against the checksum database. Restart `live:dev` and reload
   the editor after it. Moving an app from before v0.22.0, it first folds

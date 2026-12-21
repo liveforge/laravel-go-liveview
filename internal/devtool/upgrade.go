@@ -16,8 +16,8 @@ import (
 const modPath = "github.com/liveforge/laravel-go-liveview"
 
 // upgrade moves the project to version of the library (latest when
-// empty): the Go modules it requires, the npm package when package.json
-// lists it, and the live command the editor runs. The overlay is
+// empty): the Go module it requires, the npm package copied from it into
+// .live/npm, and the live command the editor runs. The overlay is
 // removed, so the next run writes it with the new generator, and
 // live:init adds the setup the new version needs.
 //
@@ -118,11 +118,10 @@ func upgrade(ov *overlay, args []string) error {
 		return fmt.Errorf("live:upgrade: go list found no version of %s", modPath)
 	}
 
+	// The library's npm package comes from its Go module: live:init
+	// below copies it into .live/npm. Other kits' install from npm.
 	npm := []string{}
 	pkg, _ := os.ReadFile(filepath.Join(root, "package.json"))
-	if strings.Contains(string(pkg), `"laravel-go-liveview"`) {
-		npm = append(npm, "github:liveforge/laravel-go-liveview#"+gitRef(got))
-	}
 	var behind []string
 	for _, k := range kits {
 		kv := kitVersion[k]
@@ -165,7 +164,7 @@ func upgrade(ov *overlay, args []string) error {
 	_ = os.RemoveAll(ov.dir)
 	// A new version may need setup an older one didn't: live:init adds
 	// only what is missing.
-	if err := initApp(root, gitRef(got), true, os.Stdout); err != nil {
+	if err := initApp(root, true, os.Stdout); err != nil {
 		return err
 	}
 	for _, k := range kits {

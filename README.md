@@ -38,9 +38,19 @@ go get github.com/liveforge/laravel-go-liveview
 
 That one module is all of liveview: the engine (`live`), its ui kit
 (`.../ui`), the Laravel adapter (`.../laravel`, with `.../laravel/livetest`)
-and OpenTelemetry metrics (`.../liveotel`), at one version. Its npm package,
-`laravel-go-liveview`, holds the client, the Vite plugin and the kit's
-scripts and styles.
+and OpenTelemetry metrics (`.../liveotel`), at one version. The browser
+side (the client, the Vite plugin, the kit's scripts and styles) ships in
+the same module: the live commands copy it into `.live/npm` at the Go
+module's version, and `package.json` links to that copy, so there is no
+npm version to install or bump:
+
+```json
+"laravel-go-liveview": "file:./.live/npm/laravel-go-liveview"
+```
+
+`go get` moves both halves. A build that runs `npm ci` before any live
+command (CI, a Dockerfile) runs `laravel live:sync` first, which writes
+the copy.
 
 > **One module from v0.22.0.** Earlier versions split liveview into three
 > Go modules (the library, `.../laravel` and `.../liveotel`) and the kit
@@ -327,7 +337,8 @@ anything, and adds only what is missing:
   is left alone);
 - a layout, `handlers/layouts/app_layout.html`, that loads the live entry,
   when the app has none, or the entry added to the app's one layout;
-- the `laravel-go-liveview` npm package, the Vite plugin and a
+- the `laravel-go-liveview` npm package (copied from the Go module into
+  `.live/npm`, `package.json` linking to it), the Vite plugin and a
   `resources/js/live.ts` entry in `vite.config`, `.air.toml` (live
   templates are read from disk in development, so saving one doesn't
   rebuild; a short `kill_delay`) and `.gitignore`;
@@ -340,8 +351,9 @@ set up part way, it finishes. What it can't do safely, such as choosing
 among several layouts, it prints to do by hand.
 
 `laravel live:doctor` (`live doctor`) checks the setup and changes
-nothing: the Go modules, the npm package and the `live` command at one
-version, npm's copy installed, and nothing left for `live install` to add.
+nothing: the Go module, the npm package's copy and the `live` command at
+one version, npm linked to the copy, and nothing left for `live install`
+to add.
 Each problem comes with the command that fixes it. `laravel live:init`
 does the frontend part alone, as before.
 
@@ -364,7 +376,8 @@ a permission name or a policy ability:
 templates for you, with Vite (`npm run dev`) beside it. `laravel live:build` builds it the same way. Restart
 `live:dev` after upgrading the library, so the new generator writes the
 registration files. `laravel live:upgrade` upgrades everything at once
-(Go modules, npm package, component kits, the `live` command): add a
+(the Go module, the npm package's copy, component kits, the `live`
+command): add a
 version, like `laravel live:upgrade v0.19.0`, or leave it out for the
 latest. It then runs
 `live:init`, so setup a new version needs is added.

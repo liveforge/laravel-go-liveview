@@ -17,7 +17,8 @@ func TestInitSetsUpAnInertiaApp(t *testing.T) {
 		os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755)
 		os.WriteFile(filepath.Join(root, name), []byte(body), 0o644)
 	}
-	write("go.mod", "module app\n")
+	lib, _ := filepath.Abs("../..")
+	write("go.mod", "module app\n\ngo 1.27\n\nrequire "+modPath+" v0.0.0\n\nreplace "+modPath+" => "+lib+"\n")
 	write("tsconfig.json", "{}\n")
 	write("package.json", "{\n    \"private\": true,\n    \"devDependencies\": {\n        \"vite\": \"^7\"\n    }\n}\n")
 	write("vite.config.ts", "import vue from '@vitejs/plugin-vue';\nimport laravel from 'laravel-vite-plugin';\nimport { defineConfig } from 'vite';\n\nexport default defineConfig({\n    plugins: [\n        laravel({\n            input: ['resources/css/app.css', 'resources/js/app.ts'],\n            refresh: true,\n        }),\n        vue(),\n    ],\n});\n")
@@ -27,7 +28,7 @@ func TestInitSetsUpAnInertiaApp(t *testing.T) {
 	write("handlers/pages/home/home.html", "<main></main>\n")
 
 	var out bytes.Buffer
-	if err := initApp(root, "v0.18.5", false, &out); err != nil {
+	if err := initApp(root, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	read := func(name string) string { b, _ := os.ReadFile(filepath.Join(root, name)); return string(b) }
@@ -36,8 +37,14 @@ func TestInitSetsUpAnInertiaApp(t *testing.T) {
 	if err := json.Unmarshal([]byte(read("package.json")), &pkg); err != nil {
 		t.Fatalf("package.json: %v\n%s", err, read("package.json"))
 	}
-	if pkg.DevDependencies["laravel-go-liveview"] != "github:liveforge/laravel-go-liveview#v0.18.5" || pkg.DevDependencies["vite"] == "" {
+	if pkg.DevDependencies["laravel-go-liveview"] != "file:./.live/npm/laravel-go-liveview" || pkg.DevDependencies["vite"] == "" {
 		t.Errorf("package.json: %s", read("package.json"))
+	}
+	// The npm package is copied from the Go module.
+	for _, f := range []string{"package.json", "client/vite.js", "ui/dialog.js", "ui/css/ui.css", "live-kit.json"} {
+		if _, err := os.Stat(filepath.Join(root, ".live/npm/laravel-go-liveview", f)); err != nil {
+			t.Errorf("the copy lacks %s", f)
+		}
 	}
 	vite := read("vite.config.ts")
 	for _, want := range []string{
@@ -71,7 +78,7 @@ func TestInitSetsUpAnInertiaApp(t *testing.T) {
 		before[n] = read(n)
 	}
 	out.Reset()
-	if err := initApp(root, "v0.18.5", false, &out); err != nil {
+	if err := initApp(root, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	for n, b := range before {

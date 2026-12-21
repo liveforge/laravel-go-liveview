@@ -61,13 +61,23 @@ func doctor(root string, w io.Writer) error {
 		ok("go.mod: %s %s", modPath, want)
 	}
 
-	switch ref, has := npmRef(root, "laravel-go-liveview"); {
-	case !has:
+	switch spec := npmSpecOf(root); {
+	case spec == "":
 		bad("package.json lacks laravel-go-liveview → live install")
-	case ref != gitRef(want):
-		bad("package.json: laravel-go-liveview at %s, go.mod at %s → laravel live:upgrade %s", ref, want, want)
+	case spec == npmSpec:
+		b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(npmDest), npmSource))
+		switch from, dir, _ := strings.Cut(string(b), "\n"); {
+		case from == want:
+			ok("package.json: laravel-go-liveview from the Go module (%s, %s)", npmDest, want)
+		case from == "(replaced)":
+			ok("package.json: laravel-go-liveview from the Go module's replace (%s)", strings.TrimSpace(dir))
+		default:
+			bad("%s holds laravel-go-liveview %s, go.mod %s → laravel live:sync", npmDest, map[bool]string{true: "nothing", false: from}[from == ""], want)
+		}
+	case strings.HasPrefix(spec, "file:") || strings.HasPrefix(spec, "link:"):
+		ok("package.json: laravel-go-liveview linked to %s", strings.TrimPrefix(strings.TrimPrefix(spec, "file:"), "link:"))
 	default:
-		ok("package.json: laravel-go-liveview at %s", ref)
+		bad("package.json installs laravel-go-liveview from %s, not from the Go module → laravel live:upgrade", spec)
 	}
 	if exists(filepath.Join(root, "node_modules", "laravel-go-liveview")) {
 		ok("node_modules has laravel-go-liveview")
