@@ -39,6 +39,7 @@ func newApp(t *testing.T) (root string, write func(name, body string), read func
 		os.WriteFile(filepath.Join(root, name), []byte(body), 0o644)
 	}
 	read = func(name string) string { b, _ := os.ReadFile(filepath.Join(root, name)); return string(b) }
+	stubLibrary(t, "v0.18.11")
 	write("go.mod", "module app\n\ngo 1.26\n\nrequire (\n\tgithub.com/liveforge/laravel-go-liveview v0.18.11\n\tgithub.com/liveforge/laravel-go-liveview/laravel v0.18.11\n\tgo.laravel.com v0.3.0\n)\n")
 	write("bootstrap/app.go", stockApp)
 	write("resources/resources.go", "package resources\n\nimport \"embed\"\n\n//go:embed views\nvar files embed.FS\n\nvar Views = files\n")
@@ -51,6 +52,15 @@ func newApp(t *testing.T) (root string, write func(name, body string), read func
 	return root, write, read
 }
 
+// stubLibrary has the npm package copied from this checkout, as go.mod's
+// version of the library.
+func stubLibrary(t *testing.T, v string) {
+	lib, _ := filepath.Abs("../..")
+	old := libraryModule
+	libraryModule = func(string) (string, string, error) { return v, lib, nil }
+	t.Cleanup(func() { libraryModule = old })
+}
+
 func stubCLI(t *testing.T, v string) {
 	old := cliVersion
 	cliVersion = func() string { return v }
@@ -60,7 +70,7 @@ func stubCLI(t *testing.T, v string) {
 // A dry run shows every step and writes nothing; the run makes them, and
 // an app with nothing left is said to be installed.
 func TestInstallSetsUpAFreshApp(t *testing.T) {
-	root, write, read := newApp(t)
+	root, _, read := newApp(t)
 	stubCLI(t, "")
 	before := read("bootstrap/app.go") + read("package.json") + read("vite.config.ts")
 
@@ -74,7 +84,7 @@ func TestInstallSetsUpAFreshApp(t *testing.T) {
 		"+++ handlers/layouts/app_layout.html (new)", `+   {{ vite("resources/css/app.css", "resources/js/live.ts") }}`,
 		"--- bootstrap/app.go", `+ 		Packages: []laravel.Package{livelaravel.New(livelaravel.Config{Templates: resources.Views, Vite: true})},`,
 		`+ 	_ "app/handlers/layouts"`, `+ 	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"`,
-		`+     "laravel-go-liveview": "github:liveforge/laravel-go-liveview#v0.18.11",`,
+		"+ package.json: laravel-go-liveview from .live/npm/laravel-go-liveview",
 		"→ go install github.com/liveforge/laravel-go-liveview/cmd/live@v0.18.11", "→ npm install",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -107,7 +117,11 @@ func TestInstallSetsUpAFreshApp(t *testing.T) {
 	}
 
 	// Installed: nothing to change.
-	write("node_modules/laravel-go-liveview/package.json", "{}\n")
+	// npm install links node_modules to the copy.
+	os.MkdirAll(filepath.Join(root, "node_modules"), 0o755)
+	if err := os.Symlink("../.live/npm/laravel-go-liveview", filepath.Join(root, "node_modules", "laravel-go-liveview")); err != nil {
+		t.Fatal(err)
+	}
 	stubCLI(t, "v0.18.11")
 	out.Reset()
 	if err := install(root, []string{"--dry-run"}, &out); err != nil {
@@ -161,7 +175,7 @@ func TestDoctorNamesEachProblem(t *testing.T) {
 	}
 	for _, want := range []string{
 		"✓ go.mod: github.com/liveforge/laravel-go-liveview and github.com/liveforge/laravel-go-liveview/laravel v0.18.11",
-		"✗ package.json: laravel-go-liveview at v0.18.10, go.mod at v0.18.11 → laravel live:upgrade v0.18.11",
+		"✗ package.json installs laravel-go-liveview from github:liveforge/laravel-go-liveview#v0.18.10, not from the Go module → laravel live:upgrade",
 		"✗ node_modules lacks laravel-go-liveview → npm install",
 		"✗ the live command is v0.18.9, go.mod has v0.18.11 → laravel live:upgrade v0.18.11",
 		"✗ setup: live install would change",

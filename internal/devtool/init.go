@@ -17,16 +17,16 @@ import (
 // pages: the npm package, the Vite plugin and the live entry, air's
 // rebuilds and .gitignore. Each step is skipped when it is already done,
 // so it can run again; what it can't edit safely (Go code, a layout) it
-// prints to add. version is the npm package's git ref; install runs npm
-// install when package.json changed.
-func initApp(root, version string, install bool, w io.Writer) error {
+// prints to add. install runs npm install when package.json changed or
+// node_modules doesn't link to the npm package's copy yet.
+func initApp(root string, install bool, w io.Writer) error {
 	fmt.Fprintln(w, "live:init")
 	e := newEdits(root, false)
-	pkgChanged, _, err := initSteps(e, root, version, w, true)
+	pkgChanged, _, err := initSteps(e, root, w, true)
 	if err != nil {
 		return err
 	}
-	if pkgChanged && install {
+	if install && (pkgChanged || npmSpecOf(root) == npmSpec && !npmLinked(root)) {
 		fmt.Fprintln(w, "live:init: npm install")
 		if err := step(root, nil, "npm", "install"); err != nil {
 			return err
@@ -41,18 +41,33 @@ func initApp(root, version string, install bool, w io.Writer) error {
 // package.json gained the npm package, which then wants npm install.
 // checks adds what live:init only checks: the Go registration and the
 // layout (live install makes those itself).
-func initSteps(e *edits, root, version string, w io.Writer, checks bool) (pkgChanged bool, todo int, err error) {
+func initSteps(e *edits, root string, w io.Writer, checks bool) (pkgChanged bool, todo int, err error) {
 	done := func(format string, args ...any) { e.report(w, true, format, args...) }
 	have := func(format string, args ...any) { e.report(w, false, format, args...) }
 	left := func(format string, args ...any) { todo++; fmt.Fprintf(w, "  → "+format+"\n", args...) }
 
-	pkgChanged, err = initPackageJSON(e, root, version)
+	// The npm package comes from the Go module: copied into .live/npm,
+	// package.json linking to it. A dry run only says so.
+	synced := e.dry
+	if !e.dry {
+		if v, changed, err := syncNPM(root); err != nil {
+			left("copy the npm package from the Go module: %v", err)
+		} else {
+			synced = true
+			if changed {
+				done("%s: laravel-go-liveview %s, from the Go module", npmDest, v)
+			}
+		}
+	}
+	if synced {
+		pkgChanged, err = initPackageJSON(e, root)
+	}
 	switch {
 	case err != nil:
 		return false, todo, err
 	case pkgChanged:
-		done("package.json: laravel-go-liveview %s", version)
-	default:
+		done("package.json: laravel-go-liveview from %s", npmDest)
+	case synced:
 		have("package.json has laravel-go-liveview")
 	}
 
@@ -126,21 +141,29 @@ func initSteps(e *edits, root, version string, w io.Writer, checks bool) (pkgCha
 	return pkgChanged, todo, nil
 }
 
-// initPackageJSON adds the npm package to devDependencies.
-func initPackageJSON(e *edits, root, version string) (bool, error) {
+// initPackageJSON points package.json at the npm package's copy in
+// .live/npm: it adds it to devDependencies, or moves an install from
+// GitHub (github:liveforge/laravel-go-liveview#v…) to it. Another local
+// link (file:../liveview, a checkout) is the app's, and stays.
+func initPackageJSON(e *edits, root string) (bool, error) {
 	p := filepath.Join(root, "package.json")
 	b, err := e.read(p)
 	if err != nil {
 		return false, fmt.Errorf("live:init: package.json: %w (an Inertia app has one)", err)
 	}
-	if strings.Contains(string(b), `"laravel-go-liveview"`) {
-		return false, nil
+	if m := reNPMDep.FindSubmatchIndex(b); m != nil {
+		spec := string(b[m[4]:m[5]])
+		if spec == npmSpec || strings.HasPrefix(spec, "file:") || strings.HasPrefix(spec, "link:") {
+			return false, nil
+		}
+		out := string(b[:m[4]]) + npmSpec + string(b[m[5]:])
+		return true, e.write(p, []byte(out))
 	}
 	var pkg map[string]json.RawMessage
 	if err := json.Unmarshal(b, &pkg); err != nil {
 		return false, fmt.Errorf("live:init: package.json: %w", err)
 	}
-	dep := `"laravel-go-liveview": "github:liveforge/laravel-go-liveview#` + version + `"`
+	dep := `"` + npmName + `": "` + npmSpec + `"`
 	s := string(b)
 	// Keep the file as written: add the line to devDependencies, or add
 	// the section before the last brace.

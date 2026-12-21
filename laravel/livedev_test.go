@@ -145,7 +145,8 @@ func TestLiveUpgrade(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "log")
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n\nrequire (\n\tgithub.com/liveforge/laravel-go-liveview v0.12.4\n\tgithub.com/liveforge/laravel-go-liveview/laravel v0.12.4\n)\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"dependencies":{"laravel-go-liveview":"github:liveforge/laravel-go-liveview#v0.12.4"}}`), 0o644)
-	fake := "#!/bin/sh\ncase \"$1 $2\" in\n\"env GOMOD\") echo \"$PWD/go.mod\";;\n\"env GONOPROXY\") echo;;\n\"list -m\") echo v0.13.0;;\n*) echo \"$(basename $0) $* GONOPROXY=$GONOPROXY GOPRIVATE=$GOPRIVATE\" >> " + log + ";;\nesac\n"
+	lib, _ := filepath.Abs("..")
+	fake := "#!/bin/sh\ncase \"$1 $2 $3\" in\n\"list -m -json\") echo '{\"Version\":\"v0.13.0\",\"Dir\":\"" + lib + "\"}'; exit;;\nesac\ncase \"$1 $2\" in\n\"env GOMOD\") echo \"$PWD/go.mod\";;\n\"env GONOPROXY\") echo;;\n\"list -m\") echo v0.13.0;;\n*) echo \"$(basename $0) $* GONOPROXY=$GONOPROXY GOPRIVATE=$GOPRIVATE\" >> " + log + ";;\nesac\n"
 	for _, name := range []string{"go", "npm"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(fake), 0o755); err != nil {
 			t.Fatal(err)
@@ -173,10 +174,18 @@ func TestLiveUpgrade(t *testing.T) {
 	got, _ := os.ReadFile(log)
 	want := "go mod edit -droprequire=github.com/liveforge/laravel-go-liveview/laravel -dropreplace=github.com/liveforge/laravel-go-liveview/laravel GONOPROXY= GOPRIVATE=\n" +
 		"go get github.com/liveforge/laravel-go-liveview@latest GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n" +
-		"npm install github:liveforge/laravel-go-liveview#v0.13.0 GONOPROXY= GOPRIVATE=\n" +
-		"go install github.com/liveforge/laravel-go-liveview/cmd/live@v0.13.0 GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n"
+		"go install github.com/liveforge/laravel-go-liveview/cmd/live@v0.13.0 GONOPROXY=github.com/liveforge/laravel-go-liveview GOPRIVATE=\n" +
+		"npm install GONOPROXY= GOPRIVATE=\n"
 	if string(got) != want {
 		t.Fatalf("ran:\n%s\nwant:\n%s", got, want)
+	}
+	// The npm package now comes from the Go module, copied into .live/npm.
+	pkg, _ := os.ReadFile(filepath.Join(dir, "package.json"))
+	if !strings.Contains(string(pkg), `"laravel-go-liveview":"file:./.live/npm/laravel-go-liveview"`) {
+		t.Errorf("package.json: %s", pkg)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".live/npm/laravel-go-liveview/client/vite.js")); err != nil {
+		t.Errorf("no copy: %v", err)
 	}
 }
 

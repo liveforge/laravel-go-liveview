@@ -12,7 +12,7 @@ import (
 )
 
 // Usage is the command line Run accepts.
-const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [liveui@version] | init | install [--dry-run] [--version v] | doctor | add <component>... [--dry-run] [--force] [--list] | version [go args]"
+const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [liveui@version] | init | install [--dry-run] [--version v] | doctor | sync | add <component>... [--dry-run] [--force] [--list] | version [go args]"
 
 // ErrUsage is returned for an unknown command.
 var ErrUsage = errors.New("usage: " + Usage)
@@ -78,6 +78,8 @@ func Run(cmd string, args []string) error {
 		return goCommand(ov, root, cmd, args)
 	case "doctor":
 		return doctor(root, os.Stdout)
+	case "sync":
+		return syncCommand(root, os.Stdout)
 	case "add":
 		return add(root, args, os.Stdout)
 	case "init":
@@ -85,7 +87,7 @@ func Run(cmd string, args []string) error {
 		if err != nil || strings.TrimSpace(out) == "" {
 			return fmt.Errorf("live:init: the module doesn't require %s yet: go get %s/laravel first", modPath, modPath)
 		}
-		return initApp(root, gitRef(strings.TrimSpace(out)), true, os.Stdout)
+		return initApp(root, true, os.Stdout)
 	case "build", "run", "test", "vet", "list":
 		return goCommand(ov, root, cmd, args)
 	}
@@ -99,6 +101,7 @@ func goCommand(ov *overlay, root, cmd string, args []string) error {
 		return err
 	}
 	if cmd == "build" && !SkipAssets {
+		ensureNPM(root, os.Stderr)
 		if err := buildAssets(root); err != nil {
 			return err
 		}

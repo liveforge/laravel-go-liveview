@@ -254,7 +254,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.Nonce = cspNonce
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, addCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -568,11 +568,26 @@ type doctorCommand struct{}
 func (doctorCommand) Name() string { return "live:doctor" }
 
 func (doctorCommand) Description() string {
-	return "Check the liveview setup: Go modules, npm package and live command at one version, and nothing missing"
+	return "Check the liveview setup: the Go module, the npm package copied from it and the live command at one version, and nothing missing"
 }
 
 func (doctorCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("doctor", c.Args)
+}
+
+// syncCommand is laravel live:sync: the npm package copied from the Go
+// module into .live/npm, for a build that runs npm ci before any other
+// live command.
+type syncCommand struct{}
+
+func (syncCommand) Name() string { return "live:sync" }
+
+func (syncCommand) Description() string {
+	return "Copy the npm package from the Go module into .live/npm (run before npm ci in CI or a Dockerfile)"
+}
+
+func (syncCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("sync", c.Args)
 }
 
 // buildCommand is laravel live:build: go build with every component
