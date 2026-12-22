@@ -82,3 +82,23 @@ func TestLayoutScaffold(t *testing.T) {
 		}
 	}
 }
+
+// A live layout's scaffold: its handler is the layout's own, as the
+// editor and the engine read it.
+func TestLiveLayoutScaffold(t *testing.T) {
+	dir := t.TempDir()
+	if err := Generate([]string{"layout", "ShopLayout", "--live", dir}); err != nil {
+		t.Fatal(err)
+	}
+	comps := index(dir)
+	if c := comps["shop-layout"]; c == nil || !c.Document {
+		t.Fatalf("%+v", c)
+	}
+	typ := owner(filepath.Join(dir, "shop_layout.html"), comps, typesIndex(dir))
+	if typ == nil || typ.Methods["ToggleMenu"] == nil || !typ.Methods["ToggleMenu"].Handler || typ.Fields["MenuOpen"] == nil || typ.Fields["Title"] == nil {
+		t.Fatalf("%+v", typ)
+	}
+	if err := Generate([]string{"page", "Orders", "--live", dir}); err == nil {
+		t.Fatal("--live on a page")
+	}
+}

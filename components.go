@@ -285,8 +285,8 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		translated[f.name] = cf.ct.typ
 		if cf.document {
-			if cf.ct.live {
-				return nil, nil, nil, nil, fmt.Errorf("live: %s: document layouts currently require live.Component", f.name)
+			if err := checkLiveLayout(cf.ct); err != nil {
+				return nil, nil, nil, nil, err
 			}
 			files[i].src = goSrc
 			continue
@@ -479,7 +479,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		var body string
 		switch {
-		case f.tag != "" && files2[f.tag].ct.live:
+		case f.tag != "" && files2[f.tag].ct.live && !files2[f.tag].document:
 			// Its body is a template of its own, which lvBody skips when
 			// the browser holds the component as it would render.
 			body = `{{define "x-` + f.tag + `"}}{{lvC $ "` + f.tag + `"}}{{lvBody $ "` + f.tag + `"}}{{lvE}}{{end}}` +
@@ -565,7 +565,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			return nil, nil, nil, nil, err
 		}
 		name := "x-" + f.tag
-		if files2[f.tag].ct.live {
+		if files2[f.tag].ct.live && !files2[f.tag].document {
 			name += ":live"
 		}
 		if tt := t.Lookup(name); tt != nil && tt.Tree != nil {

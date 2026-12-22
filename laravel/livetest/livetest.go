@@ -80,6 +80,13 @@ func (p *Page) Component(cid string) *Page {
 	return p.wrap(p.p.Component(cid))
 }
 
+// Layout is the live layout around the page: what it finds, sees and
+// calls is the layout's.
+func (p *Page) Layout() *Page {
+	p.t.Helper()
+	return p.wrap(p.p.Layout())
+}
+
 // Confirm answers yes to the last action's live.Confirm, running its
 // handler as the browser does once confirmed.
 func (p *Page) Confirm() *Page {

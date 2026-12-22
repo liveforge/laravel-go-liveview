@@ -98,8 +98,13 @@
     root.lvSend = send;
     // The page's delegated listeners, added to each <Teleport> outlet too.
     root.lvListeners = [];
+    const aroundListeners = [];
     const listen = (t, fn) => {
       root.addEventListener(t, fn);
+      // A live layout's own elements: what is around the root.
+      const around = (ev) => { if (ev.target instanceof Element && inLayout(root, ev.target)) fn(ev); };
+      document.body.addEventListener(t, around);
+      aroundListeners.push([t, around]);
       root.lvListeners.push([t, fn]);
       for (const o of outlets) if (o.lvRoot === root) o.addEventListener(t, fn);
     };
@@ -289,6 +294,15 @@
         return;
       }
       root.lvObs.takeRecords(); // the scripts' own changes: not a patch
+      // What changed around the page, in a live layout.
+      let around = [];
+      if (msg.layout) {
+        around = applyLayout(root, msg.layout);
+        if (!around) {
+          around = [];
+          send({ t: "resync" });
+        }
+      }
       // Clearing validation changes feedback only. Keep drafts in the
       // dismissed form and in any sibling forms in the same patch.
       root.lvKeepValues = dismissed || !!msg.errors;
@@ -343,7 +357,7 @@
         transport = "sse";
         events();
       }
-      const changed = root.lvObs.takeRecords();
+      const changed = root.lvObs.takeRecords().concat(around);
       syncBinds(root);
       settle(root, msg.ref);
       teleport(root);
@@ -487,6 +501,7 @@
 
     root.lvStop = () => {
       visibility.disconnect();
+      for (const [t, fn] of aroundListeners) document.body.removeEventListener(t, fn);
       stopped = true;
       for (const inst of root.lvIslands.values()) {
         try { if (inst && inst.destroy) inst.destroy(); } catch (e) { console.error("live:", e); }
@@ -2216,11 +2231,19 @@
   function owns(root, el) {
     if (root.contains(el)) return true;
     for (const o of outlets) if (o.lvRoot === root && o.contains(el)) return true;
-    return false;
+    return inLayout(root, el);
+  }
+  // inLayout reports whether el is a live layout's own: in a <body> the
+  // server marked data-lv-layout, outside the page's root and what it
+  // teleported. root is the page's, which carries the layout's events.
+  function inLayout(root, el) {
+    return document.body.hasAttribute("data-lv-layout") && root === roots[0] && document.body.contains(el) &&
+      !el.closest("[data-lv-root],[data-lv-teleported]");
   }
   function all(root, sel) {
     const found = [...root.querySelectorAll(sel)];
     for (const o of outlets) if (o.lvRoot === root) found.push(...o.querySelectorAll(sel));
+    if (document.body.hasAttribute("data-lv-layout")) for (const el of document.body.querySelectorAll(sel)) if (inLayout(root, el)) found.push(el);
     return found;
   }
   function one(root, sel) {
@@ -2230,20 +2253,28 @@
       const f = o.lvRoot === root && o.querySelector(sel);
       if (f) return f;
     }
+    if (document.body.hasAttribute("data-lv-layout")) for (const f of document.body.querySelectorAll(sel)) if (inLayout(root, f)) return f;
     return null;
   }
   function rootOf(el) {
     const o = el.closest("[data-lv-teleported]");
-    return o && o.lvRoot ? o.lvRoot : el.closest("[data-lv-root]");
+    if (o && o.lvRoot) return o.lvRoot;
+    return el.closest("[data-lv-root]") || roots.find((r) => inLayout(r, el)) || null;
   }
 
   // scope is the live component an element's events go to: the nearest
-  // data-lv-c, or the caller's scope on slot contents; "" is the page.
+  // data-lv-c, or the caller's scope on slot contents; "" is the page,
+  // or around it the live layout's own id.
   function scope(root, el) {
     const sel = "[lv-scope],[data-lv-c],[data-lv-teleported]";
     let s = el.closest(sel);
-    while (s && s.lvSource) s = s.lvSource.closest(sel); // teleported: scoped where it was written
-    if (!s || !owns(root, s)) return "";
+    while (s && s.lvSource) { // teleported: scoped where it was written
+      el = s.lvSource;
+      s = el.closest(sel);
+    }
+    const around = inLayout(root, el);
+    // The root may stand in a component of the layout's: not the page's.
+    if (!s || !owns(root, s) || inLayout(root, s) !== around) return around ? document.body.getAttribute("data-lv-layout") : "";
     return s.hasAttribute("lv-scope") ? s.getAttribute("lv-scope") : s.getAttribute("data-lv-c");
   }
 
@@ -2730,7 +2761,8 @@
     const headers = { Accept: "application/vnd.live+json, text/html", "X-Live-Navigate": "1" };
     // A form's redirect: the page shows what its route flashed.
     if (receipt) headers["X-Live-Receipt"] = receipt;
-    if (layout.text != null) headers["X-Live-Layout"] = layout.key;
+    const base = layout; // a live layout may change while this loads
+    if (base.text != null) headers["X-Live-Layout"] = base.key;
     if (held) headers["X-Live-Session"] = held.getAttribute("data-lv-session");
     const res = await fetch(u.href, { headers, credentials: "same-origin" });
     const type = res.headers.get("Content-Type") || "";
@@ -2738,7 +2770,7 @@
     let html, next = null, patch = null;
     if (type.includes("application/vnd.live+json")) {
       const r = await res.json();
-      const text = r.text != null ? r.text : r.ops ? applyTokens(layout.text, r.ops) : layout.text;
+      const text = r.text != null ? r.text : r.ops ? applyTokens(base.text, r.ops) : base.text;
       if (text == null || !text.includes("\0")) return null;
       patch = r.patch || null;
       if (patch && !held) return null;
@@ -2751,6 +2783,50 @@
     else return null;
     const doc = new DOMParser().parseFromString(html, "text/html");
     return { res, doc, next, patch };
+  }
+
+  // keepRoot puts a live root back where a layout's markup around it is
+  // new: the copy there marks the place.
+  function keepRoot(root) {
+    if (root.isConnected) return;
+    const copy = document.querySelector('[data-lv-session="' + root.getAttribute("data-lv-session") + '"]');
+    if (copy) copy.replaceWith(root);
+    else document.body.appendChild(root);
+  }
+
+  // applyLayout brings a live layout up to date after an event: the
+  // body morphs around the page's root, which stays as it is, with its
+  // form's text and focus. It returns what changed, for the scripts of
+  // the layout's components, or null when this page holds another text.
+  function applyLayout(root, change) {
+    if (change.base && change.base !== layout.key || !change.base && change.text == null) return null;
+    const text = change.text || applyTokens(layout.text, change.ops);
+    if (!text.includes("\0")) return null;
+    const shown = change.was ? applyTokens(text, change.was) : change.base ? layout.text : null;
+    const parse = (t) => new DOMParser().parseFromString((change.nonce ? t.replaceAll("\x01", change.nonce) : t).replace("\0", () => root.cloneNode(false).outerHTML), "text/html");
+    const doc = parse(text);
+    const old = shown && parse(shown);
+    layout = { key: change.key, text };
+    // A title a script or js command set since stays.
+    if (!old || old.title !== doc.title) document.title = doc.title;
+    // What the server left as it was keeps what scripts did to it.
+    const keep = { nodes: new Set(), attrs: new Set() };
+    const pair = (was, now) => {
+      if (was.isEqualNode(now)) return void keep.nodes.add(now);
+      if (!same(was, now)) return;
+      if (now.nodeType === 1 && was.cloneNode(false).isEqualNode(now.cloneNode(false))) keep.attrs.add(now);
+      for (let a = was.firstChild, b = now.firstChild; a && b; a = a.nextSibling, b = b.nextSibling) pair(a, b);
+    };
+    if (old) pair(old.body, doc.body);
+    const obs = new MutationObserver(() => {});
+    obs.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    const added = new Set(bodyServer ? [...document.body.childNodes].filter((n) => !bodyServer.has(n)) : []);
+    morph(document.body, document.adoptNode(doc.body), { lvIslands: root.lvIslands, lvKeepValues: true, lvKeep: root, lvBody: bodyServer, lvUnchanged: keep });
+    keepRoot(root);
+    bodyServer = new WeakSet([...document.body.childNodes].filter((n) => !added.has(n)));
+    const changed = obs.takeRecords();
+    obs.disconnect();
+    return changed;
   }
 
   // visit fetches another page and morphs the body into it when it is a
@@ -2898,12 +2974,8 @@
     const added = new Set(bodyServer ? [...document.body.childNodes].filter((n) => !bodyServer.has(n)) : []);
     if (patch) {
       // The root stays where the layout keeps it; its page changes below.
-      morph(document.body, document.adoptNode(doc.body), { lvIslands: new Map(), lvKeepValues: true, lvKeep: held, lvBody: bodyServer });
-      if (!held.isConnected) {
-        const copy = document.querySelector('[data-lv-session="' + held.getAttribute("data-lv-session") + '"]');
-        if (copy) copy.replaceWith(held);
-        else document.body.appendChild(held);
-      }
+      morph(document.body, document.adoptNode(doc.body), { lvIslands: held.lvIslands, lvKeepValues: true, lvKeep: held, lvBody: bodyServer });
+      keepRoot(held);
     } else {
       // Roots swap whole: each becomes a slot while the layout morphs.
       for (const r of document.querySelectorAll("[data-lv-root]")) r.replaceWith(document.createElement("lv-slot"));
@@ -2967,11 +3039,26 @@
     for (const c of from.children) if (idOf(c) && !c.lvLeaving) keyed.set(idOf(c), c);
     let cur = from.firstChild;
     const live = () => { while (cur && cur.lvLeaving) cur = cur.nextSibling; };
+    // What scripts added to <body> (a dialog an island teleported there)
+    // stays: its owner removes it when it unmounts.
+    const drop = (c) => { if (!(from === document.body && root.lvBody && !root.lvBody.has(c))) leave(from, c); };
+    // The child around the live root a layout keeps, which is only ever
+    // that: what comes and goes before it (a dialog) is not in its place.
+    const around = root.lvKeep && from !== root.lvKeep && from.contains(root.lvKeep) ? [...from.children].find((c) => c.contains(root.lvKeep)) : null;
     for (const want of Array.from(to.childNodes)) {
       live();
       let match = null;
-      if (want.nodeType === 1 && idOf(want) && keyed.has(idOf(want))) match = keyed.get(idOf(want));
-      else if (cur && same(cur, want)) match = cur;
+      if (around && want.nodeType === 1 && (want.matches("[data-lv-root]") || want.querySelector("[data-lv-root]")) && same(around, want)) {
+        // Never moved, which would lose its focus and scroll: what stands
+        // between goes instead.
+        while (cur && cur !== around) {
+          const next = cur.nextSibling;
+          if (!cur.lvLeaving) drop(cur);
+          cur = next;
+        }
+        match = around;
+      } else if (want.nodeType === 1 && idOf(want) && keyed.has(idOf(want))) match = keyed.get(idOf(want));
+      else if (cur && cur !== around && same(cur, want)) match = cur;
       if (match) {
         if (match !== cur) from.insertBefore(match, cur);
         morph(match, want, root);
@@ -2987,9 +3074,7 @@
         cur = next;
         continue;
       }
-      // What scripts added to <body> (a dialog an island teleported there)
-      // stays: its owner removes it when it unmounts.
-      if (!(from === document.body && root.lvBody && !root.lvBody.has(cur))) leave(from, cur);
+      drop(cur);
       cur = next;
     }
   }
@@ -3017,6 +3102,8 @@
       return;
     }
     if (from === root.lvKeep) return; // a live root the layout keeps
+    const unchanged = root.lvUnchanged; // a live layout's event: see applyLayout
+    if (unchanged && unchanged.nodes.has(to)) return;
     if (from.lvOutlet) {
       // <Teleport>: the children live in the outlet.
       for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
@@ -3026,7 +3113,9 @@
     const server = from.lvServerAttrs; // a script's or island's root: what the server last sent
     if (from.hasAttribute("lv-ignore") && !island && !server) return;
     const props = from.getAttribute("data-lv-props");
-    if (server) {
+    if (unchanged && unchanged.attrs.has(to)) {
+      // Only its children changed.
+    } else if (server) {
       // Only what the server changes: a script's own attributes stay.
       for (const [name] of server) if (!to.hasAttribute(name)) from.removeAttribute(name);
       for (const a of to.attributes) if (server.get(a.name) !== a.value) from.setAttribute(a.name, a.value);

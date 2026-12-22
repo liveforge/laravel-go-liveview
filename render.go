@@ -338,8 +338,13 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			}
 			entry = &liveEntry{ct: ct, inst: nv, fresh: true}
 			if r.s != nil {
-				r.s.nextC++
-				entry.cid = fmt.Sprintf("c%d", r.s.nextC)
+				if inLayout(id) {
+					r.s.nextL++
+					entry.cid = fmt.Sprintf("l%d", r.s.nextL)
+				} else {
+					r.s.nextC++
+					entry.cid = fmt.Sprintf("c%d", r.s.nextC)
+				}
 				r.s.comps[id] = entry
 				r.s.byCID[entry.cid] = id
 			} else {

@@ -3,6 +3,7 @@
 package treeclient
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -283,6 +284,17 @@ func applyTokens(old string, steps []any) string {
 		}
 	}
 	return b.String()
+}
+
+// ApplyText applies a layout's changes (JSON token steps) to its text.
+func ApplyText(old string, raw []byte) (string, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var steps []any
+	if err := d.Decode(&steps); err != nil {
+		return "", err
+	}
+	return applyTokens(old, steps), nil
 }
 
 // HTML is the instance id's HTML; "c0" is the page.

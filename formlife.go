@@ -22,7 +22,10 @@ type formIdentity struct {
 }
 
 func (id formIdentity) within(path string) bool {
-	return path == "" || id.component == path || strings.HasPrefix(id.component, path+"/")
+	if path == "" {
+		return !inLayout(id.component) // the page isn't drawn with its layout
+	}
+	return id.component == path || strings.HasPrefix(id.component, path+"/")
 }
 
 func (s *Session) activeFailures() []string {
@@ -45,7 +48,7 @@ func (s *Session) dismissErrors(id string) {
 // An update to a sibling cannot unmount the failing form. Only inspect
 // a render of its own component or one of its ancestors.
 func (f *formFailure) within(path string) bool {
-	if path == "" || f.mounted == nil {
+	if f.mounted == nil || path == "" && len(f.mounted) == 0 {
 		return true
 	}
 	for id := range f.mounted {
@@ -99,6 +102,9 @@ func (s *Session) reconcileForms(path, out string) bool {
 		}
 		tag, more := z.TagName()
 		p := parent{tag: string(tag)}
+		if inLayout(path) {
+			p.component = path
+		}
 		if n := len(stack); n > 0 {
 			p.hidden, p.component = stack[n-1].hidden, stack[n-1].component
 		}

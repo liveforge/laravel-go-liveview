@@ -221,7 +221,7 @@ func (s *Session) runInbox(ctx context.Context) {
 			return s.received(ctx, batch)
 		})
 		cancel()
-		if len(p.Trees) > 0 || p.JS != nil || p.Error != "" {
+		if len(p.Trees) > 0 || p.JS != nil || p.Error != "" || p.Layout != nil {
 			s.enqueue(serverMsg{T: "ok", Patch: p})
 		}
 	}
@@ -235,7 +235,7 @@ func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 	s.injectAll(ctx)
 	s.js, s.emits = nil, nil
 	ctx = context.WithValue(ctx, sessionKey{}, s)
-	path, first := "", true
+	path, first, around := "", true, false
 	for _, in := range batch {
 		l := in.l
 		if l.path != "" && s.comps[l.path] == nil {
@@ -245,10 +245,17 @@ func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 		if err := runListener(lctx, l, in.msg); err != nil {
 			return s.fail(ctx, err, s.js)
 		}
+		if inLayout(l.path) {
+			around, s.layout.stale = true, true // drawn beside the page
+			continue
+		}
 		path, first = common(path, l.path, first), false
 	}
-	if first {
+	if first && !around {
 		return Patch{}
+	}
+	if first {
+		path = s.layout.path
 	}
 	var entry *liveEntry
 	if path != "" {

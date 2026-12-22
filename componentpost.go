@@ -178,7 +178,7 @@ func (e *Engine) serveComponentPost(w http.ResponseWriter, r *http.Request) {
 					return full
 				}
 				result.patch.Trees, result.patch.Base, result.patch.V = full.Trees, 0, full.V
-				result.patch.ActiveFailures = full.ActiveFailures
+				result.patch.ActiveFailures, result.patch.Layout = full.ActiveFailures, full.Layout
 			}
 			if !enhanced && len(result.patch.Errors) > 0 {
 				var err error
@@ -298,7 +298,7 @@ func (s *Session) postDocument(ctx context.Context, key postSite, values url.Val
 	}
 	title := layout.pageTitle(titleOf(s.page))
 	body := restorePost(stripMarkers(out), s.posts[key].Action, values)
-	return s.e.document(ctx, layout, title, s.wrap(body))
+	return s.e.document(ctx, s, layout, title, s.wrap(body))
 }
 
 // Rewrite only controls in the submitted form. Preserve other markup

@@ -58,7 +58,13 @@ type Session struct {
 	comps   map[string]*liveEntry // live components by identity path
 	byCID   map[string]string     // DOM id -> path
 	nextC   int
-	joined  bool // a browser has joined: Connected has run
+	// layout is the live layout around the page (livelayout.go), nextL
+	// numbers it and the components in it, and layoutWaits says its
+	// Connected hasn't run.
+	layout      heldLayout
+	nextL       int
+	layoutWaits atomic.Bool
+	joined      bool // a browser has joined: Connected has run
 	// born is when the page rendered; reached says a browser has sent
 	// it a message since: MaxSessions evicts the oldest unreached first.
 	born    time.Time
@@ -202,6 +208,8 @@ type Patch struct {
 	// Refs are the page script's refs the server set while handling the
 	// event (live.SetRef, a component's set), for the browser's refs.
 	Refs map[string]any `json:"refs,omitempty"`
+	// Layout is what changed around the page, in a live layout.
+	Layout *layoutChange `json:"layout,omitempty"`
 }
 
 type sessionKey struct{}
@@ -495,6 +503,7 @@ func (s *Session) upgrade() bool {
 // stamp versions a patch of changes; s.mu is held.
 func (s *Session) stamp(p Patch) Patch {
 	p.ActiveFailures = s.activeFailures()
+	p.Layout = s.takeLayout()
 	s.first = ""
 	s.failMu.Lock()
 	if s.caught != "" && p.Page == "" {
@@ -540,7 +549,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	s.joined = true
 	pv := reflect.ValueOf(s.page)
 	hook := pv.MethodByName("Connected").IsValid()
-	if !hook && !s.suspended.Load() && !s.pendingStart.Load() {
+	if !hook && !s.layoutWaits.Load() && !s.suspended.Load() && !s.pendingStart.Load() {
 		return Patch{}, false
 	}
 	s.js, s.emits = nil, nil
@@ -550,10 +559,14 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 			return s.fail(ctx, err, s.js), true
 		}
 	}
+	if err := s.connectLayout(ctx); err != nil {
+		return s.fail(ctx, err, s.js), true
+	}
 	if s.suspended.Load() {
 		s.prefetch(ctx, s.page)
 	}
 	if s.pendingStart.Swap(false) {
+		s.layout.stale = true // the layout may have started some
 		s.startPendingWork(ctx)
 	}
 	trees, err := s.update(ctx, "", nil)
@@ -564,10 +577,10 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 }
 
 // waits reports whether the page renders again once a browser joins:
-// it has a Connected hook, showed a <Suspense> fallback, or started an
-// Async's work before the join.
+// it or its live layout has a Connected hook, it showed a <Suspense>
+// fallback, or either started an Async's work before the join.
 func (s *Session) waits() bool {
-	return s.suspended.Load() || s.pendingStart.Load() || reflect.ValueOf(s.page).MethodByName("Connected").IsValid()
+	return s.suspended.Load() || s.pendingStart.Load() || s.layoutWaits.Load() || reflect.ValueOf(s.page).MethodByName("Connected").IsValid()
 }
 
 // connectedHook runs Connected, which runs outside a request's handler,
@@ -581,19 +594,38 @@ func connectedHook(pv reflect.Value, ctx context.Context) (err error) {
 	return callHook(pv, "Connected", ctx, nil)
 }
 
-// update renders the live component at path (the page for a nil entry)
-// again and returns what changed. Parts whose values the browser already
-// holds are skipped; if the diff finds a skipped part out of place, the
-// render runs again in full.
+// update renders what an event at path changed: the live component there
+// (the page for a nil entry), whose changes it returns, or the live
+// layout around the page, whose go out with the next patch (stamp). A new
+// address may be read anywhere: everything is drawn.
 func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
-	if s.syncURL() {
-		// A child's query change can affect other components reading the URL.
+	around := inLayout(path)
+	moved := s.syncURL()
+	// The layout first: a failed draw then leaves the page's trees as the
+	// browser has them.
+	if around || moved || s.layout.stale {
+		if err := s.drawLayout(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if around && !moved {
+		return nil, nil
+	}
+	if moved || around {
 		path, entry = "", nil
 	}
+	return s.updatePage(ctx, path, entry)
+}
+
+// updatePage renders the live component at path (the page for a nil
+// entry) again and returns what changed. Parts whose values the browser already
+// holds are skipped; if the diff finds a skipped part out of place, the
+// render runs again in full.
+func (s *Session) updatePage(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
 	ctx = s.renderContext(ctx)
 	// Reconcile the complete set of rendered POST actions, including
 	// removed forms and forms in slots, before accepting another POST.
-	if len(s.posts) > 0 {
+	if s.pagePosts() {
 		path, entry = "", nil
 	}
 	// A held fragment is not evidence that a form was removed.
@@ -624,7 +656,7 @@ func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]
 		insts, order := pageTrees(out)
 		return insts, order, nil
 	}
-	track := !s.e.cfg.NoTracking && !checkForms && len(s.posts) == 0
+	track := !s.e.cfg.NoTracking && !checkForms && !s.pagePosts()
 	clear(s.streams)
 	snap := s.sh.snapshot()
 	insts, order, err := render(track)
@@ -675,7 +707,7 @@ func (s *Session) renderComponent(ctx context.Context, path string, en *liveEntr
 		return "", err
 	}
 	if r.posts != nil {
-		s.posts = r.posts
+		s.setPosts(r.posts, false)
 	}
 	s.drop(path, r.seen)
 	return out, nil
@@ -762,7 +794,12 @@ func (s *Session) renderLocked(ctx context.Context) Patch {
 	trees := s.sh.entries(insts, order)
 	s.streamsSent()
 	s.v++
-	return Patch{Trees: trees, V: s.v, ActiveFailures: s.activeFailures()}
+	// The layout too, whole.
+	s.layout.key, s.layout.was = "", "" // what the browser shows isn't known
+	if err := s.drawLayout(ctx); err != nil {
+		return s.fail(ctx, err, nil)
+	}
+	return Patch{Trees: trees, V: s.v, ActiveFailures: s.activeFailures(), Layout: s.takeLayout()}
 }
 
 var (
