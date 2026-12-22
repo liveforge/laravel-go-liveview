@@ -700,12 +700,15 @@ func (s *lsp) definition(p docPos) any {
 	if c == nil {
 		return nil
 	}
-	line, col := c.Line, c.Col
+	file, line, col := c.File, c.Line, c.Col
 	if pr != nil {
 		line, col = pr.Line, pr.Col
+		if pr.File != "" { // the component's at the root of this one
+			file = pr.File
+		}
 	}
 	pos := position{line - 1, col - 1}
-	return map[string]any{"uri": pathURI(c.File), "range": rng{pos, pos}}
+	return map[string]any{"uri": pathURI(file), "range": rng{pos, pos}}
 }
 
 // moduleOf is the directory of the go.mod at or above dir.

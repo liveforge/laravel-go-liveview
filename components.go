@@ -52,6 +52,13 @@ type componentFile struct {
 	document bool
 	ct       *componentType
 	rootTag  string // the element extra attributes land on; "" if none
+	// inner is the component its template's root is, "" for an element:
+	// extra attributes go on to it, and falls is each component they
+	// pass through, in order (componentroot.go).
+	inner string
+	falls []*componentFile
+	// wrapLine is where its root starts, when that is wrapped in <lv-c>.
+	wrapLine int
 }
 
 // loadTemplates reads the templates of registered components
@@ -299,11 +306,11 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			}
 			props += ")"
 		}
-		src, root, err := injectRoot(f.name, goSrc, cf.ct.live, setup, props)
+		src, rt, err := injectRoot(f.name, goSrc, cf.ct.live, setup, props)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
-		if setup != "" && root == "" {
+		if setup != "" && !rt.found() {
 			which, ln := "<script setup>", f.script.setupLine
 			if !f.script.hasSetup {
 				which, ln = "<script>", f.script.plainLine
@@ -313,10 +320,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if f.script.hasScript() {
 			scripts = append(scripts, f.script)
 		}
-		if cf.ct.live && root == "" {
+		if cf.ct.live && !rt.found() {
 			return nil, nil, nil, nil, fmt.Errorf("live: %s: %s is a live component, so its template is one element (the one its updates replace); wrap it in one", f.name, cf.ct.typ.Name())
 		}
-		files[i].src, cf.rootTag = src, root
+		files[i].src, cf.rootTag, cf.inner, cf.wrapLine = src, rt.tag, rt.inner, rt.wrapLine
+	}
+	if err := resolveRoots(files2, func(tag string) string { return r.paths[tag] }); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 	}
 
 	structs := map[string]map[string]bool{} // folder → its Go structs, lowercased
@@ -654,10 +664,11 @@ func pageName(p string) string { return strings.TrimSuffix(path.Base(p), ".html"
 
 // injectRoot rewrites a component template's root element (the element
 // marked attrs, else the first element) so the caller's extra attributes
-// merge into it, and returns the element's tag name. With several root
-// elements and no attrs marker, it returns "": the component takes no
-// extra attributes.
-func injectRoot(file, src string, sole bool, setup string, props string) (string, string, error) {
+// merge into it, and returns that root. With several root elements and no
+// attrs marker, it finds none: the component takes no extra attributes. A
+// root that is a component gets them handed on (componentRoot).
+func injectRoot(file, src string, sole bool, setup string, props string) (string, templateRoot, error) {
+	none := templateRoot{}
 	at, tag := -1, (*tagToken)(nil)
 	// An element marked attrs wins, unless the root must be the sole one.
 	for i := 0; i < len(src) && !sole; i++ {
@@ -688,13 +699,13 @@ func injectRoot(file, src string, sole bool, setup string, props string) (string
 			case strings.HasPrefix(src[i:], "<!--"):
 				k := strings.Index(src[i:], "-->")
 				if k < 0 {
-					return src, "", nil
+					return src, none, nil
 				}
 				i += k + 3
 			case strings.HasPrefix(src[i:], "{{/*"):
 				k := strings.Index(src[i:], "*/}}")
 				if k < 0 {
-					return src, "", nil
+					return src, none, nil
 				}
 				i += k + 4
 			default:
@@ -703,27 +714,31 @@ func injectRoot(file, src string, sole bool, setup string, props string) (string
 		}
 	found:
 		if i >= len(src) || src[i] != '<' || i+1 >= len(src) || !isLetter(src[i+1]) {
-			return src, "", nil
+			return src, none, nil
 		}
 		t, err := readTag(src, i)
 		if err != nil {
-			return "", "", fmt.Errorf("%s:%d: %v", file, line(src, i), err)
+			return "", none, fmt.Errorf("%s:%d: %v", file, line(src, i), err)
 		}
 		end := t.end
 		if !t.selfClosing && !voidElements[strings.ToLower(t.name)] {
 			_, after, err := findClose(src, t.end, t.name)
 			if err != nil {
-				return "", "", fmt.Errorf("%s:%d: <%s>: %v", file, line(src, i), t.name, err)
+				return "", none, fmt.Errorf("%s:%d: <%s>: %v", file, line(src, i), t.name, err)
 			}
 			end = after
 		}
 		if strings.Contains(stripActions(src[end:]), "<") {
-			return src, "", nil // several roots: no fallthrough without attrs
+			return src, none, nil // several roots: no fallthrough without attrs
 		}
 		at, tag = i, t
 	}
-	if strings.HasPrefix(tag.name, "x-") || strings.HasPrefix(tag.name, "island:") {
-		return "", "", fmt.Errorf("%s:%d: the root element is <%s>; wrap it in an element, or mark one with attrs", file, line(src, at), tag.name)
+	if strings.HasPrefix(tag.name, "island:") || strings.HasPrefix(tag.name, "x-slot:") {
+		hint := ", or mark one with attrs"
+		if sole {
+			hint = "" // a live component's root is its one element
+		}
+		return "", none, fmt.Errorf("%s:%d: the root element is <%s>; wrap it in an element%s", file, line(src, at), tag.name, hint)
 	}
 	var args []string
 	if setup != "" {
@@ -731,6 +746,9 @@ func injectRoot(file, src string, sole bool, setup string, props string) (string
 	}
 	if props != "" {
 		args = append(args, `"data-lv-props"`, props)
+	}
+	if strings.HasPrefix(tag.name, "x-") {
+		return componentRoot(file, src, at, tag, sole, args)
 	}
 	var verbatim []string
 	for _, a := range tag.attrs {
@@ -762,7 +780,7 @@ func injectRoot(file, src string, sole bool, setup string, props string) (string
 	} else {
 		open += ">"
 	}
-	return src[:at] + open + src[tag.end:], strings.ToLower(tag.name), nil
+	return src[:at] + open + src[tag.end:], templateRoot{tag: strings.ToLower(tag.name)}, nil
 }
 
 func rawAttr(a tagAttr) string {
@@ -1193,6 +1211,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		return "", fmt.Errorf("%s:%d: document layout <%s> must be the only page root", file, ln, cf.ct.typ.Name())
 	}
 	ct := cf.ct
+	tag, fall := takeFall(tag)
 	prevExprs := c.callExprs
 	c.callExprs = map[string]string{}
 	defer func() { c.callExprs = prevExprs }()
@@ -1410,6 +1429,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	if err := c.checkNavigate(tag, ln); err != nil {
 		return "", err
 	}
+	if err := c.checkFallEvents(cf, tag, ln); err != nil {
+		return "", err
+	}
 	attrs, err := c.compileAttrs(tag, ln)
 	if err != nil {
 		return "", err
@@ -1469,6 +1491,12 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		if !validAttrName(key) {
 			return "", fmt.Errorf("%s:%d: <%s %s>: not an attribute a component passes on (inline script); use @%s", c.file, ln, tag.name, a.name, strings.TrimPrefix(strings.ToLower(key), "on"))
 		}
+		if ok, err := cf.fallsTo(key, a, dynamic); err != nil {
+			return "", fmt.Errorf("%s:%d: <%s %s>: %w", c.file, ln, tag.name, a.name, err)
+		} else if ok {
+			args = append(args, strconv.Quote("$extra:"+key), expr)
+			continue
+		}
 		if cf.rootTag == "" && strings.HasPrefix(key, "lv-") && !strings.HasPrefix(key, "lv-scope") {
 			event, _, _ := strings.Cut(strings.TrimPrefix(key, "lv-"), "-")
 			return "", fmt.Errorf("%s:%d: <%s @%s>: %s's template has no single root element for the event to land on; wrap it in one element, or mark one with attrs", c.file, ln, tag.name, event, ct.typ.Name())
@@ -1495,6 +1523,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	}
 	args = append(args, argSlots...)
 	args = append(args, on...)
+	if fall {
+		args = append(args, strconv.Quote("$fall"), "$.LiveFall")
+	}
 	for _, v := range vars {
 		args = append(args, strconv.Quote("$var:"+v), "$"+v)
 	}
