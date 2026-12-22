@@ -49,8 +49,9 @@ type templateSet struct {
 
 // componentFile is what the compiler knows of a component's template.
 type componentFile struct {
-	ct      *componentType
-	rootTag string // the element extra attributes land on; "" if none
+	document bool
+	ct       *componentType
+	rootTag  string // the element extra attributes land on; "" if none
 }
 
 // loadTemplates reads the templates of registered components
@@ -198,7 +199,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		tags = append(tags, tag)
 	}
 	sort.Strings(tags)
-	pageOnly := map[string]reflect.Type{} // co-located pages with a browser script, by file
+	pageOnly := map[string]reflect.Type{} // co-located pages with a browser script or document, by file
 	for _, tag := range tags {
 		p := r.paths[tag]
 		src, err := fs.ReadFile(fsys, p)
@@ -240,8 +241,24 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		text, defs := splitDefines(text)
 		files = append(files, file{p, text, tag, defs, script, names, false})
-		files2[tag] = &componentFile{ct: comps[tag]}
+		files2[tag] = &componentFile{ct: comps[tag], document: !comps[tag].layout && isDocument(text)}
 	}
+	// A co-located page using a document has no component root of its
+	// own. Compile it only as a page, just as for a page setup script.
+	keep := files[:0]
+	for _, f := range files {
+		if copies[f.name] && !files2[f.tag].document {
+			if _, d, err := unwrapDocument(f.name, f.src, files2); err != nil {
+				return nil, nil, nil, nil, err
+			} else if d.layout != nil {
+				pageOnly[f.name] = files2[f.tag].ct.typ
+				delete(files2, f.tag)
+				continue
+			}
+		}
+		keep = append(keep, f)
+	}
+	files = keep
 	// Find each component's root element first: call sites check extra
 	// attributes against it.
 	translated := map[string]reflect.Type{} // a component file translated, against its struct
@@ -262,11 +279,18 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		// Go syntax first: injectRoot moves the root tag's attributes into
 		// a template-language action, where it would no longer be read.
-		goSrc, err := translateTemplate(f.name, f.src, cf.ct.typ, goFuncs, f.script.importedHelpers(), fo.dev)
+		goSrc, err := translateTemplate(f.name, f.src, cf.ct.typ, goFuncs, f.script.importedHelpers(), fo.dev && !cf.document)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
 		translated[f.name] = cf.ct.typ
+		if cf.document {
+			if cf.ct.live {
+				return nil, nil, nil, nil, fmt.Errorf("live: %s: document layouts currently require live.Component", f.name)
+			}
+			files[i].src = goSrc
+			continue
+		}
 		props := ""
 		if setup != "" && f.script.hasSetup {
 			props = "(lvProps $"
@@ -297,6 +321,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 
 	structs := map[string]map[string]bool{} // folder → its Go structs, lowercased
 	for _, p := range pages {
+		if cf := files2[r.files[p]]; cf != nil && cf.document {
+			continue
+		}
 		src, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return nil, nil, nil, nil, err
@@ -325,6 +352,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+		}
+		text, doc, err := unwrapDocument(p, text, files2)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		if doc.layout != nil && fo.documents != nil {
+			fo.documents[pageName(p)] = doc
 		}
 		files = append(files, file{name: p, src: text, script: script, names: names, copy: copies[p]})
 	}
@@ -476,6 +510,20 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			}
 			continue
 		}
+		if cf := files2[f.tag]; cf != nil && cf.document {
+			implicit, err := documentFields(cf.ct)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			// Slots execute in the layout's scope, including inside other components.
+			scope := []*template.Template{t.Lookup("x-" + f.tag)}
+			for _, tt := range t.Templates() {
+				if strings.HasPrefix(tt.Name(), "slot:"+f.name+":") {
+					scope = append(scope, tt)
+				}
+			}
+			rewriteTemplateReads(scope, implicit, "lvDocument", map[string]bool{})
+		}
 		if f.tag == "" && !f.copy && (!hasDefine(f.src) || name != f.name) {
 			pagesParsed = append(pagesParsed, f.name)
 		}
@@ -486,6 +534,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		dotted := strings.ReplaceAll(strings.TrimSuffix(p, ".html"), "/", ".")
 		if dotted == pageName(p) || t.Lookup(dotted) != nil {
 			continue
+		}
+		if d, ok := fo.documents[pageName(p)]; ok {
+			fo.documents[dotted] = d
 		}
 		if _, err := t.New(dotted).Parse(`{{define "` + dotted + `"}}{{template "` + pageName(p) + `" .}}{{end}}`); err != nil {
 			return nil, nil, nil, nil, err
@@ -1137,6 +1188,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			hint = fmt.Sprintf(" (%s.html has no component struct: define a struct %s embedding live.Component in Go, and run the app with laravel live:dev or the live command, or add var _ = live.Register[%s]())", name, pascal(name), pascal(name))
 		}
 		return "", fmt.Errorf("%s:%d: <%s>: no component %q%s", c.file, ln, tag.name, name, hint)
+	}
+	if cf.document {
+		return "", fmt.Errorf("%s:%d: document layout <%s> must be the only page root", file, ln, cf.ct.typ.Name())
 	}
 	ct := cf.ct
 	prevExprs := c.callExprs

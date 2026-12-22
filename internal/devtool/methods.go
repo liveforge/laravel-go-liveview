@@ -321,7 +321,11 @@ func owner(file string, comps map[string]*compInfo, ts map[string]*typeInfo) *ty
 	base := strings.TrimSuffix(filepath.Base(file), ".html")
 	if c := comps[strings.ReplaceAll(base, "_", "-")]; c != nil {
 		if t := ts[c.Name]; t != nil {
-			return beside(t, file, ts)
+			t = beside(t, file, ts)
+			if c.Document {
+				return documentOwner(t)
+			}
+			return t
 		}
 	}
 	names := make([]string, 0, len(ts))

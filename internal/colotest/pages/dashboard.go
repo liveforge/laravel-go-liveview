@@ -42,6 +42,10 @@ func (b *Basket) Place(ctx context.Context, f struct{ Item string }) error {
 	return nil
 }
 
+type PortalLayout struct{ live.Component }
+
+var _ = live.Register[PortalLayout]()
+
 //go:embed *.html
 var files embed.FS
 

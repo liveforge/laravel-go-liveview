@@ -30,6 +30,9 @@ type postInput struct{ Name string }
 
 func (p *postPage) Save(ctx context.Context, in postInput) error {
 	p.Calls++
+	if in.Name == "down" {
+		return &PublicError{Msg: "The store is down."}
+	}
 	if in.Name != "good" {
 		return Invalid("name", "Invalid name")
 	}
@@ -319,4 +322,29 @@ func TestComponentPostLimitsAndTransports(t *testing.T) {
 	if strings.Contains(doc, "data-lv-http") || !strings.Contains(doc, `lv-submit="Save"`) || !strings.Contains(doc, `lv-form=`) {
 		t.Fatal(doc)
 	}
+}
+
+// Each post gives the form a new action. It is still the same form: a
+// later failure that isn't validation keeps the errors it shows.
+func TestComponentPostKeepsErrorsAcrossActions(t *testing.T) {
+	e, s, page, b := postFixture(t)
+	s.Render()
+	post := func(b postBinding, name string) {
+		t.Helper()
+		r := sameBrowser(postRequest(b, name), page)
+		r.Header.Set("Accept", "application/json")
+		w := httptest.NewRecorder()
+		e.Runtime().ServeHTTP(w, r)
+		if w.Code != 200 || !s.form("Save").Has("name") {
+			t.Fatalf("%s: %d %v %s", name, w.Code, s.errs, w.Body)
+		}
+	}
+	post(b, "bad")
+	var next postBinding
+	for _, next = range s.posts {
+	}
+	if next == b {
+		t.Fatal("the action was reused")
+	}
+	post(next, "down")
 }

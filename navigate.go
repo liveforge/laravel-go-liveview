@@ -283,6 +283,8 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 	defer s.finishFields()
 	oldPosts := s.posts
 	s.posts = nil
+	oldErrors, oldForm := s.errs, s.lastForm
+	s.errs, s.lastForm = nil, ""
 	oldFlash := s.flash
 	s.flash = flash
 	old := struct {
@@ -322,6 +324,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 		s.page, s.comps, s.byCID, s.nextC, s.req, s.joined = old.page, old.comps, old.byCID, old.nextC, old.req, old.joined
 		s.posts = oldPosts
 		s.flash = oldFlash
+		s.errs, s.lastForm = oldErrors, oldForm
 		s.sh.restore(old.snap)
 		s.suspended.Store(suspended)
 		s.eager.Store(oldEager)
@@ -339,7 +342,8 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 
 // serveNavigate answers a navigate rendered into the browser's session:
 // the page's changes, and the layout's.
-func (e *Engine) serveNavigate(w http.ResponseWriter, r *http.Request, layout *componentType, title string, s *Session, p Patch) {
+func (e *Engine) serveNavigate(w http.ResponseWriter, r *http.Request, layout documentSelection, title string, s *Session, p Patch) {
+	title = layout.pageTitle(title)
 	const cut = "<lv-root-cut></lv-root-cut>"
 	text, err := e.document(r.Context(), layout, title, cut)
 	text = strings.Replace(text, cut, "\x00", 1)

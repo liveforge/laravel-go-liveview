@@ -232,9 +232,16 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - A handler reports what it finds itself with
   `return live.Invalid("name", "Already taken.")`.
 - Errors are kept per handler: `{{error "name" "Save"}}` reads one form's
-  when a page has several. They stay until that form is sent again, or a
-  handler that throws the form away calls `live.ResetErrors(ctx, "Save")`
-  (with no names: every form's), as a dialog's `@close="Discard"` does.
+  when a page has several. Use distinct handlers or named error bags
+  when forms share field names.
+- Closing a dialog, resetting a form, hiding it with `hidden`, or removing
+  it from the page clears its validation feedback. Reopening starts clean.
+  This works with JavaScript and Go. Dismissing errors does not reset
+  application data. Use a reset button to restore native input defaults.
+- When reusing a mounted form for a different record, give it a record-specific
+  ID such as `id="edit-{{ ID }}"`. If the same form stays mounted and
+  visible, call `live.ResetErrors(ctx, "Save")` when starting a new edit.
+  With no names, `live.ResetErrors(ctx)` clears every bag.
 - `validate="blur"` on the form checks each field as the user leaves it
   (`validate="input"`: as they type), without calling the handler.
 - From an island, `live.call("Save", data)` resolves with
@@ -2545,7 +2552,61 @@ func (p *Report) Refresh(ctx context.Context) error {
 
 ## Layouts
 
-A layout is a component that embeds `live.Layout`. Its template is a
+### Import a document component
+
+Run `live new layout AdminLayout handlers/layouts` or
+`laravel make:live-layout AdminLayout handlers/layouts`. A stateless layout
+needs only the component marker.
+
+```go
+type AdminLayout struct {
+    live.Component
+}
+```
+
+In `admin_layout.html`, put the page content inside the document body.
+LiveView supplies the title as escaped text and the children as rendered
+markup. It inserts its runtime scripts in the head.
+
+```html
+<!doctype html>
+<html lang="en">
+<head><title>{{ Title }} · Admin</title></head>
+<body>
+  <main>{{ Children }}</main>
+</body>
+</html>
+```
+
+Import the layout in a page and use it as the only outer element.
+
+```html
+<script setup>
+  import AdminLayout from "@/handlers/layouts/admin_layout"
+</script>
+
+<AdminLayout title="Academic Levels">
+  <h1>Academic Levels</h1>
+  <button @click="Add">Add</button>
+</AdminLayout>
+```
+
+A literal `title` takes precedence over the page’s `Title() string` method.
+For a dynamic title, omit the prop and use that method. You can declare
+`Title string` with a default and `Children live.Node` explicitly. The
+default applies when the page supplies no title.
+
+The imported document overrides `Config.Layout`. A conflicting page
+`Layout()` is an error. Keep document components at the page root.
+Ordinary wrappers like cards can appear inside them. Page events update
+the content within the layout. Navigation renders the destination’s
+document with the new request context, including the title and navigation
+links. For interactive content, place live components inside the page.
+The document itself does not persist component state across navigation.
+
+### Select a layout by name
+
+A named layout embeds `live.Layout`. Its template is a
 whole document. The page is its `Children`, and its `Title`, if it has
 one, is the page's `Title()`.
 
