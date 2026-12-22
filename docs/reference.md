@@ -2477,7 +2477,61 @@ func (p *Report) Refresh(ctx context.Context) error {
 
 ## Layouts
 
-A layout is a component that embeds `live.Layout`. Its template is a
+### Import a document component
+
+Run `live new layout AdminLayout handlers/layouts` or
+`laravel make:live-layout AdminLayout handlers/layouts`. A stateless layout
+needs only the component marker.
+
+```go
+type AdminLayout struct {
+    live.Component
+}
+```
+
+In `admin_layout.html`, put the page content inside the document body.
+LiveView supplies the title as escaped text and the children as rendered
+markup. It inserts its runtime scripts in the head.
+
+```html
+<!doctype html>
+<html lang="en">
+<head><title>{{ Title }} · Admin</title></head>
+<body>
+  <main>{{ Children }}</main>
+</body>
+</html>
+```
+
+Import the layout in a page and use it as the only outer element.
+
+```html
+<script setup>
+  import AdminLayout from "@/handlers/layouts/admin_layout"
+</script>
+
+<AdminLayout title="Academic Levels">
+  <h1>Academic Levels</h1>
+  <button @click="Add">Add</button>
+</AdminLayout>
+```
+
+A literal `title` takes precedence over the page’s `Title() string` method.
+For a dynamic title, omit the prop and use that method. You can declare
+`Title string` with a default and `Children live.Node` explicitly. The
+default applies when the page supplies no title.
+
+The imported document overrides `Config.Layout`. A conflicting page
+`Layout()` is an error. Keep document components at the page root.
+Ordinary wrappers like cards can appear inside them. Page events update
+the content within the layout. Navigation renders the destination’s
+document with the new request context, including the title and navigation
+links. For interactive content, place live components inside the page.
+The document itself does not persist component state across navigation.
+
+### Select a layout by name
+
+A named layout embeds `live.Layout`. Its template is a
 whole document. The page is its `Children`, and its `Title`, if it has
 one, is the page's `Title()`.
 

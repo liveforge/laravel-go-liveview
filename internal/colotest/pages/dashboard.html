@@ -1,8 +1,9 @@
 <script setup>
+  import PortalLayout from "./portal_layout"
   import EmptyState from "../components/empty_state"
 </script>
 
-<main>
+<PortalLayout title="Dashboard">
   <button @click="Add">{{.Count}}</button>
   <EmptyState message="No orders" />
-</main>
+</PortalLayout>

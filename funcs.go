@@ -11,6 +11,7 @@ import (
 
 // funcOptions are the engine's own template functions.
 type funcOptions struct {
+	documents   map[string]documentSelection
 	funcs, pure template.FuncMap
 	context     func(context.Context) template.FuncMap
 	dev         bool // Config.Dev: field typos stop the load

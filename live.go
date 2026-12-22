@@ -412,6 +412,7 @@ type Engine struct {
 	layout    *componentType // nil: the built-in document
 	layoutErr error          // several layouts, none named: each page names its own
 	brokenMu  sync.Mutex
+	documents map[string]documentSelection
 	broken    map[string]error // pages that did not load, by name
 	scripts   *scriptBundle    // the component scripts, served under Prefix
 	colocated bool             // templates sit beside their structs (live.Files)
@@ -519,7 +520,8 @@ func (e *Engine) parse() (*template.Template, error) {
 	fsys, pkgs := templateFS(e.cfg.Templates, e.cfg.Dev)
 	styles := map[string]string{}
 	var untracked []string
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), stateNames: e.pageStateNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked})
+	documents := map[string]documentSelection{}
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{documents: documents, funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), stateNames: e.pageStateNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked})
 	if err != nil {
 		return nil, err
 	}
@@ -531,6 +533,7 @@ func (e *Engine) parse() (*template.Template, error) {
 	e.reportUntracked(untracked)
 	e.brokenMu.Lock()
 	e.broken = broken
+	e.documents = documents
 	e.brokenMu.Unlock()
 	if e.handlers == nil {
 		e.handlers = handlers
@@ -759,13 +762,22 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			stateless = false
 		}
 	}
-	layout, err := e.layoutFor(newPage())
+	initialLayout, err := e.layoutFor(prototype)
 	if err != nil {
 		panic(err)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		page := newPage()
 		e.securePage(w)
+		layout := initialLayout
+		if e.cfg.Dev {
+			current, err := e.layoutFor(page)
+			if err != nil {
+				e.pageError(w, r, err)
+				return
+			}
+			layout = current
+		}
 		r = e.withNonce(r)
 		r = r.WithContext(e.injecting(r.Context()))
 		e.inject(r.Context(), page)
@@ -827,7 +839,7 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			}
 		}
 		doc, err := e.document(r.Context(), layout, page, html)
-		if err == nil && layout != nil {
+		if err == nil && layout.layout != nil {
 			err = e.checkRelativeForms(r.URL, doc)
 		}
 		if err != nil {
@@ -835,12 +847,12 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			return
 		}
 		if !admitted {
-			e.serveDocument(w, r, page, doc, html)
+			e.serveDocument(w, r, layout, page, doc, html)
 			return
 		}
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.pageOwner(w, r), expires: time.Now().Add(e.cfg.SessionTTL)})
 		admitted = false // the pending session now owns the slot
-		e.serveDocument(w, r, page, doc, html)
+		e.serveDocument(w, r, layout, page, doc, html)
 		if s.eager.Load() {
 			// <Suspense eager>: the deferred values load while the
 			// browser loads the page.
@@ -850,34 +862,45 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 	})
 }
 
-// layoutFor is the layout page renders in: the one its Layout method
-// names, else the engine's.
-func (e *Engine) layoutFor(page any) (*componentType, error) {
-	l, ok := page.(interface{ Layout() string })
-	if !ok {
-		if e.layoutErr != nil {
-			return nil, fmt.Errorf("live: page %s: %s, or give the page a Layout() string method", typeLabel(reflect.TypeOf(page)), strings.TrimPrefix(e.layoutErr.Error(), "live: "))
-		}
-		return e.layout, nil
-	}
+// layoutFor resolves the page's document before falling back to the engine default.
+func (e *Engine) layoutFor(page any) (documentSelection, error) {
 	t, err := e.templates()
 	if err != nil && !e.cfg.Dev {
-		return nil, err
+		return documentSelection{}, err
 	}
-	return layoutOf(typeLabel(reflect.TypeOf(page))+".Layout()", l.Layout(), func(tag string) bool {
+	name := e.templateOf(t, page)
+	e.brokenMu.Lock()
+	selected := e.documents[name]
+	e.brokenMu.Unlock()
+	l, ok := page.(interface{ Layout() string })
+	if selected.layout != nil {
+		if ok && l.Layout() != selected.layout.typ.Name() {
+			return documentSelection{}, fmt.Errorf("live: %s: template layout %s conflicts with Layout() %q", name, selected.layout.typ.Name(), l.Layout())
+		}
+		return selected, nil
+	}
+	if !ok {
+		if e.layoutErr != nil {
+			return documentSelection{}, fmt.Errorf("live: page %s: %s, or give the page a Layout() string method", typeLabel(reflect.TypeOf(page)), strings.TrimPrefix(e.layoutErr.Error(), "live: "))
+		}
+		return documentSelection{layout: e.layout}, nil
+	}
+	ct, err := layoutOf(typeLabel(reflect.TypeOf(page))+".Layout()", l.Layout(), func(tag string) bool {
 		if t == nil {
-			return registered()[tag] != nil // the templates failed: their render says so
+			return registered()[tag] != nil
 		}
 		return t.Lookup("x-"+tag) != nil
 	})
+	return documentSelection{layout: ct}, err
 }
 
 // document is the page's first render inside its layout; ctx is the
 // request's, for the layout's Init and its components.
-func (e *Engine) document(ctx context.Context, ct *componentType, page any, content string) (string, error) {
+func (e *Engine) document(ctx context.Context, selection documentSelection, page any, content string) (string, error) {
+	ct := selection.layout
 	nonce := nonceAttr(nonceOf(ctx))
 	data := LayoutData{
-		Title:   titleOf(page),
+		Title:   selection.pageTitle(page),
 		Content: template.HTML(content),
 		Script: e.bundle().scriptTag(e.cfg.Prefix, nonce) +
 			template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"`+nonce+`></script>`),
@@ -902,11 +925,13 @@ func (e *Engine) document(ctx context.Context, ct *componentType, page any, cont
 		return "", err
 	}
 	sv := v.Elem()
-	sv.Field(ct.slots[""]).SetString(content)
-	if f := sv.FieldByName("Title"); f.IsValid() && f.Kind() == reflect.String && data.Title != "" {
+	if i, ok := ct.slots[""]; ok {
+		sv.Field(i).SetString(content)
+	}
+	if f := sv.FieldByName("Title"); f.IsValid() && f.Kind() == reflect.String && (data.Title != "" || selection.title != nil) {
 		f.SetString(data.Title)
 	}
-	r := &renderPass{ctx: ctx, seen: map[string]bool{}, count: map[string]int{}}
+	r := &renderPass{document: data, ctx: ctx, seen: map[string]bool{}, count: map[string]int{}}
 	out, err := e.execute(t, r, "x-"+ct.tag, v.Interface(), "", "")
 	if err != nil {
 		return "", err

@@ -12,7 +12,7 @@ import (
 )
 
 // Usage is the command line Run accepts.
-const Usage = "live dev | new page|component Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [liveui@version] | init | install [--dry-run] [--version v] | doctor | sync | add <component>... [--dry-run] [--force] [--list] | version [go args]"
+const Usage = "live dev | new page|component|layout Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [liveui@version] | init | install [--dry-run] [--version v] | doctor | sync | add <component>... [--dry-run] [--force] [--list] | version [go args]"
 
 // ErrUsage is returned for an unknown command.
 var ErrUsage = errors.New("usage: " + Usage)
@@ -101,7 +101,7 @@ func goCommand(ov *overlay, root, cmd string, args []string) error {
 		return err
 	}
 	if cmd == "vet" {
-		if err := vetForms(root, os.Stderr); err != nil {
+		if err := vetTemplates(root, os.Stderr); err != nil {
 			return err
 		}
 	}

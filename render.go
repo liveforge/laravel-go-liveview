@@ -15,9 +15,10 @@ import (
 // Template funcs reach it through $, the template's root data: the page,
 // or a component instance, each registered here while the render runs.
 type renderPass struct {
-	ctx  context.Context
-	s    *Session // nil outside a session: live components start fresh
-	dots []any    // the callers' dots while their slots render
+	document LayoutData
+	ctx      context.Context
+	s        *Session // nil outside a session: live components start fresh
+	dots     []any    // the callers' dots while their slots render
 	// slotLive is, per slot being rendered, whether it lands in a live
 	// component, where its events need the caller's scope.
 	slotLive []bool
@@ -101,6 +102,7 @@ func (e *Engine) execute(t *template.Template, r *renderPass, name string, root 
 
 func (s *templateSet) funcs() template.FuncMap {
 	return template.FuncMap{
+		"lvDocument": documentValue,
 		// lvCtx calls a Config.ContextFuncs function with the render's
 		// context (see passContext).
 		"lvCtx": func(root any, name string, args ...any) (any, error) {

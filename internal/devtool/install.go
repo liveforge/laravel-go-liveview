@@ -257,7 +257,7 @@ var (
 )
 
 // layoutFiles are the templates of the app's live layouts: the .html
-// beside a struct that embeds live.Layout, named after its file.
+// beside a live.Layout or an ordinary component owning a document.
 func layoutFiles(root string) []string {
 	var out []string
 	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
@@ -274,7 +274,19 @@ func layoutFiles(root string) []string {
 			return nil
 		}
 		b, err := os.ReadFile(p)
-		if err != nil || !layoutField.Match(b) {
+		if err != nil {
+			return nil
+		}
+		if !layoutField.Match(b) {
+			for _, c := range fileComponents(p) {
+				if c.base != "" {
+					continue
+				}
+				indexDocument(c)
+				if c.Document {
+					out = append(out, documentPath(c))
+				}
+			}
 			return nil
 		}
 		if html := strings.TrimSuffix(p, ".go") + ".html"; exists(html) {

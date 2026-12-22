@@ -31,7 +31,7 @@ func TestColocatedPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := get(t, e, func() any { return &pages.Dashboard{Count: 2} })
-		for _, want := range []string{">2</button>", `<p class="empty">No orders</p>`} {
+		for _, want := range []string{"<title>Dashboard</title>", ">2</button>", `<p class="empty">No orders</p>`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("dev=%v: dashboard lacks %q:\n%s", dev, want, body)
 			}

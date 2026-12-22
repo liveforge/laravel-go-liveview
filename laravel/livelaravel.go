@@ -259,7 +259,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.Nonce = cspNonce
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, makeCommand{"page"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, makeCommand{"page"}, makeCommand{"layout"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -455,13 +455,27 @@ func (devCommand) Run(ctx context.Context, c *console.Console) error {
 // and test, as the live command's live new page writes them.
 type makeCommand struct{ kind string }
 
-func (makeCommand) Name() string { return "make:live" }
+func (m makeCommand) Name() string {
+	if m.kind == "layout" {
+		return "make:live-layout"
+	}
+	return "make:live"
+}
 
-func (makeCommand) Description() string {
+func (m makeCommand) Description() string {
+	if m.kind == "layout" {
+		return "Create a document layout component and its template"
+	}
 	return "Create a live page: its struct, template and test"
 }
 
-func (makeCommand) Arguments() []laravel.Argument {
+func (m makeCommand) Arguments() []laravel.Argument {
+	if m.kind == "layout" {
+		return []laravel.Argument{
+			{Name: "name", Description: "The layout’s Go type, such as AdminLayout", Required: true},
+			{Name: "dir", Description: "The folder to write to, defaulting to ./layouts"},
+		}
+	}
 	return []laravel.Argument{
 		{Name: "name", Description: "The page's Go type, such as OrderList", Required: true},
 		{Name: "dir", Description: "The folder to write to; the current one when omitted"},
@@ -469,7 +483,7 @@ func (makeCommand) Arguments() []laravel.Argument {
 }
 
 func (m makeCommand) Run(ctx context.Context, c *console.Console) error {
-	return devtool.Generate(append([]string{"page"}, c.Args...))
+	return devtool.Generate(append([]string{m.kind}, c.Args...))
 }
 
 // makeComponentCommand is laravel make:component Card [dir]

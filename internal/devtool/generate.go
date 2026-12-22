@@ -14,13 +14,14 @@ import (
 	"unicode"
 )
 
-// Generate writes a new page or component and prints what it wrote:
+// Generate writes a new page, layout or component and prints what it wrote:
 //
+//	live new layout AdminLayout [dir]                admin_layout.go, admin_layout.html
 //	live new page Orders [dir]                       orders.go, orders.html, orders_test.go
 //	live new component Card [dir]                    card.go, card.html, card_test.go
 //	live new component Chart --island=vue [dir]      chart.vue (or react, svelte)
 //
-// It never overwrites a file. dir is the current directory for a page,
+// It never overwrites a file. dir is the current directory for a page, ./layouts for a layout,
 // ./components for a component.
 func Generate(args []string) error {
 	var kind, name, dir, island string
@@ -51,6 +52,14 @@ func Generate(args []string) error {
 			dir = "."
 		}
 		return generate(dir, name, pageFiles)
+	case "layout":
+		if island != "" {
+			return fmt.Errorf("new layout: --island is for components")
+		}
+		if dir == "" {
+			dir = "layouts"
+		}
+		return generate(dir, name, layoutScaffold)
 	case "component":
 		if dir == "" {
 			dir = "components"
@@ -64,7 +73,7 @@ func Generate(args []string) error {
 		}
 		return generate(dir, name, componentFiles)
 	}
-	return fmt.Errorf("new %s: page or component", kind)
+	return fmt.Errorf("new %s: page, component or layout", kind)
 }
 
 var goName = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
@@ -141,6 +150,26 @@ func words(s string) string {
 	w := strings.ReplaceAll(kebab(s), "-", " ")
 	return strings.ToUpper(w[:1]) + w[1:]
 }
+
+var layoutScaffold = []genFile{{".go", `package [[.Package]]
+
+import live "github.com/liveforge/laravel-go-liveview"
+
+// [[.Name]] wraps a page as <[[.Name]] title="…">…</[[.Name]]>.
+type [[.Name]] struct {
+	live.Component
+}
+`}, {".html", `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ Title }}</title>
+</head>
+<body>
+  <main>{{ Children }}</main>
+</body>
+</html>
+`}}
 
 var pageFiles = []genFile{{".go", `package [[.Package]]
 

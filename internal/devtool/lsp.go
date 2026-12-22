@@ -241,7 +241,7 @@ func (s *lsp) components() map[string]*compInfo {
 	if s.root == "" {
 		s.root = moduleOf(".")
 	}
-	if st := stamp(s.root, ".go"); st != s.stamp || s.comps == nil {
+	if st := stamp(s.root, ".go", ".html"); st != s.stamp || s.comps == nil {
 		s.stamp, s.comps, s.types, s.sent = st, index(s.root), typesIndex(s.root), sends(s.root)
 		s.kits, s.pkgs = nil, nil
 		withOptions(s.comps, s.pkgDir)
@@ -303,7 +303,7 @@ type diag struct {
 // diagnose reports what the template compiler would refuse at startup.
 func (s *lsp) diagnose(text string) []diag {
 	comps := s.componentsFor(text)
-	var out []diag
+	out := layoutDiagnostics(text, comps)
 	imported := map[string]bool{}
 	for _, im := range importsOf(text) {
 		imported[im.name] = !isIslandSpec(im.spec) && !goPackage(im.spec) // a kit's: checked when the app starts

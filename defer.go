@@ -142,7 +142,11 @@ func passDefer(t *template.Template, names map[string]bool) {
 // rewriteReads turns each read .Name or $.Name of names into fn $ x
 // "Name" (x the dot or $), which finds the value at run time.
 func rewriteReads(t *template.Template, names map[string]bool, fn string, used map[string]bool) {
-	for _, tt := range t.Templates() {
+	rewriteTemplateReads(t.Templates(), names, fn, used)
+}
+
+func rewriteTemplateReads(templates []*template.Template, names map[string]bool, fn string, used map[string]bool) {
+	for _, tt := range templates {
 		if tt.Tree == nil || tt.Tree.Root == nil {
 			continue
 		}
