@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -101,8 +102,15 @@ window.addEventListener("load", async () => {
 			mux.HandleFunc("GET /say", func(w http.ResponseWriter, r *http.Request) { said <- r.FormValue("m") })
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
+			// Not t.TempDir, which fails the test when Chrome's helpers still
+			// write there as they end.
+			profile, err := os.MkdirTemp("", "live-dialog-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(profile)
 			// Its socket stays open, so the page says when it's done.
-			cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--user-data-dir="+t.TempDir(), "--remote-debugging-port=0", srv.URL)
+			cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--user-data-dir="+profile, "--remote-debugging-port=0", srv.URL)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
