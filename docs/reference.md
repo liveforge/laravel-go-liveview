@@ -232,9 +232,16 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - A handler reports what it finds itself with
   `return live.Invalid("name", "Already taken.")`.
 - Errors are kept per handler: `{{error "name" "Save"}}` reads one form's
-  when a page has several. They stay until that form is sent again, or a
-  handler that throws the form away calls `live.ResetErrors(ctx, "Save")`
-  (with no names: every form's), as a dialog's `@close="Discard"` does.
+  when a page has several. Use distinct handlers or named error bags
+  when forms share field names.
+- Closing a dialog, resetting a form, hiding it with `hidden`, or removing
+  it from the page clears its validation feedback. Reopening starts clean.
+  This works with JavaScript and Go. Dismissing errors does not reset
+  application data. Use a reset button to restore native input defaults.
+- When reusing a mounted form for a different record, give it a record-specific
+  ID such as `id="edit-{{ ID }}"`. If the same form stays mounted and
+  visible, call `live.ResetErrors(ctx, "Save")` when starting a new edit.
+  With no names, `live.ResetErrors(ctx)` clears every bag.
 - `validate="blur"` on the form checks each field as the user leaves it
   (`validate="input"`: as they type), without calling the handler.
 - From an island, `live.call("Save", data)` resolves with

@@ -108,7 +108,62 @@
     root.lvSetups = new Map();
     root.lvPatches = new Map(); // ref -> how the address changes once its reply is applied
     root.lvWaiters = new Map(); // ref -> the resolve of a live.call
-    root.lvSubmits = new Map(); // ref -> the form a submit sent
+    root.lvSubmits = new Map(); // ref -> form, its lifetime and whether to focus
+    const validateTimers = new WeakMap();
+    const dismissals = new Set();
+    const invalidForms = new Map(); // form -> fields marked by its current failure
+    const dismiss = (id) => {
+      if (id && !stopped) dismissals.add(send({ t: "event", name: "$dismissErrors", args: { id } }));
+    };
+    function resetValidation(form) {
+      clearTimeout(validateTimers.get(form));
+      form.lvTouched = null;
+      form.lvLifetime = (form.lvLifetime || 0) + 1;
+      const id = form.lvFailure;
+      form.lvFailure = null;
+      invalidForms.delete(form);
+      for (const el of form.elements) {
+        if (!el.hasAttribute("data-lv-invalid") && !el.hasAttribute("data-lv-edited")) continue;
+        el.removeAttribute("data-lv-invalid");
+        el.removeAttribute("data-lv-edited");
+        el.removeAttribute("aria-invalid");
+        for (const note of notes(el)) {
+          note.hidden = true;
+          note.setAttribute("data-lv-hidden", "");
+        }
+      }
+      dismiss(id);
+    }
+    // Native dialog.close(), Escape, hidden branches and page refs can
+    // dismiss a form without an event handler on the server. Observe only
+    // visibility attributes, including in teleported dialogs.
+    const closedForms = (changes) => {
+      const closed = new Set();
+      for (const { target, attributeName, oldValue } of changes) {
+        if (attributeName === "open") {
+          if (target.tagName !== "DIALOG" || oldValue === null) continue;
+        } else if (oldValue !== null) continue;
+        if (!owns(root, target)) continue;
+        if (target.tagName === "FORM") closed.add(target);
+        for (const form of target.querySelectorAll("form")) closed.add(form);
+      }
+      for (const form of closed) resetValidation(form);
+    };
+    const visibility = new MutationObserver(closedForms);
+    visibility.observe(document.body, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ["open", "hidden"] });
+    listen("reset", (ev) => {
+      if (!(ev.target instanceof HTMLFormElement)) return;
+      queueMicrotask(() => {
+        if (!ev.defaultPrevented) resetValidation(ev.target);
+      });
+    });
+    root.lvLifetimeOf = (form) => {
+      closedForms(visibility.takeRecords());
+      return form.lvLifetime || 0;
+    };
+    root.lvTrackForm = (ref, form, focus, lifetime = root.lvLifetimeOf(form)) => {
+      root.lvSubmits.set(ref, { form, focus, lifetime });
+    };
     // Records what a patch changes, for the onUpdate of the instances
     // around it; read synchronously, so the callback has nothing to do.
     root.lvObs = new MutationObserver(() => {});
@@ -168,7 +223,7 @@
             else if (el.tagName === "SELECT" && el.multiple) for (const o of el.options) o.selected = v.includes(o.value);
             else el.value = v[0];
           }
-          if (form.getAttribute("validate")) send({ t: "event", c: f.c, name: "$validate", args: { handler: f.handler, fields: Object.keys(f.data), data: formArgs(form) } });
+          if (form.getAttribute("validate")) root.lvTrackForm(send({ t: "event", c: f.c, name: "$validate", args: { handler: f.handler, fields: Object.keys(f.data), data: formArgs(form) } }), form, false);
         });
       }
     };
@@ -209,26 +264,63 @@
         dropped = false;
         queue.splice(0).forEach((m) => conn(m));
       }
+      const dismissed = dismissals.delete(msg.ref);
+      const submitted = root.lvSubmits.get(msg.ref);
+      root.lvSubmits.delete(msg.ref);
       const how = root.lvPatches.get(msg.ref);
       root.lvPatches.delete(msg.ref);
       // A reply made from trees this page doesn't hold: one before it went
       // missing. Ask for every tree again.
       if (msg.base && msg.base !== root.lvV) {
+        if (submitted && submitted.lifetime !== (submitted.form.lvLifetime || 0)) dismiss(msg.failureID);
         settle(root, msg.ref);
         send({ t: "resync" });
         return;
       }
       root.lvObs.takeRecords(); // the scripts' own changes: not a patch
-      // A failed render is not retried: that would loop.
-      const ok = apply(root, msg, msg.held);
+      // Clearing validation changes feedback only. Keep drafts in the
+      // dismissed form and in any sibling forms in the same patch.
+      root.lvKeepValues = dismissed || !!msg.errors;
+      let ok;
+      try {
+        ok = apply(root, msg, msg.held);
+      } finally {
+        root.lvKeepValues = false;
+      }
       if (msg.v) root.lvV = msg.v;
       if (!ok && msg.t !== "render") send({ t: "resync" });
       if (msg.url && how) addressed(msg.url, how);
+      // A morph may replace another form's invalid markers. Restore
+      // only errors still held on the server, respecting local edits.
+      if (msg.trees || msg.activeFailures || dismissed || msg.valid) {
+        const active = new Set(msg.activeFailures || []);
+        for (const [form, fields] of invalidForms) {
+          if (!active.has(form.lvFailure) || !owns(root, form)) {
+            if (active.has(form.lvFailure)) dismiss(form.lvFailure);
+            invalidForms.delete(form);
+            form.lvFailure = null;
+            markInvalid(form, {});
+          } else {
+            for (const el of form.elements) {
+              if (!fields.has(fieldKey(el.name)) || el.hasAttribute("data-lv-edited")) continue;
+              el.setAttribute("aria-invalid", "true");
+              el.setAttribute("data-lv-invalid", "");
+            }
+          }
+        }
+      }
       edited(root);
-      if (msg.errors || msg.valid) markInvalid(root, msg.errors || {});
-      const submitted = root.lvSubmits.get(msg.ref);
-      root.lvSubmits.delete(msg.ref);
-      if (submitted && msg.errors && Object.keys(msg.errors).length) focusInvalid(submitted);
+      if (submitted) {
+        const { form, lifetime, focus } = submitted;
+        if (lifetime !== (form.lvLifetime || 0) || !owns(root, form) || form.closest("[hidden],dialog:not([open])")) {
+          dismiss(msg.failureID);
+        } else if (msg.errors || msg.valid) {
+          form.lvFailure = msg.failureID;
+          if (msg.failureID) invalidForms.set(form, new Set(Object.keys(msg.errors).map(fieldKey)));
+          markInvalid(form, msg.errors || {});
+          if (focus && msg.errors && Object.keys(msg.errors).length) focusInvalid(form);
+        }
+      } else if (msg.errors || msg.valid) markInvalid(root, msg.errors || {});
       const waiter = root.lvWaiters.get(msg.ref);
       if (waiter) {
         root.lvWaiters.delete(msg.ref);
@@ -270,6 +362,8 @@
       }
       // Replies in flight are lost: clear their busy state.
       for (const r of [...root.lvBusy.keys()]) settle(root, r);
+      root.lvSubmits.clear();
+      dismissals.clear();
       joined = false;
       early = [];
     };
@@ -380,6 +474,7 @@
     const wsSend = (msg) => ws.send(JSON.stringify(msg));
 
     root.lvStop = () => {
+      visibility.disconnect();
       stopped = true;
       for (const inst of root.lvIslands.values()) {
         try { if (inst && inst.destroy) inst.destroy(); } catch (e) { console.error("live:", e); }
@@ -479,7 +574,6 @@
 
     // validate="blur" (or "input") on a form with @submit checks the fields
     // the user has been through, with the handler's rules, as they go.
-    const validateTimers = new WeakMap();
     const validate = (ev, on) => {
       const form = ev.target.form;
       if (!form || !owns(root, form) || !ev.target.name) return;
@@ -487,9 +581,12 @@
       const handler = form.getAttribute("lv-submit");
       if (!handler || (mode !== on && !(mode === "input" && on === "blur"))) return;
       (form.lvTouched = form.lvTouched || new Set()).add(ev.target.name);
-      const go = () => send({ t: "event", c: scope(root, form), name: "$validate", args: { handler, fields: [...form.lvTouched], data: formArgs(form) } });
-      if (on === "blur") return go();
+      const go = () => {
+        if (!form.lvTouched || !owns(root, form) || form.closest("[hidden],dialog:not([open])")) return;
+        root.lvTrackForm(send({ t: "event", c: scope(root, form), name: "$validate", args: { handler, fields: [...form.lvTouched], data: formArgs(form) } }), form, false);
+      };
       clearTimeout(validateTimers.get(form));
+      if (on === "blur") return go();
       validateTimers.set(form, setTimeout(go, 300));
     };
     listen("focusout", (ev) => validate(ev, "blur"));
@@ -510,7 +607,10 @@
     // a submit sent it, go to its fields.
     root.lvSent = (el, ref, name, submit) => {
       busy.set(ref, el);
-      if (submit) root.lvSubmits.set(ref, el);
+      if (submit) {
+        clearTimeout(validateTimers.get(el));
+        root.lvTrackForm(ref, el, true);
+      }
       el.lvEvents = (el.lvEvents || new Map()).set(ref, name);
       el.setAttribute("aria-busy", "true");
       el.setAttribute("data-loading", "");
@@ -765,7 +865,10 @@
   const fieldKey = (n) => n.replace(/\[([^\]]*)\]/g, ".$1").replace(/^\./, "");
   function markInvalid(root, errors) {
     const failing = new Set(Object.keys(errors).map(fieldKey));
-    for (const el of all(root, "[data-lv-edited]")) {
+    const fields = (sel) => root instanceof HTMLFormElement
+      ? [...root.elements].filter((el) => el.matches(sel))
+      : all(root, sel);
+    for (const el of fields("[data-lv-edited]")) {
       if (!failing.has(fieldKey(el.name))) continue;
       el.removeAttribute("data-lv-edited");
       for (const note of notes(el)) if (note.hasAttribute("data-lv-hidden")) {
@@ -773,14 +876,14 @@
         note.removeAttribute("data-lv-hidden");
       }
     }
-    for (const el of all(root, "[data-lv-invalid]")) {
+    for (const el of fields("[data-lv-invalid]")) {
       if (!failing.has(fieldKey(el.name))) {
         el.removeAttribute("aria-invalid");
         el.removeAttribute("data-lv-invalid");
       }
     }
     for (const name of failing) {
-      for (const el of all(root, "[name]")) {
+      for (const el of fields("[name]")) {
         if (fieldKey(el.name) !== name) continue;
         el.setAttribute("aria-invalid", "true");
         el.setAttribute("data-lv-invalid", "");
@@ -2264,6 +2367,7 @@
   });
 
   async function postForm(root, form, u, submitter) {
+    const lifetime = root ? root.lvLifetimeOf(form) : 0;
     form.lvPosting = true;
     form.setAttribute("aria-busy", "true");
     form.setAttribute("data-loading", "");
@@ -2330,7 +2434,7 @@
         return go(to.href, { visit: true, receipt, replace: same, keepScroll: same });
       }
       const msg = { t: "event", c: scope(root, form), name: "$action", args: { receipt, body, bag: form.getAttribute("name") || "" } };
-      root.lvSubmits.set(root.lvSend(msg), form);
+      root.lvTrackForm(root.lvSend(msg), form, true, lifetime);
     } catch (e) {
       toast("live: the form failed: " + e.message, "error");
     } finally {

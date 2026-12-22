@@ -90,6 +90,9 @@ func (s *Session) actionDone(ctx context.Context, target any, args map[string]an
 		}
 		res.Errors = fields
 		s.setErrors(bag, fields)
+		if f := s.errs[bag]; f != nil {
+			f.routeForm = rc.Form
+		}
 		if err := run(info.fail); err != nil {
 			return nil, err
 		}
