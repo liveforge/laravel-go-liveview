@@ -1037,13 +1037,12 @@ func convertValue(t reflect.Type, raw any) (reflect.Value, error) {
 		}
 	}
 	if t.Kind() == reflect.String && raw != nil {
-		if _, isStr := raw.(string); !isStr {
-			if _, scalar := raw.(float64); scalar {
-				return reflect.ValueOf(fmt.Sprint(raw)).Convert(t), nil
-			}
-			if _, scalar := raw.(bool); scalar {
-				return reflect.ValueOf(fmt.Sprint(raw)).Convert(t), nil
-			}
+		// A number or a bool is its text, as {{ }} writes it.
+		switch reflect.TypeOf(raw).Kind() {
+		case reflect.Bool, reflect.Float32, reflect.Float64,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return reflect.ValueOf(fmt.Sprint(raw)).Convert(t), nil
 		}
 	}
 	b, err := json.Marshal(raw)
