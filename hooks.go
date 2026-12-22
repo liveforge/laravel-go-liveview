@@ -86,6 +86,9 @@ func (h hookSpec) form(name string) string {
 // checkHooks reports a hook of pt, a pointer to a page or component
 // struct, that fits none of its forms.
 func checkHooks(pt reflect.Type, page bool) error {
+	if err := dependencies(pt).err; err != nil {
+		return err
+	}
 	kind := "component"
 	if page {
 		kind = "page"

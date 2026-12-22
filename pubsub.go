@@ -231,6 +231,7 @@ func (s *Session) runInbox(ctx context.Context) {
 func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.finishFields()
 	s.injectAll(ctx)
 	s.js, s.emits = nil, nil
 	ctx = context.WithValue(ctx, sessionKey{}, s)

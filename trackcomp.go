@@ -216,7 +216,7 @@ func (cx *trackCtx) checkComponent(tag string) string {
 		if f.Anonymous && f.Type == componentT {
 			continue
 		}
-		if !f.IsExported() || f.Tag.Get("live") == "-" {
+		if !f.IsExported() || injectedField(f) || f.Tag.Get("live") == "-" {
 			return "has the field " + f.Name + ", which isn't a prop"
 		}
 	}
@@ -369,7 +369,7 @@ func (cx *trackCtx) holdFields(tag string) (fields [][]int, why string) {
 			}
 			return nil, "calls its method " + name
 		}
-		if f.Tag.Get("live") == "-" {
+		if injectedField(f) || f.Tag.Get("live") == "-" {
 			return nil, "reads " + name + ", which isn't its state"
 		}
 		if f.Type.Implements(reflect.TypeFor[streamer]()) || reflect.PointerTo(f.Type).Implements(reflect.TypeFor[streamer]()) {
