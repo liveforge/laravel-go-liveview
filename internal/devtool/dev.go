@@ -13,6 +13,14 @@ import (
 	"time"
 )
 
+// A previous live register is not a reason to write into source
+// directories during development. Vuka needs its own Go overlay.
+func (o *overlay) prepareDev() error {
+	o.inTree = usesVuka(o.root)
+	_, err := o.refresh()
+	return err
+}
+
 // dev runs the app for development. In a go.laravel.com app with the
 // laravel CLI installed it runs laravel dev with the overlay in GOFLAGS,
 // so every go command laravel dev starts sees the registrations, and keeps
@@ -21,7 +29,7 @@ import (
 // never accumulated), runs it, and rebuilds and restarts on save, with
 // npm run dev beside it unless a Vite dev server already answers.
 func dev(o *overlay, args []string) error {
-	if _, err := o.refresh(); err != nil {
+	if err := o.prepareDev(); err != nil {
 		return err
 	}
 	ensureNPM(o.root, os.Stderr) // the npm package at the Go module's version

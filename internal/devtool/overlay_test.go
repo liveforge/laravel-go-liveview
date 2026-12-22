@@ -274,3 +274,66 @@ func TestRegisterInTree(t *testing.T) {
 		t.Fatalf("imports: %s %v", imp, err)
 	}
 }
+
+// Starting dev after live register migrates both the page and the main
+// imports file. Subsequent watcher refreshes must stay in overlay mode.
+func TestDevPrefersOverlay(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"go.mod":  "module example.com/app\n\ngo 1.27\n",
+		"main.go": "package main\nimport _ \"github.com/liveforge/laravel-go-liveview\"\nfunc main() {}\n",
+		"handlers/pages/admin/academiclevels/page.go":              "package academiclevels\nimport live \"github.com/liveforge/laravel-go-liveview\"\ntype AcademicLevels struct{ live.LiveComponent }\n",
+		"handlers/pages/admin/academiclevels/academic_levels.html": "<main>Levels</main>",
+		"custom/zz_live_register.go":                               "package custom\n",
+		"other/go.mod":                                             "module example.com/other\n",
+		"other/zz_live_register.go":                                generatedHeader + "\npackage other\n",
+	})
+	o := newOverlay(root)
+	o.inTree = true
+	if _, err := o.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	o = newOverlay(root)
+	if !o.inTree {
+		t.Fatal("missing generated registrations before dev")
+	}
+	if err := o.prepareDev(); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := o.refresh(); err != nil || changed {
+		t.Fatalf("watcher refresh: changed=%v err=%v", changed, err)
+	}
+	for _, name := range []string{importsFile, "handlers/pages/admin/academiclevels/zz_live_register.go"} {
+		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s still on disk: %v", name, err)
+		}
+	}
+	for _, name := range []string{"custom/zz_live_register.go", "other/zz_live_register.go"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := exec.Command("go", "list", "-find", "-f", "{{.GoFiles}}", ".", "./handlers/pages/admin/academiclevels")
+	c.Dir = root
+	c.Env = withOverlay(append(os.Environ(), "GOWORK=off"), o.file())
+	out, err := c.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), importsFile) || !strings.Contains(string(out), "zz_live_register.go") {
+		t.Fatalf("go list with dev GOFLAGS: %v %s", err, out)
+	}
+}
+
+func TestDevKeepsRegistrationsIfOverlayWriteFails(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{"go.mod": "module example.com/app\n", "zz_live_register.go": generatedHeader + "\npackage main\n"})
+	o := newOverlay(root)
+	o.dir = t.TempDir()
+	if err := os.Mkdir(o.file(), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.prepareDev(); err == nil {
+		t.Fatal("expected an overlay write failure")
+	}
+	if !ours(filepath.Join(root, "zz_live_register.go")) {
+		t.Fatal("removed the registration before writing the overlay")
+	}
+}
