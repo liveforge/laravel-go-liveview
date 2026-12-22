@@ -82,3 +82,55 @@ window.addEventListener("load", () => {
 		t.Fatalf("Chrome: %v, posts %d, gets %d\n%s", err, posts.Load(), gets.Load(), out)
 	}
 }
+
+// A socket that never opens must not hold up either submission.
+func TestComponentPostInBrowser(t *testing.T) {
+	chrome := chromePath()
+	if chrome == "" {
+		t.Skip("no Chrome or Chromium")
+	}
+	const script = `<script inline>
+ window.WebSocket = class { close() {} };
+ window.addEventListener("load", () => {
+ const form=document.querySelector("form"), field=form.elements.name;
+ field.value="draft";
+ let sent=false;
+ const obs=new MutationObserver(()=>{
+ if(form.hasAttribute("aria-busy")) return;
+ if(!sent && field.getAttribute("aria-invalid")==="true" && field.value==="draft" && document.activeElement===field){
+ sent=true;
+ field.value="good";
+ form.requestSubmit();
+ }else if(sent && document.querySelector("b").textContent==="good" && !field.hasAttribute("aria-invalid")){
+ obs.disconnect();
+ document.body.setAttribute("data-test","passed");
+ }
+ });
+ obs.observe(document.body,{attributes:true,subtree:true,childList:true,characterData:true});
+ form.requestSubmit();
+ form.requestSubmit();
+ });
+ </script>`
+	e, err := engineWith(t, map[string]string{"postpage.html": postTemplate + script})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.Transport = "websocket"
+	var posts atomic.Int32
+	mux := http.NewServeMux()
+	mux.Handle("/_live/", e.Runtime())
+	mux.Handle("GET /{$}", e.Page(Proto(&postPage{})))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			posts.Add(1)
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--user-data-dir="+t.TempDir(), "--virtual-time-budget=5000", "--dump-dom", srv.URL).CombinedOutput()
+	if err != nil || posts.Load() != 2 || !strings.Contains(string(out), `data-test="passed"`) {
+		t.Fatalf("Chrome: %v posts %d\n%s", err, posts.Load(), out)
+	}
+}

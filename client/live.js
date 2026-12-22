@@ -176,6 +176,7 @@
     // What the event stream brings before the join's reply is read (a
     // Connected's patch can outrun it): applied right after it.
     let early = [];
+    const pendingPosts = new Set();
     const receive = (root.lvReceive = (msg) => {
       if (stopped) return;
       if (msg.t === "reload") {
@@ -195,7 +196,7 @@
         return location.reload();
       }
       // The join's reply is every tree, as the server now has it.
-      if (!joined) {
+      if (!joined && !pendingPosts.has(msg.ref)) {
         if (msg.t !== "render") {
           if (msg.t === "ok" && !msg.ref) early.push(msg);
           return;
@@ -211,9 +212,16 @@
       }
       const how = root.lvPatches.get(msg.ref);
       root.lvPatches.delete(msg.ref);
-      // A reply made from trees this page doesn't hold: one before it went
-      // missing. Ask for every tree again.
+      // An intervening join or resync may already include this save.
+      // Keep its feedback and commands without rolling back newer trees.
+      if (msg.v && msg.v <= root.lvV && pendingPosts.has(msg.ref)) {
+        msg = { ...msg, trees: null, v: 0, base: 0 };
+      } else if (msg.t === "render" && msg.v && msg.v < root.lvV) {
+        send({ t: "resync" });
+        return;
+      }
       if (msg.base && msg.base !== root.lvV) {
+        root.lvSubmits.delete(msg.ref);
         settle(root, msg.ref);
         send({ t: "resync" });
         return;
@@ -225,8 +233,8 @@
       if (!ok && msg.t !== "render") send({ t: "resync" });
       if (msg.url && how) addressed(msg.url, how);
       edited(root);
-      if (msg.errors || msg.valid) markInvalid(root, msg.errors || {});
       const submitted = root.lvSubmits.get(msg.ref);
+      if (msg.errors || msg.valid) markInvalid(pendingPosts.has(msg.ref) && submitted ? submitted : root, msg.errors || {});
       root.lvSubmits.delete(msg.ref);
       if (submitted && msg.errors && Object.keys(msg.errors).length) focusInvalid(submitted);
       const waiter = root.lvWaiters.get(msg.ref);
@@ -269,7 +277,7 @@
         setupCalls(root, "disconnect");
       }
       // Replies in flight are lost: clear their busy state.
-      for (const r of [...root.lvBusy.keys()]) settle(root, r);
+      for (const r of [...root.lvBusy.keys()]) if (!pendingPosts.has(r)) settle(root, r);
       joined = false;
       early = [];
     };
@@ -517,6 +525,42 @@
       el.classList.add("lv-busy");
       loading(root);
     };
+    // POST directly, even while the socket is reconnecting. The rendered
+    // action is single-use. Never enqueue a second event or retry a write
+    // with a fresh action after an uncertain network failure.
+    const submitHTTP = async (form, name, ev) => {
+      if (form.lvPosting) return;
+      const action = new URL(form.getAttribute("action"), location.href);
+      const body = new FormData(form, ev && ev.submitter || undefined);
+      if (action.origin !== location.origin) return;
+      const id = ++ref;
+      form.lvPosting = true;
+      pendingPosts.add(id);
+      root.lvSent(form, id, name, true);
+      try {
+        const res = await fetch(action, {
+          method: "POST", credentials: "same-origin", redirect: "error",
+          headers: csrfHeaders({ Accept: "application/json", "X-Live-Version": String(root.lvV) }),
+          body,
+        });
+        if (!res.ok) {
+          if (!stopped) failed(root, { status: res.status, error: res.status === 413 ?
+            "The form is too large." : "Could not submit this form. Reload the page and check your changes." });
+          return;
+        }
+        const [msg] = await res.json();
+        if (!msg.errors && !msg.error) form.lvPosting = false;
+        receive({ ...msg, ref: id });
+      } catch (err) {
+        if (!stopped) failed(root, { error: "Save could not be confirmed. Check your changes before submitting again." });
+      } finally {
+        form.lvPosting = false;
+        pendingPosts.delete(id);
+        root.lvSubmits.delete(id);
+        settle(root, id);
+      }
+    };
+
     // lvFire runs el's lv-<type> event for ev: its modifiers, client
     // commands and handler. Window, document, outside-click and viewport
     // events come here too.
@@ -539,6 +583,7 @@
         const name = el.getAttribute("lv-" + type);
         if (!name) return;
         if (name.startsWith("$s:") || name.startsWith("$h:")) return scriptHandler(root, el, type, name, ev);
+        if (type === "submit" && el.hasAttribute("data-lv-http")) return submitHTTP(el, name, ev);
         const pos = el.getAttribute("lv-" + type + "-args");
         const args = pos !== null ? { $args: JSON.parse(pos) } : eventArgs(el, type);
         const msg = { t: "event", c: scope(root, el), name, args };
@@ -876,7 +921,7 @@
     let ok = true;
     if (msg.trees) {
       try {
-        ok = applyTrees(root, msg.t === "render", msg.trees, held);
+        ok = applyTrees(root, msg.t === "render" || (!msg.base && !!msg.v), msg.trees, held);
       } catch (e) {
         console.error("live:", e);
         ok = false;
@@ -2891,7 +2936,7 @@
       return;
     }
     const focused = from === document.activeElement;
-    if ((from.tagName === "INPUT" || from.tagName === "TEXTAREA" || from.tagName === "SELECT") && !focused && !root.lvKeepValues) {
+    if ((from.tagName === "INPUT" || from.tagName === "TEXTAREA" || from.tagName === "SELECT") && !focused && !root.lvKeepValues && !from.form?.lvPosting) {
       if (from.type === "checkbox" || from.type === "radio") from.checked = to.hasAttribute("checked");
       else from.value = to.getAttribute("value") ?? to.value ?? "";
     }

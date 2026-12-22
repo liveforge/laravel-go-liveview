@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -230,3 +232,50 @@ func jsonOf(v any) (string, error) {
 }
 
 func decode(r io.Reader, v any) error { return json.NewDecoder(r).Decode(v) }
+
+func TestComponentPostThroughPageMiddleware(t *testing.T) {
+	deny.Store(false)
+	defer deny.Store(false)
+	fs := fstest.MapFS{"desk.html": {Data: []byte(`<form method="post" @submit="Add"></form><p>{{.Qty}}|{{.Gate}}|{{.Param}}|{{.Clock}}</p>`)}}
+	srv := deskAppOf(t, livelaravel.New(livelaravel.Config{Templates: fs, Transport: "websocket"}))
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	res, err := client.Get(srv.URL + "/desks/7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	extract := func(pattern string) string {
+		m := regexp.MustCompile(pattern).FindSubmatch(body)
+		if m == nil {
+			t.Fatalf("missing %s in %s", pattern, body)
+		}
+		return string(m[1])
+	}
+	action := extract(`action="([^"]+)"`)
+	fields := url.Values{"_token": {extract(`name="_token" value="([^"]+)"`)}, "_lv_token": {extract(`name="_lv_token" value="([^"]+)"`)}}
+	post := func() string {
+		req, _ := http.NewRequest("POST", srv.URL+action, strings.NewReader(fields.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 {
+			t.Fatalf("%d: %s", res.StatusCode, data)
+		}
+		return string(data)
+	}
+	deny.Store(true)
+	if reply := post(); !strings.Contains(reply, "/login") {
+		t.Fatal(reply)
+	}
+	deny.Store(false)
+	if reply := post(); !strings.Contains(reply, "passed") || !strings.Contains(reply, "tick") {
+		t.Fatal(reply)
+	}
+}

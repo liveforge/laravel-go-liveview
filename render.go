@@ -15,9 +15,10 @@ import (
 // Template funcs reach it through $, the template's root data: the page,
 // or a component instance, each registered here while the render runs.
 type renderPass struct {
-	ctx  context.Context
-	s    *Session // nil outside a session: live components start fresh
-	dots []any    // the callers' dots while their slots render
+	posts map[postSite]postBinding
+	ctx   context.Context
+	s     *Session // nil outside a session: live components start fresh
+	dots  []any    // the callers' dots while their slots render
 	// slotLive is, per slot being rendered, whether it lands in a live
 	// component, where its events need the caller's scope.
 	slotLive []bool
@@ -164,6 +165,7 @@ func (s *templateSet) funcs() template.FuncMap {
 			}
 			return f.cid, nil
 		},
+		"liveHTTPForm": liveHTTPForm,
 		"liveScopeAttr": func(root any) (template.HTMLAttr, error) {
 			f, err := frameOf(root)
 			if err != nil {

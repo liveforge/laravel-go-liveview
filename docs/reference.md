@@ -240,6 +240,45 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - From an island, `live.call("Save", data)` resolves with
   `{ok, errors, error}`.
 
+### Submit a component form over HTTP
+
+Add `method="post"` to a form with a named Go handler and no application
+action. The form can save while the WebSocket reconnects. Other events and
+server pushes keep using the page's transport.
+
+```html
+<form @submit="Save" method="post" novalidate>
+  <input name="name" aria-describedby="name-error">
+  <span id="name-error" role="alert">{{error "name" "Save"}}</span>
+  <button type="submit">Save</button>
+</form>
+```
+
+Keep the same typed `Save(ctx context.Context, in LevelForm) error` method.
+The rendered action identifies the form and component. LiveView runs the
+page middleware, event guards and validation, then applies the HTTP reply
+directly. No extra route or completion event is needed. Plain
+`@submit="Save"` keeps using the page's transport. Forms with application
+actions follow the route flow below.
+
+Each submission consumes its rendered action. A retry of the most recent
+action returns its previous result. Older actions expire. After a connection
+error, check whether the change was saved before submitting again. LiveView
+does not automatically replay an uncertain save. For editors in lists, key
+the live component by record so removing a record retires its form.
+
+With JavaScript disabled, an initially visible form posts normally. Success
+redirects to the page or the handler's navigation target. Validation returns
+a page with errors and escaped old input. Passwords, hidden fields and files
+are never repopulated from the submission. A missing session requires a
+reload. Provide a separate accessible entry point for a JavaScript-only dialog.
+
+For file inputs, add `enctype="multipart/form-data"` and read
+`live.FormFiles(ctx, "photo")` during the handler. Copy files you need to
+keep before the handler returns. The default file limit is 10 MiB. The
+whole request is bounded by the file limit plus `Config.MaxMessage`.
+Existing `bind:file` uploads also work.
+
 ### Forms that post to a route
 
 A form can be the form a Laravel app already writes: an `action`, the

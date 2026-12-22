@@ -123,7 +123,8 @@ type Config struct {
 	MaxMessage int64
 
 	// MaxUpload is the browser's per-file limit in bytes for multipart
-	// route forms. Zero leaves the limit to the route. Always enforce
+	// route forms and the server limit for component POST uploads. The
+	// latter defaults to 10 MiB. Zero leaves route limits to the route. Enforce
 	// upload limits on the server too.
 	MaxUpload int64
 
@@ -380,7 +381,8 @@ type Engine struct {
 	// templates read as their values; under deferMu.
 	stateNames map[string]bool
 
-	pending sync.Map // session id -> *pendingSession
+	handoff sync.RWMutex // holds pending/socket transfers together for form requests
+	pending sync.Map     // session id -> *pendingSession
 
 	// live counts the sessions held, pending or on a websocket
 	// (MaxSessions); evictMu runs one eviction at a time, full says the
@@ -724,6 +726,7 @@ func (e *Engine) renderPage(ctx context.Context, s *Session, page any) (string, 
 				return "", err
 			}
 		}
+		s.posts = r.posts
 		s.drop("", r.seen)
 	}
 	return html, nil
@@ -1019,6 +1022,8 @@ func titleOf(page any) string {
 // take hands a rendered page's session to the socket of r, once, when r
 // comes from the page's owner.
 func (e *Engine) take(id string, r *http.Request) *Session {
+	e.handoff.Lock()
+	defer e.handoff.Unlock()
 	v, ok := e.pending.Load(id)
 	if !ok {
 		return nil
