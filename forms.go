@@ -123,12 +123,12 @@ func (e *Engine) fieldErrors(err error) map[string][]string {
 // setErrors records a form's errors, by its handler; s.mu is held.
 func (s *Session) setErrors(handler string, fields map[string][]string) {
 	if s.errs == nil {
-		s.errs = map[string]FormErrors{}
+		s.errs = map[string]*formFailure{}
 	}
 	if len(fields) == 0 {
 		delete(s.errs, handler)
 	} else {
-		s.errs[handler] = fields
+		s.errs[handler] = &formFailure{id: newID(), fields: fields}
 	}
 	s.lastForm = handler
 }
@@ -149,10 +149,13 @@ func (s *Session) form(bag ...string) FormErrors {
 		return nil
 	}
 	if len(bag) > 0 && bag[0] != "" {
-		return s.errs[bag[0]]
+		if f := s.errs[bag[0]]; f != nil {
+			return f.fields
+		}
+		return nil
 	}
-	if e := s.errs[s.lastForm]; len(e) > 0 {
-		return e
+	if e := s.errs[s.lastForm]; e != nil {
+		return e.fields
 	}
 	names := make([]string, 0, len(s.errs))
 	for n := range s.errs {
@@ -161,7 +164,7 @@ func (s *Session) form(bag ...string) FormErrors {
 	sort.Strings(names)
 	out := FormErrors{}
 	for _, n := range names {
-		for k, v := range s.errs[n] {
+		for k, v := range s.errs[n].fields {
 			if _, ok := out[k]; !ok {
 				out[k] = v
 			}
@@ -178,9 +181,9 @@ func Errors(ctx context.Context, bag ...string) FormErrors {
 }
 
 // ResetErrors drops the form errors ctx's session shows: of the forms
-// whose handlers bags names, else of every form. A handler that throws
-// away what was typed (a dialog's @close="Discard") calls it so the next
-// render shows the form clean.
+// whose handlers the bags name, else of every form. Use it to start a
+// new edit when the form stays mounted with the same identity. Removing it or
+// closing its dialog clears its feedback automatically.
 //
 //	func (p *Orders) Discard(ctx context.Context) error {
 //		p.Form = p.Saved

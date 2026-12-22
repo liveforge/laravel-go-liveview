@@ -91,7 +91,7 @@ type Session struct {
 	lastReply []serverMsg // and its reply, sent again for a retry
 
 	// Forms (forms.go): failing fields by handler, and the last one sent.
-	errs     map[string]FormErrors
+	errs     map[string]*formFailure
 	lastForm string
 
 	// Server push (pubsub.go): messages waiting for their listeners.
@@ -186,7 +186,11 @@ type Patch struct {
 	// Errors are a form's failing fields after this event; Valid says
 	// the form that had errors passed.
 	Errors map[string][]string `json:"errors,omitempty"`
-	Valid  bool                `json:"valid,omitempty"`
+	// FailureID identifies this submission. ActiveFailures keeps the
+	// browser's field markers in sync after sibling patches and resets.
+	FailureID      string   `json:"failureID,omitempty"`
+	ActiveFailures []string `json:"activeFailures,omitempty"`
+	Valid          bool     `json:"valid,omitempty"`
 	// Pending, on a join's reply, says the page's Connected runs: its
 	// patch follows outside the reply.
 	Pending bool `json:"pending,omitempty"`
@@ -370,6 +374,9 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			err = s.browserRefs(args, false)
 		case uploadEvent:
 			err = s.applyUpload(ctx, target)
+		case dismissErrorsEvent:
+			id, _ := args["id"].(string)
+			s.dismissErrors(id)
 		case ValidateEvent:
 			shown, err = s.validateField(ctx, target, args)
 			valid = err == nil && len(shown) == 0
@@ -459,7 +466,13 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 	if err != nil {
 		return s.fail(ctx, err, s.js)
 	}
-	return s.stamp(Patch{Trees: trees, JS: s.js, Listen: s.upgrade(), Errors: shown, Valid: valid, Refs: s.takeRefsOut()})
+	var failureID string
+	if len(shown) > 0 {
+		if f := s.errs[s.lastForm]; f != nil {
+			failureID = f.id
+		}
+	}
+	return s.stamp(Patch{Trees: trees, JS: s.js, Listen: s.upgrade(), FailureID: failureID, Errors: shown, Valid: valid, Refs: s.takeRefsOut()})
 }
 
 // upgrade moves a page on the HTTP transport that started listening to
@@ -474,6 +487,7 @@ func (s *Session) upgrade() bool {
 
 // stamp versions a patch of changes; s.mu is held.
 func (s *Session) stamp(p Patch) Patch {
+	p.ActiveFailures = s.activeFailures()
 	s.first = ""
 	s.failMu.Lock()
 	if s.caught != "" && p.Page == "" {
@@ -570,26 +584,35 @@ func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]
 		path, entry = "", nil
 	}
 	ctx = s.renderContext(ctx)
+	// A held fragment is not evidence that a form was removed.
+	checkForms := s.checkFormsIn(path)
+	draw := func() (string, error) {
+		if entry != nil {
+			return s.renderComponent(ctx, path, entry)
+		}
+		return s.e.renderPage(ctx, s, s.page)
+	}
 	render := func(track bool) (map[string]*tframe, []string, error) {
 		clear(s.sh.pending)
 		s.track = track
 		defer func() { s.track = false }()
-		if entry != nil {
-			out, err := s.renderComponent(ctx, path, entry)
-			if err != nil {
-				return nil, nil, err
-			}
-			insts, order := componentTrees(out)
-			return insts, order, nil
+		out, err := draw()
+		if err == nil && checkForms && s.reconcileForms(path, out) {
+			// A different record may now occupy the same place in the page.
+			clear(s.sh.pending)
+			out, err = draw()
 		}
-		out, err := s.e.renderPage(ctx, s, s.page)
 		if err != nil {
 			return nil, nil, err
+		}
+		if entry != nil {
+			insts, order := componentTrees(out)
+			return insts, order, nil
 		}
 		insts, order := pageTrees(out)
 		return insts, order, nil
 	}
-	track := !s.e.cfg.NoTracking
+	track := !s.e.cfg.NoTracking && !checkForms
 	clear(s.streams)
 	snap := s.sh.snapshot()
 	insts, order, err := render(track)
@@ -708,7 +731,11 @@ func (s *Session) RenderContext(ctx context.Context) Patch {
 	}
 	clear(s.streams)
 	defer s.finishFields()
-	out, err := s.e.renderPage(context.WithValue(s.renderContext(ctx), sessionKey{}, s), s, s.page)
+	ctx = context.WithValue(s.renderContext(ctx), sessionKey{}, s)
+	out, err := s.e.renderPage(ctx, s, s.page)
+	if err == nil && s.reconcileForms("", out) {
+		out, err = s.e.renderPage(ctx, s, s.page)
+	}
 	if err != nil {
 		return s.fail(ctx, err, nil)
 	}
@@ -716,7 +743,7 @@ func (s *Session) RenderContext(ctx context.Context) Patch {
 	trees := s.sh.entries(insts, order)
 	s.streamsSent()
 	s.v++
-	return Patch{Trees: trees, V: s.v}
+	return Patch{Trees: trees, V: s.v, ActiveFailures: s.activeFailures()}
 }
 
 var (
