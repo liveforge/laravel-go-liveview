@@ -274,10 +274,16 @@ func kitAlias(spec string) string {
 	return parts[len(parts)-1]
 }
 
-// componentsFor are the app's components and those text imports from
+// componentsFor are the components text can use (importedComponents), each
+// with the props the component at its template's root takes too.
+func (s *lsp) componentsFor(text string) map[string]*compInfo {
+	return s.withPassed(s.importedComponents(text), text)
+}
+
+// importedComponents are the app's components and those text imports from
 // kits. A tag the template imports from a kit is the kit's, as the
 // compiler takes it, even when the app has a component of that name.
-func (s *lsp) componentsFor(text string) map[string]*compInfo {
+func (s *lsp) importedComponents(text string) map[string]*compInfo {
 	comps := s.components()
 	kits := s.kitComponents(text)
 	// A name imported from a Go package is that package's, read or not:

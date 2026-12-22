@@ -81,6 +81,25 @@ func (c *Component) LiveAttrs(own ...any) (template.HTMLAttr, error) {
 	return a, err
 }
 
+// LiveMark renders a live component's id and own, without the caller's
+// extra attributes: for the <lv-c> around a root that is a component,
+// which takes those itself (LiveFall).
+func (c *Component) LiveMark(own ...any) (template.HTMLAttr, error) {
+	if c == nil {
+		return (*Component)(nil).LiveAttrs(own...)
+	}
+	return (&Component{cid: c.cid}).LiveAttrs(own...)
+}
+
+// LiveFall is the caller's extra attributes, handed on to the component
+// at the root of this one's template.
+func (c *Component) LiveFall() any {
+	if c == nil {
+		return []attrKV(nil)
+	}
+	return c.extra
+}
+
 // LiveClass is the caller's class attribute, with a leading space, for a
 // root element whose own class is computed with {{if}}.
 func (c *Component) LiveClass() string {

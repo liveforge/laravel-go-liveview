@@ -852,7 +852,8 @@ var _ = live.Register[Button]() // optional with the live command
   A live component, or one with a `Mount` or `Update` hook or whose
   template calls a method of its own, gets its slots drawn up front.
 - Other attributes, such as `class` or `@click`, fall through to the
-  component's root element.
+  component's root element, or on to the component at its root (see
+  [A component as the root](#a-component-as-the-root)).
 - Mistakes fail when templates load, with the file, the line and a
   did-you-mean. That covers a tag without its import, an unused import,
   unknown props and slots, and missing required props.
@@ -2725,6 +2726,41 @@ type Layout struct {
 - A layout another layout embeds is never picked on its own. The embedded
   component also still works as a tag: `<Shell title="…">…</Shell>`.
 
+### A component as the root
+
+A template's root may be another component, for a stateless component and a
+live one alike:
+
+```html
+<!-- product_form.html: ProductForm, a live.LiveComponent -->
+<Dialog :open="Open">
+  <slot:title>Add product</slot:title>
+  <form id="product" @submit="Save">…</form>
+</Dialog>
+```
+
+```html
+<ProductForm :open="open" size="lg" class="wide" @saved="Saved" />
+```
+
+- What isn't a prop of `ProductForm` falls through to `Dialog`, as in Vue:
+  `size` is a prop there, so it takes it, and over what the template
+  passes; `class` adds to the template's and to the `<dialog>`'s; the rest
+  lands on the `<dialog>`. It goes on through as many components as there
+  are, and an attribute none of them takes is an error.
+- A `live.State` prop doesn't fall through: give the outer component a
+  field for it and pass that on, as `Open` above.
+- A stateless component whose root is a live one takes no DOM event
+  (`@click`): it would be the inner one's.
+- With several roots, mark the component `attrs` to make it the one.
+- A live component, or one with a script, is drawn inside `<lv-c>`, the
+  element its updates replace. It is `display: contents`, so it draws no
+  box, and takes none of the caller's attributes. CSS sees it in between:
+  `.toolbar > .button` doesn't match a button in one. So the root can't be
+  a component that draws a `<tr>`, `<td>`, `<li>`, `<option>` or another
+  element that needs its own parent; that is an error, and the element
+  goes in the template itself.
+
 ## Component script rules
 
 - In scope in `<script setup>`: `el` (the root element), `props`,
@@ -2735,7 +2771,9 @@ type Layout struct {
   `listens(event)`: whether the caller handles an event this live
   component emits (`<Dialog @close="Reset">`), so the script sends it
   only when someone gets it. Variables belong to the instance.
-- Setup needs one root element, the one attributes fall through to.
+- Setup needs one root element, the one attributes fall through to. When
+  the root is another component, `el` is the `<lv-c>` around it, which has
+  no box: `el.firstElementChild` is the element drawn.
 - Imports at the top of setup are hoisted into the module. Without Vite,
   relative imports of `.js` files resolve beside the template and are
   served under `/_live/f/`; a package name needs an import map in the

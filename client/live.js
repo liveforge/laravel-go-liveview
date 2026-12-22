@@ -2847,12 +2847,14 @@
   Live.transition = (name, hooks) => transitions.set(name, hooks);
   // A <Suspense> fallback shows after 200ms, as the server's first paint
   // styles it (fallbackStyle in suspense.go), for one a later render brings.
+  // <lv-c> stands around a component whose template's root is another
+  // component (wrapperStyle in componentroot.go), and draws no box.
   if (!document.getElementById("lv-fallbacks")) {
     const style = document.createElement("style");
     style.id = "lv-fallbacks";
     style.nonce = NONCE;
     style.textContent =
-      "lv-fallback{display:contents}lv-fallback>*{animation:lv-fallback 0s 200ms backwards}@keyframes lv-fallback{from,to{visibility:hidden}}";
+      "lv-c{display:contents}lv-fallback{display:contents}lv-fallback>*{animation:lv-fallback 0s 200ms backwards}@keyframes lv-fallback{from,to{visibility:hidden}}";
     (document.head || document.documentElement).appendChild(style);
   }
   if (!document.getElementById("lv-transitions")) {

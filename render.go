@@ -373,6 +373,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 	for _, as := range ct.argSlots {
 		sv.Field(as.index).Set(reflect.Zero(sv.Field(as.index).Type()))
 	}
+	kv = spreadFall(ct, kv)
 	var passed []string
 	var lazy map[string]pendingSlot
 	on := map[string]string{}
@@ -426,7 +427,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			}
 		case strings.HasPrefix(k, "$extra:"):
 			name := strings.TrimPrefix(k, "$extra:")
-			comp.extra = append(comp.extra, attrKV{name, val})
+			val = comp.addExtra(name, val)
 			if ct.attrs >= 0 {
 				f := sv.Field(ct.attrs)
 				if f.IsNil() {

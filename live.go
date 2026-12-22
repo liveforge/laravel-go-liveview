@@ -925,13 +925,23 @@ func (e *Engine) document(ctx context.Context, s *Session, selection documentSel
 		Script: e.bundle().scriptTag(e.cfg.Prefix, nonce) +
 			template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"`+nonce+`></script>`),
 	}
-	// A fallback in the first paint is styled before live.js runs, which
-	// styles the later ones.
-	style := template.HTML(`<style` + nonce + `>` + fallbackStyle + `</style>`)
-	if ct == nil {
-		if strings.Contains(content, fallbackOpen) {
-			data.Script = style + data.Script
+	// A fallback or a wrapper in the first paint is styled before live.js
+	// runs, which styles the later ones.
+	style := func(html string) template.HTML {
+		css := ""
+		if strings.Contains(html, wrapperOpen) {
+			css += wrapperStyle
 		}
+		if strings.Contains(html, fallbackOpen) {
+			css += fallbackStyle
+		}
+		if css == "" {
+			return ""
+		}
+		return template.HTML(`<style` + nonce + `>` + css + `</style>`)
+	}
+	if ct == nil {
+		data.Script = style(content) + data.Script
 		var b strings.Builder
 		err := defaultLayout.Execute(&b, data)
 		return b.String(), err
@@ -977,9 +987,7 @@ func (e *Engine) document(ctx context.Context, s *Session, selection documentSel
 		// Events around the page go to the layout (client/live.js).
 		out = out[:at[1]] + ` data-lv-layout="` + cid + `"` + out[at[1]:]
 	}
-	if strings.Contains(out, fallbackOpen) {
-		data.Script = style + data.Script
-	}
+	data.Script = style(out) + data.Script
 	return withScripts(out, string(data.Script)), nil
 }
 
