@@ -113,7 +113,11 @@
     const dismissals = new Set();
     const invalidForms = new Map(); // form -> fields marked by its current failure
     const dismiss = (id) => {
-      if (id && !stopped) dismissals.add(send({ t: "event", name: "$dismissErrors", args: { id } }));
+      if (!id || stopped) return;
+      // The ref that closed it goes first: a reply drawn with the dialog
+      // still open would show it again.
+      if (root.lvPage && root.lvPage.ready) root.lvPage.flush();
+      dismissals.add(send({ t: "event", name: "$dismissErrors", args: { id } }));
     };
     function resetValidation(form) {
       clearTimeout(validateTimers.get(form));
@@ -1315,9 +1319,9 @@
     const m = /^<[\w-]+[^>]*?\sid="([^"]+)"/.exec(oh.slice(a));
     const f = frag(nh);
     const next = f.firstElementChild;
-    if (!m || !next || f.childElementCount !== 1 || next.id !== m[1].replace(/&#34;/g, '"').replace(/&amp;/g, "&")) return null;
-    if (document.querySelectorAll("#" + CSS.escape(next.id)).length !== 1) return null;
-    const el = one(root, "#" + CSS.escape(next.id));
+    if (!m || !next || f.childElementCount !== 1 || idOf(next) !== m[1].replace(/&#34;/g, '"').replace(/&amp;/g, "&")) return null;
+    if (document.querySelectorAll("#" + CSS.escape(idOf(next))).length !== 1) return null;
+    const el = one(root, "#" + CSS.escape(idOf(next)));
     if (!el || el.tagName !== next.tagName) return null;
     return [el, next];
   }
@@ -2402,10 +2406,10 @@
   // use ordinary HTML responses. A root also owns its teleport outlets.
   document.addEventListener("submit", (ev) => {
     const form = ev.target;
-    if (ev.defaultPrevented || !(form instanceof HTMLFormElement) || !form.hasAttribute("lv-form") || form.method !== "post") return;
+    if (ev.defaultPrevented || !(form instanceof HTMLFormElement) || !form.hasAttribute("lv-form") || (form.getAttribute("method") || "").toLowerCase() !== "post") return;
     const button = ev.submitter;
     if (button && (button.hasAttribute("formtarget") || button.hasAttribute("formmethod"))) return;
-    const u = new URL(button && button.hasAttribute("formaction") ? button.formAction : form.action, location.href);
+    const u = new URL(button && button.hasAttribute("formaction") ? button.formAction : form.getAttribute("action") || "", location.href);
     if (u.origin !== location.origin) return;
     ev.preventDefault();
     if (!form.lvPosting) postForm(roots.find((r) => owns(r, form)), form, u, button);
@@ -2416,7 +2420,7 @@
     form.lvPosting = true;
     form.setAttribute("aria-busy", "true");
     form.setAttribute("data-loading", "");
-    const multipart = form.enctype === "multipart/form-data";
+    const multipart = (form.getAttribute("enctype") || "").toLowerCase() === "multipart/form-data";
     try {
       const data = new FormData(form, submitter);
       if (multipart && MAX_UPLOAD > 0) {
@@ -2599,7 +2603,7 @@
     if (ev.defaultPrevented || !(f instanceof HTMLFormElement) || (f.getAttribute("method") || "get").toLowerCase() !== "get") return;
     const how = navigable(f);
     if (!how) return;
-    const u = new URL(f.action || location.href, location.href);
+    const u = new URL(f.getAttribute("action") || location.href, location.href);
     if (u.origin !== location.origin) return;
     u.search = new URLSearchParams(new FormData(f, ev.submitter)).toString();
     ev.preventDefault();
@@ -2960,13 +2964,13 @@
   // place where it can so focus, selection and listeners survive.
   function morphChildren(from, to, root) {
     const keyed = new Map();
-    for (const c of from.children) if (c.id && !c.lvLeaving) keyed.set(c.id, c);
+    for (const c of from.children) if (idOf(c) && !c.lvLeaving) keyed.set(idOf(c), c);
     let cur = from.firstChild;
     const live = () => { while (cur && cur.lvLeaving) cur = cur.nextSibling; };
     for (const want of Array.from(to.childNodes)) {
       live();
       let match = null;
-      if (want.nodeType === 1 && want.id && keyed.has(want.id)) match = keyed.get(want.id);
+      if (want.nodeType === 1 && idOf(want) && keyed.has(idOf(want))) match = keyed.get(idOf(want));
       else if (cur && same(cur, want)) match = cur;
       if (match) {
         if (match !== cur) from.insertBefore(match, cur);
@@ -2990,10 +2994,15 @@
     }
   }
 
+  // idOf is an element's id. A form's own property isn't: a field named
+  // "id" (a record's hidden one) stands in its place, as it does for
+  // action, method and the rest.
+  const idOf = (el) => el.getAttribute("id") || "";
+
   function same(a, b) {
     if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return false;
     if (a.nodeType !== 1) return true;
-    if ((a.id || b.id) && a.id !== b.id) return false; // an id pairs only with itself
+    if (idOf(a) !== idOf(b)) return false; // an id pairs only with itself
     // An island or a script's root pairs only with the same one: another
     // element in its place is a new mount, not new props.
     if (a.getAttribute("data-lv-island") !== b.getAttribute("data-lv-island")) return false;

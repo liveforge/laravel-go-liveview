@@ -67,18 +67,29 @@ export function show(dialog) {
 }
 
 // The setup of Dialog and AlertDialog.
-export default ({ el, set, push, listens, onMount, onUpdate }) => {
+export default ({ el, set, call, listens, onMount, onUpdate }) => {
   // What opened it gets the focus back once it's gone; an item of a menu
   // that has closed hands it to the menu's button.
   const opener = document.activeElement;
+  // Closed by the user, and the server doesn't know yet: a patch that
+  // comes meanwhile still has it open, and must not show it again.
+  let closed = false;
   onMount(() => {
     // Closed in the browser already; Close tells the caller (one round
     // trip), else the State is written where it's held.
-    openDialog(el, () => (listens("close") ? push("Close") : set("open", false)));
+    openDialog(el, () => {
+      closed = true;
+      if (!listens("close")) return set("open", false);
+      call("Close").then(() => {
+        // The caller's @close may have kept it open.
+        closed = false;
+        if (el.isConnected) show(el);
+      });
+    });
     return () => {
       const to = opener?.closest?.(".lu-menu")?.querySelector(".lu-menu-trigger") || opener;
       if (to?.isConnected && !document.activeElement?.closest("dialog[open]")) to.focus({ preventScroll: true });
     };
   });
-  onUpdate(() => show(el));
+  onUpdate(() => closed || show(el));
 };
