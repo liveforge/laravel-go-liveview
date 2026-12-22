@@ -2,12 +2,14 @@ package devtool
 
 import (
 	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -41,18 +43,7 @@ func dev(o *overlay, args []string) error {
 		c.Dir = o.root
 		c.Env = withOverlay(os.Environ(), o.file())
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
-		last := unwatched(o.root)
-		return supervise(c, stop, func() {
-			refreshTypes(o.root)
-			changed, err := o.refresh()
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "live:", err)
-			}
-			if s := unwatched(o.root); changed || s != last {
-				last = s
-				nudge(o.root)
-			}
-		})
+		return supervise(c, stop, o.watch())
 	}
 
 	// Without laravel dev, which runs the app's npm run dev itself, the
@@ -116,6 +107,31 @@ func dev(o *overlay, args []string) error {
 	}
 }
 
+// watch returns the tick that keeps the overlay and the types current
+// beside laravel dev. Reading every Go file takes a good part of the time
+// between two ticks, so it happens only when a file changed, or the
+// overlay is gone (live clean); a tick that finds nothing new only looks
+// at the files' times.
+func (o *overlay) watch() func() {
+	seen, last := "", unwatched(o.root)
+	return func() {
+		s := stamp(o.root)
+		if s == seen && (o.inTree || exists(o.file())) {
+			return
+		}
+		seen = s
+		refreshTypes(o.root)
+		changed, err := o.refresh()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "live:", err)
+		}
+		if s := unwatched(o.root); changed || s != last {
+			last = s
+			nudge(o.root)
+		}
+	}
+}
+
 // withOverlay adds -overlay to GOFLAGS, replacing one already there.
 func withOverlay(env []string, file string) []string {
 	flags := ""
@@ -160,14 +176,14 @@ func usesLaravel(root string) bool {
 	return err == nil && strings.Contains(string(b), "go.laravel.com")
 }
 
-// stamp summarizes the modification times of the files a rebuild
-// depends on: Go sources, go.mod/go.sum, .env and templates (embedded).
+// stamp summarizes the files a rebuild depends on (Go sources,
+// go.mod/go.sum, .env and embedded templates): their paths, times and
+// sizes, so one renamed, or put back as it was before, counts as changed.
 func stamp(root string, exts ...string) string {
 	if len(exts) == 0 {
 		exts = []string{".go", ".html", ".mod", ".sum", ".env"}
 	}
-	var newest time.Time
-	n := 0
+	h := fnv.New64a()
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -182,13 +198,12 @@ func stamp(root string, exts ...string) string {
 		if !slices.Contains(exts, filepath.Ext(name)) {
 			return nil
 		}
-		n++
-		if info, err := d.Info(); err == nil && info.ModTime().After(newest) {
-			newest = info.ModTime()
+		if info, err := d.Info(); err == nil {
+			fmt.Fprintln(h, p, info.ModTime().UnixNano(), info.Size())
 		}
 		return nil
 	})
-	return fmt.Sprint(n, newest.UnixNano())
+	return strconv.FormatUint(h.Sum64(), 16)
 }
 
 // stopWait is how long a stopped child and what it started get to exit
