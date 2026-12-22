@@ -353,6 +353,7 @@ func (s *Session) patchTo(ctx context.Context, raw string) Patch {
 func (s *Session) patchIn(ctx context.Context, u *url.URL) Patch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.finishFields()
 	s.injectAll(ctx)
 	s.js, s.emits = nil, nil
 	ctx = context.WithValue(ctx, sessionKey{}, s)
@@ -360,17 +361,27 @@ func (s *Session) patchIn(ctx context.Context, u *url.URL) Patch {
 	req.URL = u
 	req.RequestURI = u.RequestURI()
 	pv := reflect.ValueOf(s.page)
-	s.fillAllURL(u.Query())
+	previous := s.req
+	rollback := s.fillAllURL(u.Query())
+	accepted := false
+	defer func() {
+		if !accepted {
+			s.req = previous
+			rollback()
+		}
+	}()
+	s.refreshFields(ctx, u)
 	if err := callHook(pv, "HandleParams", ctx, req); err != nil {
 		return s.fail(ctx, err, s.js)
 	}
-	s.req = req.Clone(context.Background())
+	s.req = pageRequest(req)
 	trees, err := s.update(ctx, "", nil)
 	if err != nil {
 		return s.fail(ctx, err, s.js)
 	}
 	p := s.stamp(Patch{Trees: trees, JS: s.js})
-	p.URL = u.RequestURI()
+	accepted = true
+	p.URL = s.req.URL.RequestURI()
 	return p
 }
 

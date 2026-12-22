@@ -801,6 +801,9 @@ func (ps *pageScript) check(pt reflect.Type) error {
 			}
 			return fmt.Errorf("live: %s: the script reads %s, which %s has no field %s for", ps.file, f, st.Name(), f)
 		}
+		if injectedField(sf) {
+			return fmt.Errorf("live: %s: the script cannot read injected field %s.%s", ps.file, st.Name(), f)
+		}
 		// Its value goes to the browser: never a field kept from it.
 		if lt, _, _ := strings.Cut(sf.Tag.Get("live"), ","); lt == "-" {
 			return fmt.Errorf("live: %s: the script reads %s.%s, which is live:\"-\" (kept from the browser)", ps.file, st.Name(), f)

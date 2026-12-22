@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
 	"go.laravel.com/webtest"
 
 	live "github.com/liveforge/laravel-go-liveview"
@@ -31,6 +32,7 @@ func (f *OrderForm) Rules() validation.Rules {
 }
 
 type Orders struct {
+	Request  *web.Request
 	Greeting string
 	Orders   []string
 	Query    string      `live:"client"`
@@ -50,6 +52,9 @@ func (p *Orders) Count(ctx context.Context) error {
 }
 
 func (p *Orders) Connected(ctx context.Context) error {
+	if p.Request == nil || p.Request != livelaravel.Request(ctx) {
+		return errors.New("missing current request")
+	}
 	p.Greeting = "Welcome"
 	return nil
 }
@@ -113,6 +118,9 @@ func app(t *testing.T) *laravel.App {
 func TestPage(t *testing.T) {
 	page := livetest.Visit(t, webtest.New(t, app(t)), "/orders")
 	page.AssertSee("<h1>Welcome</h1>") // Connected ran
+	if livetest.State[*Orders](page).Request != nil {
+		t.Fatal("request retained after Connected")
+	}
 
 	page.Submit("Add", url.Values{"name": {""}}).AssertInvalid("name").AssertSee("The name field is required.")
 	page.Submit("Add", url.Values{"name": {"far too long a name"}}).AssertInvalid("name")
@@ -121,6 +129,9 @@ func TestPage(t *testing.T) {
 
 	page.Call("Remove", 0).AssertOK().AssertDontSee("<li>pens</li>").AssertSee("<li>cups</li>")
 	page.Call("Remove", 5).AssertError("no such order")
+	if livetest.State[*Orders](page).Request != nil {
+		t.Fatal("request retained after failed event")
+	}
 
 	page.Set("Query", "a<b").AssertSee("q=a<b")
 
