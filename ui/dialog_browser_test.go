@@ -29,16 +29,7 @@ func (p *levelsPage) Discard(ctx context.Context) error { p.Closed++; return nil
 // dialog is still open there, and that answer doesn't show it again. It
 // opens clean each time.
 func TestModalClosesOnceInBrowser(t *testing.T) {
-	chrome := ""
-	for _, p := range []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser"} {
-		if at, err := exec.LookPath(p); err == nil {
-			chrome = at
-			break
-		}
-	}
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium")
-	}
+	chrome := chromeOrSkip(t)
 	const page = `<script setup>
   import { Button, Input, Dialog } from "live/ui"
   const open = ref(false);
@@ -95,38 +86,62 @@ window.addEventListener("load", async () => {
 			if err != nil {
 				t.Fatal(err)
 			}
-			said := make(chan string, 4)
-			mux := http.NewServeMux()
-			mux.Handle("/_live/", e.Runtime())
-			mux.Handle("GET /{$}", e.Page(live.Proto(&levelsPage{})))
-			mux.HandleFunc("GET /say", func(w http.ResponseWriter, r *http.Request) { said <- r.FormValue("m") })
-			srv := httptest.NewServer(mux)
-			defer srv.Close()
-			// Not t.TempDir, which fails the test when Chrome's helpers still
-			// write there as they end.
-			profile, err := os.MkdirTemp("", "live-dialog-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.RemoveAll(profile)
-			// Its socket stays open, so the page says when it's done.
-			cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--user-data-dir="+profile, "--remote-debugging-port=0", srv.URL)
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { cmd.Process.Kill(); cmd.Wait() }()
+			said := browse(t, chrome, e, map[string]func() any{"/": live.Proto(&levelsPage{})})
 			want := "passed 0"
 			if on != "" {
 				want = "passed 3"
 			}
-			select {
-			case m := <-said:
-				if m != want {
-					t.Fatal(m)
-				}
-			case <-time.After(40 * time.Second):
-				t.Fatal("the page said nothing")
+			if said != want {
+				t.Fatal(said)
 			}
 		})
+	}
+}
+
+// chromeOrSkip is where Chrome is.
+func chromeOrSkip(t *testing.T) string {
+	t.Helper()
+	for _, p := range []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser"} {
+		if at, err := exec.LookPath(p); err == nil {
+			return at
+		}
+	}
+	t.Skip("no Chrome or Chromium")
+	return ""
+}
+
+// browse opens "/" in Chrome and returns what the page tells /say.
+func browse(t *testing.T, chrome string, e *live.Engine, pages map[string]func() any) string {
+	t.Helper()
+	said := make(chan string, 4)
+	mux := http.NewServeMux()
+	mux.Handle("/_live/", e.Runtime())
+	for path, page := range pages {
+		if path == "/" {
+			path = "/{$}"
+		}
+		mux.Handle("GET "+path, e.Page(page))
+	}
+	mux.HandleFunc("GET /say", func(w http.ResponseWriter, r *http.Request) { said <- r.FormValue("m") })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	// Not t.TempDir, which fails the test when Chrome's helpers still
+	// write there as they end.
+	profile, err := os.MkdirTemp("", "live-dialog-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(profile)
+	// Its socket stays open, so the page says when it's done.
+	cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--user-data-dir="+profile, "--remote-debugging-port=0", srv.URL)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	select {
+	case m := <-said:
+		return m
+	case <-time.After(40 * time.Second):
+		return "the page said nothing"
 	}
 }

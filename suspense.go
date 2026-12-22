@@ -118,7 +118,8 @@ func (s *templateSet) suspend(f *frame, root, dot any, kv []any) (any, error) {
 	}
 	sp := &suspense{}
 	var err error
-	if r.s != nil && !r.s.joined && !r.s.ready.Load() {
+	// A layout is drawn whole, its slow values with it.
+	if r.s != nil && !inLayout(f.path) && !r.s.joined && !r.s.ready.Load() {
 		r.s.suspended.Store(true)
 		if eager {
 			r.s.eager.Store(true)

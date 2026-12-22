@@ -260,7 +260,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.Nonce = cspNonce
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, makeCommand{"page"}, makeCommand{"layout"}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, makeCommand{}, &makeLayoutCommand{}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -454,37 +454,52 @@ func (devCommand) Run(ctx context.Context, c *console.Console) error {
 
 // makeCommand is laravel make:live Orders [dir]: a page's .go, .html
 // and test, as the live command's live new page writes them.
-type makeCommand struct{ kind string }
+type makeCommand struct{}
 
-func (m makeCommand) Name() string {
-	if m.kind == "layout" {
-		return "make:live-layout"
-	}
-	return "make:live"
-}
+func (makeCommand) Name() string { return "make:live" }
 
-func (m makeCommand) Description() string {
-	if m.kind == "layout" {
-		return "Create a document layout component and its template"
-	}
+func (makeCommand) Description() string {
 	return "Create a live page: its struct, template and test"
 }
 
-func (m makeCommand) Arguments() []laravel.Argument {
-	if m.kind == "layout" {
-		return []laravel.Argument{
-			{Name: "name", Description: "The layout’s Go type, such as AdminLayout", Required: true},
-			{Name: "dir", Description: "The folder to write to, defaulting to ./layouts"},
-		}
-	}
+func (makeCommand) Arguments() []laravel.Argument {
 	return []laravel.Argument{
 		{Name: "name", Description: "The page's Go type, such as OrderList", Required: true},
 		{Name: "dir", Description: "The folder to write to; the current one when omitted"},
 	}
 }
 
-func (m makeCommand) Run(ctx context.Context, c *console.Console) error {
-	return devtool.Generate(append([]string{m.kind}, c.Args...))
+func (makeCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Generate(append([]string{"page"}, c.Args...))
+}
+
+// makeLayoutCommand is laravel make:live-layout AdminLayout [dir]
+// [-live]: a document layout's .go and .html.
+type makeLayoutCommand struct{ live bool }
+
+func (*makeLayoutCommand) Name() string { return "make:live-layout" }
+
+func (*makeLayoutCommand) Description() string {
+	return "Create a document layout component and its template"
+}
+
+func (*makeLayoutCommand) Arguments() []laravel.Argument {
+	return []laravel.Argument{
+		{Name: "name", Description: "The layout’s Go type, such as AdminLayout", Required: true},
+		{Name: "dir", Description: "The folder to write to, defaulting to ./layouts"},
+	}
+}
+
+func (m *makeLayoutCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&m.live, "live", false, "with state and events of its own, kept from page to page")
+}
+
+func (m *makeLayoutCommand) Run(ctx context.Context, c *console.Console) error {
+	args := append([]string{"layout"}, c.Args...)
+	if m.live {
+		args = append(args, "--live")
+	}
+	return devtool.Generate(args)
 }
 
 // makeComponentCommand is laravel make:component Card [dir]

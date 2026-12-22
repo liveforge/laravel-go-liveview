@@ -729,7 +729,7 @@ func (e *Engine) renderPage(ctx context.Context, s *Session, page any) (string, 
 				return "", err
 			}
 		}
-		s.posts = r.posts
+		s.setPosts(r.posts, false)
 		s.drop("", r.seen)
 	}
 	return html, nil
@@ -795,11 +795,13 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			e.pageError(w, r, err)
 			return
 		}
+		// A page in a live layout has a session, for the layout's events.
+		stateless := stateless && !layout.live()
 		flash := e.pageFlash(r) // what the form that came here flashed
 		if !stateless && r.Header.Get("X-Live-Navigate") != "" {
 			if held := e.heldSession(r.Header.Get("X-Live-Session"), r); held != nil {
-				if p, title, ok := held.navigate(r.Context(), page, r, flash); ok {
-					e.serveNavigate(w, r, layout, title, held, p)
+				if p, title, moved, ok := held.navigate(r.Context(), page, r, layout, flash); ok {
+					e.serveNavigate(w, r, layout, title, moved, held, p)
 					return
 				}
 			}
@@ -823,6 +825,10 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		s.born = time.Now()
 		s.req = pageRequest(r)
 		s.flash = flash
+		if err := s.useLayout(r.Context(), layout); err != nil {
+			e.pageError(w, r, err)
+			return
+		}
 		html, title, err := s.renderInitial(r.Context())
 		if err != nil {
 			e.pageError(w, r, err)
@@ -844,7 +850,12 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			}
 		}
 		title = layout.pageTitle(title)
-		doc, err := e.document(r.Context(), layout, title, html)
+		var doc string
+		if layout.live() {
+			doc, err = s.firstLayout(r.Context(), title, html)
+		} else {
+			doc, err = e.document(r.Context(), nil, layout, title, html)
+		}
 		if err == nil && layout.layout != nil {
 			err = e.checkRelativeForms(r.URL, doc)
 		}
@@ -858,7 +869,9 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		}
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.pageOwner(w, r), expires: time.Now().Add(e.cfg.SessionTTL)})
 		admitted = false // the pending session now owns the slot
-		e.serveDocument(w, r, title, doc, html)
+		if key := e.serveDocument(w, r, title, doc, html); layout.live() {
+			s.holdsLayout(key, doc, html, nonceOf(r.Context()))
+		}
 		if s.eager.Load() {
 			// <Suspense eager>: the deferred values load while the
 			// browser loads the page.
@@ -901,8 +914,9 @@ func (e *Engine) layoutFor(page any) (documentSelection, error) {
 }
 
 // document is the page's first render inside its layout; ctx is the
-// request's, for the layout's Init and its components.
-func (e *Engine) document(ctx context.Context, selection documentSelection, title, content string) (string, error) {
+// request's, for the layout's Init and its components. In s, a live
+// layout is s's instance, with s.mu held; s is nil for any other.
+func (e *Engine) document(ctx context.Context, s *Session, selection documentSelection, title, content string) (string, error) {
 	ct := selection.layout
 	nonce := nonceAttr(nonceOf(ctx))
 	data := LayoutData{
@@ -926,8 +940,18 @@ func (e *Engine) document(ctx context.Context, selection documentSelection, titl
 	if err != nil {
 		return "", err
 	}
-	v, err := ct.newInstance(ctx)
-	if err != nil {
+	if !selection.live() {
+		s = nil // drawn anew each time, outside the session
+	}
+	var v reflect.Value
+	path, cid := "", ""
+	if s != nil {
+		en := s.comps[s.layout.path]
+		if en == nil {
+			return "", errNoLayout
+		}
+		v, path, cid = en.inst, s.layout.path, en.cid
+	} else if v, err = ct.newInstance(ctx); err != nil {
 		return "", err
 	}
 	sv := v.Elem()
@@ -937,12 +961,22 @@ func (e *Engine) document(ctx context.Context, selection documentSelection, titl
 	if f := sv.FieldByName("Title"); f.IsValid() && f.Kind() == reflect.String && (data.Title != "" || selection.title != nil) {
 		f.SetString(data.Title)
 	}
-	r := &renderPass{document: data, ctx: ctx, seen: map[string]bool{}, count: map[string]int{}}
-	out, err := e.execute(t, r, "x-"+ct.tag, v.Interface(), "", "")
+	r := &renderPass{document: data, ctx: ctx, s: s, seen: map[string]bool{}, count: map[string]int{}}
+	out, err := e.execute(t, r, "x-"+ct.tag, v.Interface(), path, cid)
 	if err != nil {
 		return "", err
 	}
 	out = stripMarkers(out)
+	if s != nil {
+		s.setPosts(r.posts, true)
+		s.drop(path, r.seen)
+		at := bodyTag.FindStringIndex(out)
+		if at == nil {
+			return "", errNoBody
+		}
+		// Events around the page go to the layout (client/live.js).
+		out = out[:at[1]] + ` data-lv-layout="` + cid + `"` + out[at[1]:]
+	}
 	if strings.Contains(out, fallbackOpen) {
 		data.Script = style + data.Script
 	}

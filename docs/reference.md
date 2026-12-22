@@ -2601,8 +2601,69 @@ The imported document overrides `Config.Layout`. A conflicting page
 Ordinary wrappers like cards can appear inside them. Page events update
 the content within the layout. Navigation renders the destination’s
 document with the new request context, including the title and navigation
-links. For interactive content, place live components inside the page.
-The document itself does not persist component state across navigation.
+links. A layout that embeds `live.Component` is drawn anew each time; give
+it state and events of its own by embedding `live.LiveComponent`.
+
+### Layouts with state
+
+A layout that embeds `live.LiveComponent` is a live layout: a sidebar that
+opens, an unread count, a search box. `live new layout AdminLayout --live`
+(`laravel make:live-layout AdminLayout -live`) writes one.
+
+```go
+type AdminLayout struct {
+	live.LiveComponent
+	SidebarOpen live.State[bool]
+	Unread      int
+	URL         *url.URL // the page's, kept current
+}
+
+func (l *AdminLayout) ToggleSidebar(ctx context.Context) error {
+	l.SidebarOpen.Set(!l.SidebarOpen.Get())
+	return nil
+}
+
+func (l *AdminLayout) Connected(ctx context.Context) error {
+	live.Listen(ctx, "inbox", func(ctx context.Context, m Message) error {
+		l.Unread++
+		return nil
+	})
+	return nil
+}
+```
+
+```html
+<body>
+  <button @click="ToggleSidebar">Menu</button>
+  <aside :if="SidebarOpen">…</aside>
+  <a href="/inbox">Inbox ({{ Unread }})</a>
+  <main>{{ Children }}</main>
+</body>
+```
+
+- **Its state stays** while the browser moves between pages that use the
+  same layout inside `lv-navigate`. A full page load, another layout, or
+  signing in or out starts a new one.
+- **Its events draw the layout alone.** The page isn't mounted or drawn
+  again, and what is typed in its forms stays. The browser gets what
+  changed in the document around the page. A part the event didn't change
+  keeps what scripts did to it.
+- **Live components inside it** (a `Dialog`, a `DropdownMenu`) keep their
+  state too, and its forms show their errors, with `method="post"` or not.
+- `Mount(ctx)` runs once, `Update(ctx)` at each move to another page, and
+  `Connected(ctx)` once, when the browser has joined: where to `Listen`.
+- An event runs through the current page's route and its middleware, then
+  the layout's own guard (`Permission() string`, as a page's), then the
+  handler.
+- The template needs a `<body>`: events around the page are heard there.
+  Streams, page scripts (`ref`) and `<Suspense>` fallbacks are the page's:
+  a layout is drawn whole. Files uploaded in a layout go at the next move,
+  as a page's do.
+- A page in a live layout has a session, even one with nothing live of its
+  own, and uses the websocket unless `Transport` says otherwise. Pinned to
+  `"http"`, what the server pushes comes with the next event.
+- In a test, `page.Layout()` finds, sees and calls what is around the page:
+  `page.Layout().Find("#menu").Click().AssertSee("Reports")`.
 
 ### Select a layout by name
 

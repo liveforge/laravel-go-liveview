@@ -16,7 +16,7 @@ import (
 
 // Generate writes a new page, layout or component and prints what it wrote:
 //
-//	live new layout AdminLayout [dir]                admin_layout.go, admin_layout.html
+//	live new layout AdminLayout [--live] [dir]       admin_layout.go, admin_layout.html
 //	live new page Orders [dir]                       orders.go, orders.html, orders_test.go
 //	live new component Card [dir]                    card.go, card.html, card_test.go
 //	live new component Chart --island=vue [dir]      chart.vue (or react, svelte)
@@ -26,7 +26,12 @@ import (
 func Generate(args []string) error {
 	var kind, name, dir, island string
 	var rest []string
+	stateful := false
 	for _, a := range args {
+		if a == "--live" || a == "-live" {
+			stateful = true
+			continue
+		}
 		if v, ok := strings.CutPrefix(a, "--island="); ok {
 			island = v
 			continue
@@ -43,6 +48,9 @@ func Generate(args []string) error {
 	if !goName.MatchString(name) {
 		return fmt.Errorf("new %s %s: name it as a Go type, like OrderList", kind, name)
 	}
+	if stateful && kind != "layout" {
+		return fmt.Errorf("new %s: --live is for layouts", kind)
+	}
 	switch kind {
 	case "page":
 		if island != "" {
@@ -58,6 +66,9 @@ func Generate(args []string) error {
 		}
 		if dir == "" {
 			dir = "layouts"
+		}
+		if stateful {
+			return generate(dir, name, liveLayoutScaffold)
 		}
 		return generate(dir, name, layoutScaffold)
 	case "component":
@@ -166,6 +177,39 @@ type [[.Name]] struct {
   <title>{{ Title }}</title>
 </head>
 <body>
+  <main>{{ Children }}</main>
+</body>
+</html>
+`}}
+
+var liveLayoutScaffold = []genFile{{".go", `package [[.Package]]
+
+import (
+	"context"
+
+	live "github.com/liveforge/laravel-go-liveview"
+)
+
+// [[.Name]] wraps a page as <[[.Name]] title="…">…</[[.Name]]>. Its state
+// stays while the browser moves between the pages that use it.
+type [[.Name]] struct {
+	live.LiveComponent
+	MenuOpen live.State[bool]
+}
+
+func ([[.Var]] *[[.Name]]) ToggleMenu(ctx context.Context) error {
+	[[.Var]].MenuOpen.Set(![[.Var]].MenuOpen.Get())
+	return nil
+}
+`}, {".html", `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ Title }}</title>
+</head>
+<body>
+  <button type="button" @click="ToggleMenu" aria-expanded='{{ MenuOpen ? "true" : "false" }}'>Menu</button>
+  <nav :if="MenuOpen"><a href="/">Home</a></nav>
   <main>{{ Children }}</main>
 </body>
 </html>

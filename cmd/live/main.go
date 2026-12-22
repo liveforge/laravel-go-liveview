@@ -6,6 +6,7 @@
 //
 //	live dev               # laravel dev (or build, run and restart on save)
 //	live new page Orders   # orders.go, orders.html, orders_test.go (or: new component Card [--island=vue])
+//	live new layout Admin  # admin.go, admin.html (--live: with state and events of its own)
 //	live lsp               # language server for templates (VS Code: editors/vscode)
 //	live fmt [paths]       # format the templates in place
 //	live types             # TypeScript types for component scripts, in .live/types

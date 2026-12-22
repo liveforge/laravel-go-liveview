@@ -375,6 +375,7 @@ func (s *Session) patchIn(ctx context.Context, u *url.URL) Patch {
 		return s.fail(ctx, err, s.js)
 	}
 	s.req = pageRequest(req)
+	s.layout.stale = true // it may show the address
 	trees, err := s.update(ctx, "", nil)
 	if err != nil {
 		return s.fail(ctx, err, s.js)

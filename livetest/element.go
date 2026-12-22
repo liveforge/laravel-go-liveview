@@ -50,6 +50,12 @@ func (p *Page) query(sel string) []*node {
 	if err != nil {
 		p.t.Fatal(err)
 	}
+	if p.around() {
+		if p.layout.dom == nil {
+			p.layout.dom = parseHTML(p.HTML())
+		}
+		return s.find(p.layout.dom)
+	}
 	if p.dom == nil {
 		p.dom = parseHTML(p.HTML())
 	}
@@ -206,14 +212,25 @@ func (p *Page) followForm(to, receipt string) *Page {
 	r.Header.Set("X-Live-Navigate", "1")
 	r.Header.Set("X-Live-Session", p.sid)
 	r.Header.Set(live.ReceiptHeader, receipt)
+	held := ""
+	if p.layout != nil && p.layout.key != "" {
+		held = p.layout.key
+		r.Header.Set("X-Live-Layout", held)
+	}
 	status, body := p.do(r)
 	var nav struct {
-		Patch *msg `json:"patch"`
+		Patch  *msg            `json:"patch"`
+		Layout string          `json:"layout"`
+		Ops    json.RawMessage `json:"ops"`
+		Text   string          `json:"text"`
 	}
 	if status != http.StatusOK || json.Unmarshal([]byte(body), &nav) != nil || nav.Patch == nil {
 		p.t.Fatalf("livetest: following the form's redirect to %s: status %d, not a live page this session could show: %s", to, status, clip(body))
 	}
 	p.path = u.RequestURI()
+	if nav.Text != "" || p.layout != nil {
+		p.change(nav.Layout, held, nav.Text, nav.Ops)
+	}
 	p.apply([]msg{*nav.Patch})
 	return p
 }
@@ -298,6 +315,9 @@ func (e *Element) fill(value any) *Page {
 func (p *Page) inScope(n *node) *Page {
 	s := n.closest(func(x *node) bool { _, a := x.attr("lv-scope"); _, b := x.attr("data-lv-c"); return a || b })
 	c := ""
+	if p.around() {
+		c = layoutAttr.FindStringSubmatch(p.layout.text)[1]
+	}
 	if s != nil {
 		if v, ok := s.attr("lv-scope"); ok {
 			c = v

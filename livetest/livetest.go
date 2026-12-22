@@ -34,6 +34,8 @@ import (
 	"testing"
 	"time"
 
+	xhtml "golang.org/x/net/html"
+
 	live "github.com/liveforge/laravel-go-liveview"
 	"github.com/liveforge/laravel-go-liveview/internal/testhook"
 	"github.com/liveforge/laravel-go-liveview/internal/treeclient"
@@ -112,6 +114,9 @@ type state struct {
 	Body string
 	// last is the reply to the last action.
 	last msg
+	// layout is the live layout around the page as the browser holds it,
+	// the page cut out; nil in any other.
+	layout *layout
 	// answer is what the route of the form submitted last answered.
 	answer *formAnswer
 }
@@ -131,7 +136,105 @@ type msg struct {
 	Valid   bool                `json:"valid,omitempty"`
 	Pending bool                `json:"pending,omitempty"`
 	Refs    map[string]any      `json:"refs,omitempty"`
+	Layout  *layoutChange       `json:"layout,omitempty"`
 }
+
+// layoutChange is what changed around the page, in a live layout.
+type layoutChange struct {
+	Base string          `json:"base,omitempty"`
+	Key  string          `json:"key"`
+	Ops  json.RawMessage `json:"ops,omitempty"`
+	Text string          `json:"text,omitempty"`
+}
+
+type layout struct {
+	key, text string
+	dom       *node
+}
+
+var layoutAttr = regexp.MustCompile(`<body data-lv-layout="([^"]+)"`)
+
+// layoutOf is the live layout a document shows; nil for none.
+func layoutOf(doc string) *layout {
+	if !layoutAttr.MatchString(doc) {
+		return nil
+	}
+	return &layout{text: cutRoot(doc)}
+}
+
+// cutRoot is a first load's document without the page's root, as the
+// server cuts every later one.
+func cutRoot(doc string) string {
+	z := xhtml.NewTokenizer(strings.NewReader(doc))
+	at, from, depth := 0, -1, 0
+	for {
+		typ := z.Next()
+		if typ == xhtml.ErrorToken {
+			return doc
+		}
+		start := at
+		at += len(z.Raw())
+		name, more := z.TagName()
+		if string(name) != "div" {
+			continue
+		}
+		switch typ {
+		case xhtml.StartTagToken:
+			for from < 0 && more {
+				var k []byte
+				if k, _, more = z.TagAttr(); string(k) == "data-lv-root" {
+					from = start
+				}
+			}
+			if from >= 0 {
+				depth++
+			}
+		case xhtml.EndTagToken:
+			if from < 0 {
+				continue
+			}
+			if depth--; depth == 0 {
+				return doc[:from] + "\x00" + doc[at:]
+			}
+		}
+	}
+}
+
+// change applies a layout's new text, or its steps from the old one.
+func (p *Page) change(key, base, text string, ops json.RawMessage) {
+	p.t.Helper()
+	switch {
+	case text != "":
+	case p.layout == nil || base != p.layout.key:
+		p.t.Fatalf("livetest: the server changed a layout this browser doesn't hold")
+	case len(ops) == 0:
+		return
+	default:
+		var err error
+		if text, err = treeclient.ApplyText(p.layout.text, ops); err != nil {
+			p.t.Fatalf("livetest: applying a layout's change: %v", err)
+		}
+	}
+	if p.layout = layoutOf(text); p.layout != nil {
+		p.layout.key = key
+	}
+}
+
+// Layout is the live layout around the page (a document component that
+// embeds live.LiveComponent): what it finds, sees and calls is the
+// layout's, not the page's. It fails the test in any other layout.
+//
+//	page.Layout().Find("#menu").Click().AssertSee("open")
+func (p *Page) Layout() *Page {
+	p.t.Helper()
+	if p.layout == nil {
+		p.t.Fatalf("livetest: %s is in no live layout", p.path)
+	}
+	return &Page{state: p.state, c: layoutAttr.FindStringSubmatch(p.layout.text)[1]}
+}
+
+// around reports whether p acts on the layout, or a component in it.
+func (p *Page) around() bool { return p.layout != nil && strings.HasPrefix(p.c, "l") }
 
 var (
 	sessionAttr = regexp.MustCompile(`data-lv-session="([^"]+)"`)
@@ -182,7 +285,7 @@ func loadPage(t testing.TB, do Doer, doH HeaderDoer, path, body string) *Page {
 			prefix = u.Path
 		}
 	}
-	p := &Page{state: &state{t: t, do: do, doH: doH, sid: m[1], path: path, prefix: prefix, b: treeclient.New(), Body: body}}
+	p := &Page{state: &state{t: t, do: do, doH: doH, sid: m[1], path: path, prefix: prefix, b: treeclient.New(), Body: body, layout: layoutOf(body)}}
 	join := p.send(map[string]any{"t": "join", "s": p.sid})
 	if len(join) == 0 || join[0].T != "render" {
 		t.Fatalf("livetest: joining %s: %+v", path, join)
@@ -334,10 +437,14 @@ func (p *Page) Receive() *Page {
 	return p
 }
 
-// HTML is the page's root as the browser would show it now.
+// HTML is the page's root as the browser would show it now, or for
+// Layout what is around it.
 func (p *Page) HTML() string {
 	if p.sid == "" {
 		return p.document
+	}
+	if p.around() {
+		return p.layout.text
 	}
 	return p.b.HTML("c0")
 }
@@ -401,6 +508,9 @@ func (p *Page) apply(msgs []msg) {
 				p.t.Fatalf("livetest: applying a reply: %v", err)
 			}
 			p.dom, p.filled = nil, nil // what the user typed goes with the elements
+		}
+		if c := m.Layout; c != nil {
+			p.change(c.Key, c.Base, c.Text, c.Ops)
 		}
 		if len(m.Refs) > 0 {
 			p.Ref("") // the page's own first
