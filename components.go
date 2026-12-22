@@ -3,6 +3,7 @@ package live
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -788,6 +789,16 @@ type compiler struct {
 	// route and csrf: the set has the functions route and csrfToken,
 	// which an lv-action form uses.
 	route, csrf bool
+	forms       int // live forms so far, for their keys
+}
+
+// tagText is a tag's attributes as written, for what reads them whole.
+func (c *compiler) tagText(t *tagToken) string {
+	var b strings.Builder
+	for _, a := range t.attrs {
+		b.WriteString(" " + a.name + "=" + a.value + " " + a.raw)
+	}
+	return b.String()
 }
 
 // inRange reports whether the compiler is inside a {{range}}.
@@ -921,6 +932,9 @@ func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 			}
 			out.WriteString("<" + tag.name)
 			for _, a := range attrs {
+				if a.name == "lv-csrf" {
+					continue // the token field, after the tag
+				}
 				if a.raw != "" {
 					out.WriteString(" " + a.raw)
 					continue
@@ -939,8 +953,16 @@ func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 			} else {
 				out.WriteString(">")
 			}
-			if c.csrf && strings.EqualFold(tag.name, "form") && hasAttr(tag, "lv-action") {
-				out.WriteString(`<input type="hidden" name="_token" value="{{csrfToken}}">`)
+			if c.csrf && strings.EqualFold(tag.name, "form") && hasAttr(tag, "lv-csrf") {
+				field := `<input type="hidden" name="_token" value="{{csrfToken}}">`
+				for _, a := range tag.attrs {
+					if a.name == "lv-csrf" && a.value != "" {
+						// :method: when it renders as a post.
+						e, _ := base64.RawURLEncoding.DecodeString(a.value)
+						field = `{{if ne (lvFormMethod (` + string(e) + `)) "get"}}` + field + `{{end}}`
+					}
+				}
+				out.WriteString(field)
 			}
 			i = tag.end
 		default:
@@ -955,7 +977,7 @@ func isLetter(b byte) bool { return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z'
 
 func hasEventAttr(t *tagToken) bool {
 	for _, a := range t.attrs {
-		if isEventAttr(a.name) || strings.HasPrefix(a.name, "bind:") || a.name == "lv-loading" || a.name == "lv-action" {
+		if isEventAttr(a.name) || strings.HasPrefix(a.name, "bind:") || a.name == "lv-loading" || a.name == "lv-action" || a.name == "lv-form" || a.name == "lv-csrf" {
 			return true
 		}
 	}
@@ -1038,8 +1060,39 @@ func (c *compiler) compileAttrs(t *tagToken, ln int) ([]tagAttr, error) {
 			out = append(out, act...)
 			continue
 		}
-		if a.name == "lv-success" && hasAttr(t, "lv-action") {
-			c.handlers = append(c.handlers, handlerUse{name: a.value, file: c.file, line: ln})
+		if a.name == "lv-form" {
+			// A live form: its key, and the handlers its receipt runs.
+			key := fmt.Sprintf("%s#%d", c.file, c.forms)
+			c.forms++
+			out = append(out, tagAttr{name: "lv-form", value: key, hasValue: true})
+			use := handlerUse{nargs: formUse, form: key, route: formRoute(t, c.tagText(t)), file: c.file, line: ln}
+			use.method = "POST"
+			if a.value == "dynamic" {
+				use.method = ""
+			} else if a.value != "" {
+				use.method = strings.ToUpper(a.value)
+			}
+			for _, b := range t.attrs {
+				switch b.name {
+				case "action":
+					use.action = literalFormPath(b.value)
+				case "lv-success":
+					use.success = strings.TrimSpace(b.value)
+				case "lv-error":
+					use.fail = strings.TrimSpace(b.value)
+				}
+			}
+			for _, h := range []string{use.success, use.fail} {
+				if h == "" {
+					continue
+				}
+				if strings.Contains(h, "{{") || strings.ContainsAny(h, "() ") {
+					return nil, fmt.Errorf("%s:%d: lv-success and lv-error name a handler, such as \"Saved\", with no arguments: it takes the route's answer (a live.Response) or nothing", c.file, ln)
+				}
+				c.handlers = append(c.handlers, handlerUse{name: h, nargs: receiptUse, file: c.file, line: ln})
+			}
+			c.handlers = append(c.handlers, use)
+			continue
 		}
 		if strings.HasPrefix(a.name, "bind:") {
 			b, err := c.bindAttrs(t, a, ln)

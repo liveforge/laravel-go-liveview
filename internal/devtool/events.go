@@ -33,6 +33,25 @@ func isEventAttr(name string) bool {
 	return strings.HasPrefix(name, "@") || strings.HasPrefix(name, "lv:")
 }
 
+// isHandlerAttr reports whether an attribute's value names handlers: an
+// event's, or a form's lv-success and lv-error (run on its route's
+// answer).
+func isHandlerAttr(name string) bool {
+	return isEventAttr(name) || name == "lv-success" || name == "lv-error"
+}
+
+// liveAttrs are the lv- attributes the editor completes: on any tag, or
+// on a <form> only.
+var liveAttrs = []struct {
+	name, detail, doc string
+	form              bool
+}{
+	{"lv-navigate", "navigate without a page load", "Links and GET forms inside move without a page load: a patch to the same path (HandleParams runs), else the other live page swapped in. \"replace\" replaces the history entry; \"off\" opts out.", false},
+	{"lv-success", "the handler the route's success runs", "The form's handler for its route's 2xx answer, verified by its receipt: func(ctx) error, or func(ctx, live.Response) error. Without it, a redirect refreshes the page in place.", true},
+	{"lv-error", "the handler the route's failure runs", "The form's handler for its route's 4xx or 5xx answer (a 422's errors show on the fields too): func(ctx) error, or func(ctx, live.Response) error.", true},
+	{"lv-native", "post this form in full", "The browser posts the form itself, reloading the page. It keeps its _method and CSRF token.", true},
+}
+
 // ownerOf is the struct whose methods the template at uri calls.
 func (s *lsp) ownerOf(uri string) *typeInfo {
 	comps := s.components()
@@ -50,7 +69,7 @@ func (s *lsp) eventCompletion(uri, text string, off int, pos position) ([]map[st
 		// Inside an attribute value?
 		for _, a := range t.attrs {
 			if a.valAt >= 0 && off >= a.valAt && off <= a.valTo {
-				if !isEventAttr(a.name) {
+				if !isHandlerAttr(a.name) {
 					return nil, false
 				}
 				return s.handlerItems(uri, text, a, off), true
@@ -62,13 +81,21 @@ func (s *lsp) eventCompletion(uri, text string, off int, pos position) ([]map[st
 			i--
 		}
 		partial := text[i:off]
-		if len(partial) >= 2 && strings.HasPrefix("lv-navigate", partial) {
+		if len(partial) >= 2 && strings.HasPrefix("lv-", partial[:min(len(partial), 3)]) {
 			r := rng{offsetPos(text, i), pos}
-			return []map[string]any{{
-				"label": "lv-navigate", "kind": 10, "detail": "navigate without a page load",
-				"documentation": "Links and GET forms inside move without a page load: a patch to the same path (HandleParams runs), else the other live page swapped in. \"replace\" replaces the history entry; \"off\" opts out.",
-				"textEdit":      map[string]any{"range": r, "newText": "lv-navigate"},
-			}}, true
+			var lv []map[string]any
+			for _, a := range liveAttrs {
+				if !strings.HasPrefix(a.name, partial) || a.form && !strings.EqualFold(t.name, "form") {
+					continue
+				}
+				lv = append(lv, map[string]any{
+					"label": a.name, "kind": 10, "detail": a.detail, "documentation": a.doc,
+					"textEdit": map[string]any{"range": r, "newText": a.name},
+				})
+			}
+			if len(lv) > 0 {
+				return lv, true
+			}
 		}
 		if !strings.HasPrefix(partial, "@") {
 			return nil, false
@@ -233,7 +260,7 @@ func (s *lsp) handlerAt(p docPos) (*methodInfo, int, int) {
 	}
 	for _, tag := range scanAllTags(text) {
 		for _, a := range tag.attrs {
-			if !isEventAttr(a.name) || a.valAt < 0 || off < a.valAt || off > a.valTo {
+			if !isHandlerAttr(a.name) || a.valAt < 0 || off < a.valAt || off > a.valTo {
 				continue
 			}
 			for _, c := range calls(text, a) {
@@ -263,7 +290,7 @@ func (s *lsp) diagnoseEvents(uri, text string) []diag {
 	decls := pageScriptDecls(text)
 	for _, tag := range scanAllTags(text) {
 		for _, a := range tag.attrs {
-			if !isEventAttr(a.name) || a.valAt < 0 {
+			if !isHandlerAttr(a.name) || a.valAt < 0 {
 				continue
 			}
 			if inlineRefHandler(decls, text[a.valAt:a.valTo]) {

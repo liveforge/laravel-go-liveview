@@ -132,6 +132,32 @@ func (p *Page) Save(ctx context.Context, f struct{ Title string }) error { … }
 A missing handler or a wrong argument count fails at startup, with the
 file, the line and a did-you-mean.
 
+## Forms that post to a route
+
+A form can also be a plain Laravel form, posting to a route that
+validates and redirects back with a flash:
+
+```html
+<form :action='route("products.update", "product", Editing.ID)' method="put" novalidate>
+  <Input name="name" label="Name" :value="Editing.Name" />
+</form>
+```
+
+It stays valid HTML, so it works without JavaScript: `method="post"`
+with a hidden `_method` for put, patch and delete, and the CSRF token.
+With JavaScript liveview posts it in the background. A 422's errors show
+on the fields, and a redirect back refreshes the page in place (the rows
+reload, a dialog closes, the flash shows). The route's answer comes back
+signed, and the page acts only on a receipt it verifies, so the browser
+can't fake a save or its errors. `lv-success="Saved"` runs a handler on
+the route's answer instead
+([reference](docs/reference.md#forms-that-post-to-a-route)).
+
+On a stateless `live.Component` page, the browser follows the normal
+Laravel redirect and updates the page in place, keeping focus and scroll.
+Use `lv-native` for a full page load. Run `live vet ./...` when upgrading
+to find forms that now post in the background.
+
 ## Components
 
 A component is a struct and a template with the same name. Its fields are

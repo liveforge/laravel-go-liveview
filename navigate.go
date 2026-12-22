@@ -275,9 +275,11 @@ const navigateWait = 150 * time.Millisecond
 // navigate makes page the session's, from request r, and returns what
 // changed for the browser; false, with the session as it was, when the
 // page needs another transport than the one the browser has open.
-func (s *Session) navigate(ctx context.Context, page any, r *http.Request) (Patch, bool) {
+func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash map[string]any) (Patch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	oldFlash := s.flash
+	s.flash = flash
 	old := struct {
 		page   any
 		comps  map[string]*liveEntry
@@ -313,6 +315,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request) (Patc
 	if err != nil || s.e.transportFor(s) != s.tr {
 		s.pendingStart.Store(pending)
 		s.page, s.comps, s.byCID, s.nextC, s.req, s.joined = old.page, old.comps, old.byCID, old.nextC, old.req, old.joined
+		s.flash = oldFlash
 		s.sh.restore(old.snap)
 		s.suspended.Store(suspended)
 		s.eager.Store(oldEager)

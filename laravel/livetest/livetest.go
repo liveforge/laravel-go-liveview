@@ -50,15 +50,15 @@ func Visit(t testing.TB, client *webtest.Client, path string) *Page {
 	livetest.Wait = Wait
 	pg := &Page{client: client, t: t}
 	first := true
-	do := func(r *http.Request) (int, string) {
+	do := func(r *http.Request) (int, http.Header, string) {
 		res := client.Do(r)
 		if first {
 			first = false
 			pg.Response = res
 		}
-		return res.Status, res.Body
+		return res.Status, res.Header, res.Body
 	}
-	pg.p = livetest.Drive(t, do, path)
+	pg.p = livetest.DriveHeaders(t, do, path)
 	return pg
 }
 
@@ -225,6 +225,13 @@ func (p *Page) AssertRedirect(path string) *Page {
 	p.t.Helper()
 	p.p.AssertRedirect(path)
 	return p
+}
+
+// AssertFlash fails unless the route of the form submitted last
+// flashed want under key (web.Back().With("status", want)).
+func (p *Page) AssertFlash(key string, want any) *Page {
+	p.t.Helper()
+	return p.wrap(p.p.AssertFlash(key, want))
 }
 
 // AssertPushed fails unless the last action pushed a command op, such as

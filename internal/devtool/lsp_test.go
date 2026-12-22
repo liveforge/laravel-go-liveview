@@ -185,7 +185,7 @@ func (c *Counter) Bad() {}
 `), 0o644)
 	c := start(t, root)
 	uri := pathURI(filepath.Join(dir, "counter.html"))
-	text := "<button @click=\"Add(1)\" @dblclick=\"Bad\" @keyup=\"Rset; js.hide('#m')\">+</button>\n<b @cl></b>\n<i @click=\"R\"></i>\n<a lv-na></a>"
+	text := "<button @click=\"Add(1)\" @dblclick=\"Bad\" @keyup=\"Rset; js.hide('#m')\">+</button>\n<b @cl></b>\n<i @click=\"R\"></i>\n<a lv-na></a>\n<form action=\"/x\" method=\"post\" lv-></form>\n<form action=\"/x\" method=\"post\" lv-success=\"R\" lv-error=\"Rest\"></form>"
 	var notes []map[string]any
 	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": text}})
 	at := func(line, col int) map[string]any {
@@ -197,11 +197,18 @@ func (c *Counter) Bad() {}
 	if !strings.Contains(string(res), `"label":"@click"`) {
 		t.Fatalf("events: %s", res)
 	}
-	if res := c.call("textDocument/completion", at(3, 8), nil); !strings.Contains(string(res), `"label":"lv-navigate"`) {
+	if res := c.call("textDocument/completion", at(3, 8), nil); !strings.Contains(string(res), `"label":"lv-navigate"`) || strings.Contains(string(res), "lv-success") {
 		t.Fatalf("lv-navigate: %s", res)
 	}
+	// A form's: lv-success and lv-error, whose values are handlers.
+	if res := c.call("textDocument/completion", at(4, 35), nil); !strings.Contains(string(res), `"label":"lv-success"`) || !strings.Contains(string(res), `"label":"lv-native"`) {
+		t.Fatalf("a form's lv- attributes: %s", res)
+	}
+	if res := c.call("textDocument/completion", at(5, 45), nil); !strings.Contains(string(res), `"label":"Reset"`) {
+		t.Fatalf("lv-success's handlers: %s", res)
+	}
 	diags := fmt.Sprint(notes)
-	if !strings.Contains(diags, "Counter.Bad needs ctx context.Context first") || !strings.Contains(diags, "Counter has no handler Rset (did you mean Reset?)") || strings.Contains(diags, "handler Add") || strings.Contains(diags, "handler js") {
+	if !strings.Contains(diags, "Counter.Bad needs ctx context.Context first") || !strings.Contains(diags, "Counter has no handler Rset (did you mean Reset?)") || !strings.Contains(diags, "Counter has no handler Rest") || strings.Contains(diags, "handler Add") || strings.Contains(diags, "handler js") {
 		t.Fatalf("diagnostics: %s", diags)
 	}
 
