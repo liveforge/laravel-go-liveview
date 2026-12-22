@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
 	"reflect"
 	"regexp"
@@ -447,9 +448,16 @@ func TestLiveLayoutInBrowser(t *testing.T) {
 			mux.HandleFunc("GET /done", func(w http.ResponseWriter, r *http.Request) { steps <- r.FormValue("at") })
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
+			// Not t.TempDir, which fails the test when Chrome's helpers still
+			// write there as they end.
+			profile, err := os.MkdirTemp("", "live-layout-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(profile)
 			// A page whose socket is open never settles for --dump-dom: it
 			// reports each step instead.
-			cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--user-data-dir="+t.TempDir(), "--remote-debugging-port=0", srv.URL)
+			cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--user-data-dir="+profile, "--remote-debugging-port=0", srv.URL)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
