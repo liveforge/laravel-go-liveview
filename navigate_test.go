@@ -15,7 +15,7 @@ import (
 
 // writeDocument writes the document a page renders in, for tests.
 func (e *Engine) writeDocument(ctx context.Context, w http.ResponseWriter, ct *componentType, page any, content string) error {
-	doc, err := e.document(ctx, ct, titleOf(page), content)
+	doc, err := e.document(ctx, documentSelection{layout: ct}, titleOf(page), content)
 	if err != nil {
 		return err
 	}

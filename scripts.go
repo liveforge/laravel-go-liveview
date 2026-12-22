@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/liveforge/laravel-go-liveview/internal/tmplcheck"
 )
 
 // Component scripts. A component's template may end with two scripts:
@@ -223,8 +225,7 @@ func extractScripts(file, tag, src string, r *importResolver) (string, *componen
 
 // isDocument is whether a template is a whole HTML document.
 func isDocument(src string) bool {
-	s := strings.ToLower(strings.TrimSpace(src))
-	return strings.HasPrefix(s, "<!doctype") || strings.HasPrefix(s, "<html")
+	return tmplcheck.Document(src)
 }
 
 var pascalTag = regexp.MustCompile(`<([A-Z][A-Za-z0-9]*)[\s/>]`)

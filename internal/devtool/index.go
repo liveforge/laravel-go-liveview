@@ -22,6 +22,7 @@ type compInfo struct {
 	File      string
 	Line, Col int // 1-based, of the type name
 	Doc       string
+	Document  bool
 	Live      bool
 	Props     []propInfo
 	Slots     []string            // "" is the default slot (Children)
@@ -68,6 +69,7 @@ func index(root string) map[string]*compInfo {
 		}
 		for _, c := range fileComponents(p) {
 			if _, dup := out[c.Tag]; !dup {
+				indexDocument(c)
 				out[c.Tag] = c
 			}
 		}

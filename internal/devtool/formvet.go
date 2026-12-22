@@ -12,8 +12,9 @@ import (
 	"golang.org/x/net/html"
 )
 
-// Form hints are upgrade advice. They never change go vet's exit status.
-func vetForms(root string, out io.Writer) error {
+// Form hints are advisory. Invalid document composition stops the build.
+func vetTemplates(root string, out io.Writer) error {
+	comps := index(root)
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -38,6 +39,9 @@ func vetForms(root string, out io.Writer) error {
 			return err
 		}
 		formHints(path, string(src), out)
+		for _, d := range layoutDiagnostics(string(src), comps) {
+			return fmt.Errorf("%s:%d: %s", path, 1+strings.Count(string(src[:d.at]), "\n"), d.msg)
+		}
 		return nil
 	})
 }
