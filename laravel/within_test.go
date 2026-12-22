@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	live "github.com/liveforge/laravel-go-liveview"
 	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
 	"go.laravel.com"
 	"go.laravel.com/config"
@@ -45,17 +46,26 @@ type Clock struct{ Name string }
 type deskServices struct{ Clock *Clock }
 
 type Desk struct {
+	Request                *web.Request
 	ID, Gate, Param, Clock string
 	Qty                    int
 	clock                  *Clock // injected
 }
 
+func (d *Desk) Title() string { return d.Request.URL.Path }
+
 func (d *Desk) Mount(ctx context.Context, r *http.Request) error {
+	if d.Request == nil || d.Request != livelaravel.Request(ctx) {
+		return fmt.Errorf("missing current request at Mount")
+	}
 	d.ID = r.PathValue("desk")
 	return nil
 }
 
 func (d *Desk) Add(ctx context.Context) error {
+	if d.Request == nil || d.Request != livelaravel.Request(ctx) || d.Request.URL.Path != "/desks/"+d.ID {
+		return fmt.Errorf("stale request in Add")
+	}
 	d.Gate, _ = ctx.Value(gateKey{}).(string)
 	d.Param = livelaravel.Request(ctx).PathValue("desk")
 	if d.clock != nil {
@@ -277,5 +287,38 @@ func TestComponentPostThroughPageMiddleware(t *testing.T) {
 	deny.Store(false)
 	if reply := post(); !strings.Contains(reply, "passed") || !strings.Contains(reply, "tick") {
 		t.Fatal(reply)
+	}
+}
+
+func (d *Desk) Refuse(ctx context.Context) error { return live.Invalid("name", "Not this one.") }
+
+// A refused post without JavaScript answers with the page: its template
+// and Title still read the injected request.
+func TestComponentPostRefusedKeepsTheRequest(t *testing.T) {
+	deny.Store(false)
+	fs := fstest.MapFS{"desk.html": {Data: []byte(`<form method="post" @submit="Refuse"><i>{{error "name"}}</i></form><p>at {{.Request.URL.Path}}</p>`)}}
+	srv := deskAppOf(t, livelaravel.New(livelaravel.Config{Templates: fs}))
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	page := get(t, client, srv.URL+"/desks/7")
+	field := func(pattern string) string {
+		m := regexp.MustCompile(pattern).FindStringSubmatch(page)
+		if m == nil {
+			t.Fatalf("missing %s in %s", pattern, page)
+		}
+		return m[1]
+	}
+	res, err := client.PostForm(srv.URL+field(`action="([^"]+)"`), url.Values{
+		"_token":    {field(`name="_token" value="([^"]+)"`)},
+		"_lv_token": {field(`name="_lv_token" value="([^"]+)"`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	doc := string(b)
+	if res.StatusCode != 422 || !strings.Contains(doc, "Not this one.") || !strings.Contains(doc, "<p>at /desks/7</p>") || !strings.Contains(doc, "<title>/desks/7</title>") {
+		t.Fatalf("%d %s", res.StatusCode, doc)
 	}
 }

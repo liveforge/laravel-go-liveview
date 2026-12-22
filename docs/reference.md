@@ -2197,6 +2197,35 @@ as the layout's `<body>`, and moving between pages needs no page load:
 func (p *Users) HandleParams(u *url.URL) { p.Page, _ = strconv.Atoi(u.Query().Get("page")) }
 ```
 
+A page, layout or nested component can read the live address directly.
+Declare an exported field of type `*url.URL`. Its name is up to you.
+
+```go
+type Users struct {
+    live.LiveComponent
+    URL *url.URL
+    Request *web.Request // optional, supplied by livelaravel
+}
+
+func (p *Users) Next(ctx context.Context) error {
+    q := p.URL.Query()
+    q.Set("page", "2")
+    live.PushPatch(ctx, "?" + q.Encode())
+    return nil
+}
+```
+
+Each field gets its own snapshot before initialization, events and rendering.
+Use `{{ URL.Path }}` in a template. Editing the snapshot does not navigate.
+Keep `HandleParams` to reload data after a patch. The field alone does not
+enable patching. Query parameters still need validation.
+
+The Laravel request belongs to the current operation. Read it inside the
+hook or handler and avoid retaining it for background work. Use the URL
+field for the current live address. Both injected types are excluded from
+component props and browser state. Use `live:"-"` on an application-owned
+field to opt out.
+
 - **Patch:** on a page with `HandleParams`, an address with the page's
   path keeps the page and its state. `HandleParams` runs, and only what
   changed is sent; the route's middleware doesn't run again. The address

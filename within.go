@@ -79,6 +79,9 @@ func (s *Session) address() string {
 // injectAll fills the dependencies of the page and its live components;
 // s.mu is held.
 func (s *Session) injectAll(ctx context.Context) {
+	if s.req != nil {
+		s.refreshFields(ctx, s.req.URL)
+	}
 	if s.e.cfg.Inject == nil {
 		return
 	}

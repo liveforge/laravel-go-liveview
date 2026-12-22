@@ -287,12 +287,17 @@ func (s *Session) postDocument(ctx context.Context, key postSite, values url.Val
 	if err != nil {
 		return "", err
 	}
-	out, err := s.e.renderPage(context.WithValue(ctx, sessionKey{}, s), s, s.page)
+	// The event released the request it injected; this render is still
+	// part of the same request.
+	defer s.finishFields()
+	ctx = context.WithValue(s.renderContext(ctx), sessionKey{}, s)
+	out, err := s.e.renderPage(ctx, s, s.page)
 	if err != nil {
 		return "", err
 	}
+	title := titleOf(s.page)
 	body := restorePost(stripMarkers(out), s.posts[key].Action, values)
-	return s.e.document(ctx, layout, s.page, s.wrap(body))
+	return s.e.document(ctx, layout, title, s.wrap(body))
 }
 
 // Rewrite only controls in the submitted form. Preserve other markup

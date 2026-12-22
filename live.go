@@ -770,13 +770,15 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		page := newPage()
 		e.securePage(w)
 		r = e.withNonce(r)
-		r = r.WithContext(e.injecting(r.Context()))
+		r = r.WithContext(context.WithValue(e.injecting(r.Context()), addressKey{}, r.URL))
 		e.inject(r.Context(), page)
+		injectFields(r.Context(), reflect.ValueOf(page), r.URL)
 		fillURL(reflect.ValueOf(page), r.URL.Query())
 		if err := callHook(reflect.ValueOf(page), "Mount", r.Context(), r); err != nil {
 			e.pageError(w, r, err)
 			return
 		}
+		injectFields(r.Context(), reflect.ValueOf(page), r.URL)
 		if err := callHook(reflect.ValueOf(page), "HandleParams", r.Context(), r); err != nil {
 			e.pageError(w, r, err)
 			return
@@ -784,8 +786,8 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		flash := e.pageFlash(r) // what the form that came here flashed
 		if !stateless && r.Header.Get("X-Live-Navigate") != "" {
 			if held := e.heldSession(r.Header.Get("X-Live-Session"), r); held != nil {
-				if p, ok := held.navigate(r.Context(), page, r, flash); ok {
-					e.serveNavigate(w, r, layout, page, held, p)
+				if p, title, ok := held.navigate(r.Context(), page, r, flash); ok {
+					e.serveNavigate(w, r, layout, title, held, p)
 					return
 				}
 			}
@@ -807,9 +809,9 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			return
 		}
 		s.born = time.Now()
-		s.req = r.Clone(context.Background())
+		s.req = pageRequest(r)
 		s.flash = flash
-		html, err := s.renderRoot(r.Context())
+		html, title, err := s.renderInitial(r.Context())
 		if err != nil {
 			e.pageError(w, r, err)
 			return
@@ -829,7 +831,7 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 				admitted = true
 			}
 		}
-		doc, err := e.document(r.Context(), layout, page, html)
+		doc, err := e.document(r.Context(), layout, title, html)
 		if err == nil && layout != nil {
 			err = e.checkRelativeForms(r.URL, doc)
 		}
@@ -838,12 +840,12 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			return
 		}
 		if !admitted {
-			e.serveDocument(w, r, page, doc, html)
+			e.serveDocument(w, r, title, doc, html)
 			return
 		}
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.pageOwner(w, r), expires: time.Now().Add(e.cfg.SessionTTL)})
 		admitted = false // the pending session now owns the slot
-		e.serveDocument(w, r, page, doc, html)
+		e.serveDocument(w, r, title, doc, html)
 		if s.eager.Load() {
 			// <Suspense eager>: the deferred values load while the
 			// browser loads the page.
@@ -877,10 +879,10 @@ func (e *Engine) layoutFor(page any) (*componentType, error) {
 
 // document is the page's first render inside its layout; ctx is the
 // request's, for the layout's Init and its components.
-func (e *Engine) document(ctx context.Context, ct *componentType, page any, content string) (string, error) {
+func (e *Engine) document(ctx context.Context, ct *componentType, title, content string) (string, error) {
 	nonce := nonceAttr(nonceOf(ctx))
 	data := LayoutData{
-		Title:   titleOf(page),
+		Title:   title,
 		Content: template.HTML(content),
 		Script: e.bundle().scriptTag(e.cfg.Prefix, nonce) +
 			template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"`+nonce+`></script>`),

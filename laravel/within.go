@@ -11,6 +11,8 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/liveforge/laravel-go-liveview/internal/requestfield"
+
 	"go.laravel.com"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
@@ -260,7 +262,7 @@ func (p *Package) plan(t reflect.Type, vals []reflect.Value) []injection {
 	var plan []injection
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if f.Anonymous {
+		if f.Anonymous || f.IsExported() && (requestfield.Is(f.Type) || f.Type == reflect.TypeFor[*url.URL]()) {
 			continue
 		}
 		srcs := by[f.Type]
