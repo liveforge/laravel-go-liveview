@@ -209,6 +209,9 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		}
 	}
 	p.appCfg = r.Config()
+	if c := r.Config(); c != nil && p.cfg.FormKey == nil {
+		p.cfg.FormKey = formKey(c.App.Key)
+	}
 	if c := r.Config(); c != nil {
 		// Where the framework reads the manifest too: a binary deployed
 		// without public/ gets the embedded one there.
@@ -221,6 +224,8 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.mw = m
 		// The app's plain views read their request as live ones do.
 		m.Web.Append(web.MiddlewareFunc(viewRequest))
+		// A live form's answer comes back signed.
+		m.Web.Append(web.MiddlewareFunc(p.formReceipt))
 	})
 	// One set of helpers for live templates and the app's other views:
 	// request and string abilities, then the app's own.
@@ -284,6 +289,31 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		route.Get(strings.TrimSuffix(prefix, "/")+"/s/{id}/error/{n}", p.errorPage).Name("live.error")
 		route.Any(strings.TrimSuffix(prefix, "/")+"/{path...}", p.handler(p.engine.Runtime())).
 			Name("live.runtime").Timeout(0).Limits(web.Limits{Body: web.NoLimit})
+	})
+	// The framework registers bare routes after all web and API routes.
+	// Checking earlier would reject actions declared after their page.
+	r.Bare(func(router *routing.Router, _ *config.Config) {
+		if p.dev || err != nil {
+			return
+		}
+		paths := map[string][]string{}
+		for _, route := range router.Routes() {
+			if route.URI == "" {
+				continue
+			}
+			methods, exists := paths[route.URI]
+			if exists && len(methods) == 0 {
+				continue
+			}
+			if len(route.Methods) == 0 {
+				paths[route.URI] = nil
+			} else {
+				paths[route.URI] = append(methods, route.Methods...)
+			}
+		}
+		if problem := p.engine.SetFormRoutes(paths); problem != nil {
+			panic(problem)
+		}
 	})
 	if err != nil && strings.Contains(err.Error(), "no component") {
 		err = fmt.Errorf("%w (start the app with laravel live:dev, or build it with laravel live:build: both register components)", err)

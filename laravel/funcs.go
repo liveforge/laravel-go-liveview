@@ -183,6 +183,10 @@ func contextFuncs(ctx context.Context) template.FuncMap {
 		return "", err
 	}
 	out["session"] = func(key string) (any, error) {
+		// What the form that brought the page here flashed, first.
+		if v, ok := live.FormFlash(ctx, key); ok {
+			return v, nil
+		}
 		s, err := sess("session")
 		if s == nil {
 			return nil, err

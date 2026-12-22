@@ -1,12 +1,16 @@
 package livetest
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	live "github.com/liveforge/laravel-go-liveview"
 	"github.com/liveforge/laravel-go-liveview/internal/testhook"
 )
 
@@ -105,46 +109,127 @@ func (e *Element) Submit() *Page {
 	if form == nil {
 		p.t.Fatalf("livetest: %q is not in a form", e.sel)
 	}
-	if _, ok := form.attr("lv-action"); ok {
-		return p.action(form)
+	if _, ok := form.attr("lv-form"); ok {
+		return p.postForm(form)
 	}
 	if _, ok := form.attr("lv-submit"); !ok {
-		p.t.Fatalf("livetest: the form of %q has no @submit or lv-action", e.sel)
+		p.t.Fatalf("livetest: the form of %q has no @submit and doesn't post (method=\"post\" and an action)", e.sel)
 	}
 	return p.fire(form, "submit", nil)
 }
 
-// action posts an lv-action form to its route, as the browser does, and
-// hands the page the answer: a 422's errors, or the success.
-func (p *Page) action(form *node) *Page {
+// formAnswer is what a form's route answered, from its receipt.
+type formAnswer struct {
+	Status   int            `json:"status"`
+	Redirect string         `json:"redirect"`
+	Flash    map[string]any `json:"flash"`
+}
+
+// postForm posts a live form to its action, as the client does: in the
+// background, with the page's session and the form's key. The app's
+// middleware signs the answer; a redirect (without lv-success) renders
+// its page into the session, anything else goes to the page with the
+// receipt, as the browser sends it.
+func (p *Page) postForm(form *node) *Page {
 	p.t.Helper()
+	if p.doH == nil {
+		p.t.Fatalf("livetest: submitting a form needs the response's headers, for its receipt: drive the page with DriveHeaders (livetest.New and laravel/livetest do)")
+	}
 	target := form.get("action")
-	if target == "" {
-		p.t.Fatalf("livetest: the lv-action form has no action")
+	base, err := url.Parse(p.path)
+	if err != nil {
+		p.t.Fatalf("livetest: invalid page URL %q: %v", p.path, err)
 	}
-	method := strings.ToUpper(form.get("method"))
-	if method == "" {
-		method = http.MethodPost
+	dest, err := base.Parse(target)
+	if err != nil {
+		p.t.Fatalf("livetest: invalid action %q: %v", target, err)
 	}
-	r := httptest.NewRequest(method, target, strings.NewReader(url.Values(p.formValues(form)).Encode()))
+	target = dest.String()
+	enc := url.Values(p.formValues(form)).Encode()
+	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(enc))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if p.sid == "" {
+		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Referer", "http://localhost"+p.path)
+		status, h, body := p.doH(r)
+		answer := &formAnswer{Status: status}
+		if status >= 300 && status < 400 {
+			answer.Redirect = h.Get("Location")
+			u, err := r.URL.Parse(answer.Redirect)
+			if err != nil || answer.Redirect == "" {
+				p.t.Fatalf("livetest: invalid redirect %q", answer.Redirect)
+			}
+			target = u.RequestURI()
+			status, body = p.do(httptest.NewRequest(http.MethodGet, target, nil))
+		}
+		if status != http.StatusOK && status != http.StatusUnprocessableEntity {
+			p.t.Fatalf("livetest: form answered %d: %s", status, clip(body))
+		}
+		next := loadPage(p.t, p.do, p.doH, target, body)
+		next.Body = p.Body
+		next.answer = answer
+		*p.state = *next.state
+		return p
+	}
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("X-Requested-With", "XMLHttpRequest")
-	status, body := p.do(r)
-	args := map[string]any{"name": form.get("lv-action"), "then": form.get("lv-success")}
-	switch {
-	case status == http.StatusUnprocessableEntity:
-		var res struct {
-			Errors map[string]any `json:"errors"`
-		}
-		if err := jsonUnmarshal(body, &res); err != nil {
-			p.t.Fatalf("livetest: %s %s answered 422 without JSON errors: %s", method, target, clip(body))
-		}
-		args["errors"] = res.Errors
-	case status >= 400:
-		p.t.Fatalf("livetest: %s %s answered %d: %s", method, target, status, clip(body))
+	r.Header.Set(live.FormHeader, form.get("lv-form"))
+	r.Header.Set("X-Live-Session", p.sid)
+	status, header, body := p.doH(r)
+	receipt := header.Get(live.ReceiptHeader)
+	if receipt == "" {
+		p.t.Fatalf("livetest: POST %s answered %d without a receipt: is the app's handler behind Engine.Forms (livelaravel signs on its web routes)? %s", target, status, clip(body))
 	}
-	return p.inScope(form).event("$action", args)
+	payload, _, _ := strings.Cut(receipt, ".")
+	raw, _ := base64.RawURLEncoding.DecodeString(payload)
+	var a formAnswer
+	if err := json.Unmarshal(raw, &a); err != nil {
+		p.t.Fatalf("livetest: the receipt of POST %s: %v", target, err)
+	}
+	p.answer = &a
+	if _, then := form.attr("lv-success"); a.Status < 400 && a.Redirect != "" && !then {
+		return p.followForm(a.Redirect, receipt)
+	}
+	return p.inScope(form).event(live.ActionEvent, map[string]any{"receipt": receipt, "body": body, "bag": form.get("name")})
+}
+
+// followForm renders the page a form's redirect names into the session,
+// as the browser's navigate does, the receipt bringing its flash.
+func (p *Page) followForm(to, receipt string) *Page {
+	p.t.Helper()
+	u, err := url.Parse(to)
+	if err != nil {
+		p.t.Fatalf("livetest: the form redirected to %q: %v", to, err)
+	}
+	r := httptest.NewRequest(http.MethodGet, u.RequestURI(), nil)
+	r.Header.Set("Accept", "application/vnd.live+json, text/html")
+	r.Header.Set("X-Live-Navigate", "1")
+	r.Header.Set("X-Live-Session", p.sid)
+	r.Header.Set(live.ReceiptHeader, receipt)
+	status, body := p.do(r)
+	var nav struct {
+		Patch *msg `json:"patch"`
+	}
+	if status != http.StatusOK || json.Unmarshal([]byte(body), &nav) != nil || nav.Patch == nil {
+		p.t.Fatalf("livetest: following the form's redirect to %s: status %d, not a live page this session could show: %s", to, status, clip(body))
+	}
+	p.path = u.RequestURI()
+	p.apply([]msg{*nav.Patch})
+	return p
+}
+
+// AssertFlash fails unless the route of the form submitted last flashed
+// want under key (back()->with("status", want)).
+func (p *Page) AssertFlash(key string, want any) *Page {
+	p.t.Helper()
+	if p.answer == nil {
+		p.fail("want the flash %s = %v; no form was submitted", key, want)
+		return p
+	}
+	if got := p.answer.Flash[key]; fmt.Sprint(got) != fmt.Sprint(want) {
+		p.fail("want the flash %s = %v; got %v (all: %v)", key, want, got, p.answer.Flash)
+	}
+	return p
 }
 
 // Fill types value into an input, textarea or select: a bound field

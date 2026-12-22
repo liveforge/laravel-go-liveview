@@ -28,6 +28,10 @@ type handlerUse struct {
 	nargs int // -1: no parentheses, the client sends what it has
 	file  string
 	line  int
+	// A form's (nargs formUse): its key, its route when the template
+	// names one, and its lv-success and lv-error handlers.
+	form, route, success, fail string
+	action, method             string // literal path and effective method, when known
 }
 
 var domEvents = map[string]bool{
@@ -380,6 +384,11 @@ const (
 	bindUse     = -2
 	bindFileUse = -3
 	bindPathUse = -4 // bind:value="Form.Items[$i].Name"
+	// receiptUse is a handler a form's lv-success or lv-error names: it
+	// runs on a verified receipt only, never as a plain event.
+	receiptUse = -5
+	// formUse records a live form: not a handler.
+	formUse = -6
 )
 
 // bindAttrs compiles bind:value="Query" (and bind:checked="Done") on a

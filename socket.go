@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -66,6 +67,7 @@ type clientScript struct {
 func (e *Engine) client() *clientScript {
 	e.clientOnce.Do(func() {
 		src := strings.Replace(string(clientJS), "__LIVE_PREFIX__", template.JSEscapeString(e.cfg.Prefix), 1)
+		src = strings.Replace(src, "__LIVE_MAX_UPLOAD__", strconv.FormatInt(e.cfg.MaxUpload, 10), 1)
 		sum := sha256.Sum256([]byte(src))
 		var b bytes.Buffer
 		zw, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)

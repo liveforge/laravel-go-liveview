@@ -31,6 +31,9 @@ type Session struct {
 	e     *Engine
 	id    string
 	page  any
+	// flash is what the form whose redirect brought the page here
+	// flashed (receipt.go), until the page moves again.
+	flash map[string]any
 
 	// states are the States the page and its live components own, by
 	// their shared value (state.go).
@@ -368,6 +371,11 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 			shown, err = s.actionDone(ctx, target, args)
 			valid = err == nil && len(shown) == 0
 		default:
+			if s.e.receiptOnly(name) {
+				// A form's lv-success or lv-error: run by its receipt.
+				err = &NoHandlerError{Name: name, Page: fmt.Sprintf("%T", target)}
+				break
+			}
 			if err = s.e.browserMayCall(target, name); err != nil {
 				break
 			}
@@ -724,7 +732,15 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 		return &NoHandlerError{Name: name, Page: fmt.Sprintf("%T", target)}
 	}
 	in := []reflect.Value{reflect.ValueOf(ctx)}
-	if pos, ok := args["$args"].([]any); ok {
+	if res, ok := args["$response"].(Response); ok {
+		// A form's lv-success or lv-error: the route's answer, or nothing.
+		switch {
+		case mt.NumIn() == 2 && mt.In(1) == responseType:
+			in = append(in, reflect.ValueOf(res))
+		case mt.NumIn() != 1:
+			return fmt.Errorf("live: %T.%s takes a live.Response or nothing, as a form's lv-success or lv-error", target, name)
+		}
+	} else if pos, ok := args["$args"].([]any); ok {
 		// @click="Move(.ID, 1)": arguments by position.
 		if len(pos) != mt.NumIn()-1 {
 			return &PublicError{Msg: fmt.Sprintf("live: %s takes %d arguments, got %d", name, mt.NumIn()-1, len(pos))}

@@ -229,8 +229,8 @@ func withoutAttrs(src string, i int, t *tagToken, cut []tagAttr) string {
 }
 
 // translateTemplate readies a template file's text for the compiler:
-// HTML comments out, :for loops, then Go syntax, then :if chains and
-// bound attributes.
+// HTML comments out, :for loops, then Go syntax, then :if chains, the
+// forms that post, and bound attributes.
 func translateTemplate(file, src string, root reflect.Type, funcs map[string]bool, helpers map[string]importedHelper, strict bool) (string, error) {
 	src, err := forDirectives(file, dropComments(src))
 	if err == nil {
@@ -238,6 +238,9 @@ func translateTemplate(file, src string, root reflect.Type, funcs map[string]boo
 	}
 	if err == nil {
 		src, err = ifDirectives(file, src)
+	}
+	if err == nil {
+		src, err = liveForms(file, src)
 	}
 	if err == nil {
 		src, err = bindAttrs(file, src)

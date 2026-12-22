@@ -242,22 +242,155 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 
 ### Forms that post to a route
 
-A form can post to one of the app's named routes instead, keeping the
-route's `r.Validate` and working without JavaScript:
+A form can be the form a Laravel app already writes: an `action`, the
+method you mean, and the route validating with `r.Validate` and
+redirecting back with a flash. It works without JavaScript; with it,
+liveview posts it in the background and acts on the route's real answer.
 
 ```html
-<form lv-action="orders.store" lv-success="Saved">
-  <input name="email"> {{error "email"}}
-</form>
+<p :if='session("status") != nil' role="status">{{ session("status") }}</p>
+
+<Dialog :open="FormOpen">
+  <form id="product-form" novalidate
+        :action='Editing.ID != 0 ? route("products.update", "product", Editing.ID) : route("products.store")'
+        :method='Editing.ID != 0 ? "put" : "post"'>
+    <Input name="name" label="Name" :value="Editing.Name" />
+  </form>
+  <slot:footer><Button type="submit" form="product-form">Save</Button></slot:footer>
+</Dialog>
 ```
 
-- The form gets `action="{{route "orders.store"}}"`, `method="post"` and,
-  when the app has `csrfToken`, a hidden `_token`.
-- With JavaScript, the browser posts it asking for JSON. A 422's errors
-  show through `{{error}}`; a success clears them and runs the
-  `lv-success` handler, or, without one, follows the route's redirect.
-- It needs a `route` function (livelaravel has one). `lv-action` on
-  another tag, or a value that isn't a route's name, fails at load.
+```go
+func Store(r *web.Request) *web.Response {
+	in, err := r.Validate[ProductForm]()
+	if err != nil {
+		return web.Fail(err) // 422 with errors; without JS, back with errors and old input
+	}
+	// … save
+	return web.Back().With("status", in.Name+" added.")
+}
+```
+
+The page needs no save handler: `Edit(id)` only picks the row and opens
+the dialog. The route redirects back, so the page refreshes in place: the
+rows load again, `FormOpen` is false again (the dialog closes), and the
+flash shows.
+
+**Which forms.** Every `<form>` in a page's, component's or layout's
+template whose `method` is `post`, `put`, `patch` or `delete`, or that
+has an `action` (or `lv-action`) and no method. These stay the browser's:
+
+| Form | What happens |
+|---|---|
+| `method="get"` | a navigation, live where the page supports it |
+| `@submit="…"` | the page's handler, as before |
+| `target="…"` | the browser posts it |
+| `action` on another site | the browser posts it, with no token added |
+| `lv-native` | the browser posts it, reloading the page; it keeps `_method` and the token |
+
+**Checking routes.** After Laravel registers the web and API routes,
+LiveView checks literal paths such as `action="/products/42"` against
+the route patterns and the form's effective method. A typo reports the
+template, line and a nearby route when available. A relative action such
+as `action="save"` is checked when its page URL is known. An expression such as
+`:action='route("products.update", "id", ID)'` resolves at render time.
+Outside Laravel, supply the route patterns with
+`lv.SetFormRoutes(map[string][]string{"/products/{id}": {"PUT"}})`
+after registering routes and check the returned error.
+
+**The method.** A browser reads `method="put"` as GET, so the form
+becomes `method="post"` with `<input type="hidden" name="_method"
+value="PUT">`, which Laravel reads as PUT, with or without JavaScript.
+`:method="…"` does the same with the value it renders. A form with a
+method and a `_method` field of its own fails at load, since the two
+could disagree. `method` takes get, post, put, patch or delete;
+anything else fails at load.
+
+**CSRF.** When the app has `csrfToken` (livelaravel does), a form that
+posts gets `<input type="hidden" name="_token">`, unless it has a
+`_token` field (or `{{csrfField}}`) already, its action is another
+site's, or its `:method` renders as GET (the token would end up in the
+address). The background post also sends `X-XSRF-TOKEN` from the
+`XSRF-TOKEN` cookie. If the token was renewed (a sign-in or sign-out in
+another tab) and Laravel refuses it, the post is tried once more with
+the cookie's; failing again, the page shows "This page has expired" with
+a Reload button.
+
+**The post.** The body is URL-encoded, or multipart for
+`enctype="multipart/form-data"` (its progress as `data-progress`,
+0 to 100, on the form), with the form's fields and the submit button's
+name and value. While it posts the form has `aria-busy` and
+`data-loading`, and a second submit is ignored. The browser's own checks
+(`required`, `type="email"`) still stop a submit unless the form has
+`novalidate`; write it when the route's messages should show instead.
+
+Run `live vet ./...` to list forms that now post in the background
+and to find required fields where `novalidate` would let the server
+supply the validation messages. These hints do not fail the build.
+
+`Config.MaxUpload` sets a per-file limit in bytes for background multipart
+posts. For example, `MaxUpload: 5 << 20` allows each file up to 5 MiB.
+Zero disables the browser check. Enforce the limit on the server as well.
+
+**Pages without a live connection.** A stateless `live.Component` page
+posts with `Accept: text/html` and no live form or session headers.
+Laravel redirects normally, flashing errors and old input when validation
+fails. The browser applies the returned HTML in place, keeping scroll and
+focus. It uses the first response after the redirect so that a second GET
+cannot consume the flash. A stateless page cannot declare `lv-success`
+or `lv-error`. Use `live.LiveComponent` for a page with response handlers.
+
+**The answer on a connected page is signed.** livelaravel's middleware on the web routes
+handles a request carrying `X-Live-Form`: a redirect becomes
+`200 {"redirect": url}`, what the route flashed moves into the answer
+(so a later page load doesn't show it again), and the response gets
+`X-Live-Receipt`, an HMAC (keyed from `APP_KEY`) over the live session,
+the form, a one-time nonce, the route, the status, the redirect, the
+flash and a hash of the body. The page verifies it (signature, session,
+age of at most two minutes, unused nonce, body) before it acts, so the
+browser can't run `lv-success` with no post behind it, nor show errors
+the server never named.
+
+| The route answers | With `lv-success` / `lv-error` | Without |
+|---|---|---|
+| a redirect to the same page | `lv-success` runs | the page refreshes in place, the flash in `session("status")` |
+| a redirect to another page | `lv-success` runs | a live navigation there |
+| 2xx without a redirect | `lv-success` runs | the form's errors clear |
+| 422 | the errors show on the fields; `lv-error` runs | the errors show on the fields |
+| 403, 404, 5xx | `lv-error` runs | a toast with the response's `message` |
+| a file (`Content-Disposition: attachment`) | saved as a download | saved as a download |
+
+The handlers take the route's answer, or nothing:
+
+```go
+func (p *Orders) Saved(ctx context.Context, res live.Response) error {
+	var created struct{ ID int64 }
+	if res.JSON(&created) == nil {
+		return p.Open(ctx, created.ID)
+	}
+	return nil
+}
+// live.Response: Status, Route, Redirect, Errors, Flash(key), Body(), JSON(&v)
+```
+
+A handler named only by `lv-success` or `lv-error` runs on a verified
+receipt alone: called by name, as a crafted event, it's refused like a
+handler the page doesn't have.
+
+- A form's errors are kept under its `name`, else its route's name,
+  else its action's path. `error("email")` reads the form submitted
+  last; `error("email", "products.update")` picks one.
+- `lv-action="orders.store"` is short for
+  `action="{{route "orders.store"}}" method="post"`; it needs a `route`
+  function (livelaravel has one), and on another tag, or with a value
+  that isn't a route's name, it fails at load.
+- Outside livelaravel, put `Engine.Forms` in front of the app's routes:
+  `http.ListenAndServe(":8080", lv.Forms(mux))`. It signs the same way,
+  without the flash. Several processes behind one address need a shared
+  `Config.FormKey` (livelaravel derives one from `APP_KEY`).
+- Without JavaScript every such form is already valid: an action,
+  `method="post"`, `_method`, `_token`. It posts in full, and Laravel's
+  redirect back shows the flash, the errors and the old input.
 
 ### Rows
 
@@ -1689,8 +1822,11 @@ func TestLevels(t *testing.T) {
   `Find("input[name=title]").Fill("Pens")`, `Check()`, `Uncheck()`,
   `Find("form").Submit()`, plus `Text()` and `Attr(name)`. A click that
   would do nothing fails the test. `Count(selector)` counts matches.
-  `Submit()` on an `lv-action` form posts it to its route through the app
-  and shows the route's 422 or runs `lv-success`, as the browser does.
+  `Submit()` on a form that posts sends it to its route through the app,
+  as the browser does, with a real receipt: the route's 422 shows, a
+  redirect refreshes the page, `lv-success` runs.
+  `AssertRedirect("/levels")` and `AssertFlash("status", "Level added.")`
+  check what the route answered.
 - `livetest.State[*Levels](page)` is the page's struct (or a live
   component's, after `Component`), to assert on Go values.
 - A [page script](#page-scripts)'s code runs in the browser, not in a

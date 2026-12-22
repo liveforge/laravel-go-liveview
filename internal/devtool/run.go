@@ -100,6 +100,11 @@ func goCommand(ov *overlay, root, cmd string, args []string) error {
 	if _, err := ov.refresh(); err != nil {
 		return err
 	}
+	if cmd == "vet" {
+		if err := vetForms(root, os.Stderr); err != nil {
+			return err
+		}
+	}
 	if cmd == "build" && !SkipAssets {
 		ensureNPM(root, os.Stderr)
 		if err := buildAssets(root); err != nil {

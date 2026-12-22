@@ -122,6 +122,11 @@ type Config struct {
 	// their own limit (the field's max).
 	MaxMessage int64
 
+	// MaxUpload is the browser's per-file limit in bytes for multipart
+	// route forms. Zero leaves the limit to the route. Always enforce
+	// upload limits on the server too.
+	MaxUpload int64
+
 	// ErrorText decides the text a visitor sees for a failed event.
 	// Nil shows PublicError messages and a generic text for the rest.
 	ErrorText func(error) string
@@ -152,6 +157,12 @@ type Config struct {
 	// names: ones called from hand-written JS, or named by data
 	// (@click="{{.Action}}"). Read with StrictHandlers.
 	Handlers []string
+
+	// FormKey signs the receipts of live forms' background posts (see
+	// Engine.Forms). Nil: a key made when the process starts, which
+	// serves while one process answers both the post and the page; set
+	// it when several do. livelaravel derives it from the app's key.
+	FormKey []byte
 
 	// NoTracking renders every part of a page on each event. By default
 	// a part whose values haven't changed since the browser got it is
@@ -405,6 +416,13 @@ type Engine struct {
 	scripts   *scriptBundle    // the component scripts, served under Prefix
 	colocated bool             // templates sit beside their structs (live.Files)
 	recent    recentEvents     // the last events, for Debug
+
+	formKey []byte   // signs form receipts (receipt.go)
+	nonces  nonceSet // receipts used
+	// forms are the live forms the templates hold, by key: their
+	// lv-success and lv-error handlers and the route they name.
+	forms      atomic.Pointer[map[string]formInfo]
+	formRoutes atomic.Pointer[formRouteTable]
 }
 
 type pendingSession struct {
@@ -428,7 +446,7 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.Bus != nil {
 		setBus(cfg.Bus)
 	}
-	e := &Engine{cfg: cfg, colocated: appColocated(colocatedPackages())}
+	e := &Engine{cfg: cfg, colocated: appColocated(colocatedPackages()), formKey: formKeyOf(cfg)}
 	t, err := e.parse()
 	if err != nil {
 		if !cfg.Dev {
@@ -505,6 +523,11 @@ func (e *Engine) parse() (*template.Template, error) {
 	if err != nil {
 		return nil, err
 	}
+	if routes := e.formRoutes.Load(); routes != nil {
+		if err := e.indexFormRoutes(handlers, routes.paths); err != nil {
+			return nil, err
+		}
+	}
 	e.reportUntracked(untracked)
 	e.brokenMu.Lock()
 	e.broken = broken
@@ -513,6 +536,7 @@ func (e *Engine) parse() (*template.Template, error) {
 		e.handlers = handlers
 	}
 	e.named.Store(namedHandlers(handlers))
+	e.forms.Store(formsOf(handlers))
 	if e.cfg.Vite {
 		// The Vite plugin builds the components'; the pages' are served
 		// here.
@@ -561,6 +585,9 @@ var builtinFuncs = template.FuncMap{
 	"lvBind":   lvBind,
 	"lvClass":  lvClass,
 	"lvSpread": lvSpread,
+
+	"lvFormMethod":  lvFormMethod,
+	"lvMethodField": lvMethodField,
 }
 
 // dict makes a map of names and values, to pass several to a
@@ -692,6 +719,11 @@ func (e *Engine) renderPage(ctx context.Context, s *Session, page any) (string, 
 		return "", err
 	}
 	if s != nil {
+		if s.req != nil {
+			if err := e.checkRelativeForms(s.req.URL, html); err != nil {
+				return "", err
+			}
+		}
 		s.drop("", r.seen)
 	}
 	return html, nil
@@ -703,11 +735,29 @@ func (e *Engine) renderPage(ctx context.Context, s *Session, page any) (string, 
 // Page panics when the page's template names an @event handler the page
 // doesn't have, or calls one with the wrong number of arguments.
 func (e *Engine) Page(newPage func() any) http.Handler {
-	if err := checkHooks(reflect.TypeOf(newPage()), true); err != nil {
+	pt := reflect.TypeOf(newPage())
+	if err := checkHooks(pt, true); err != nil {
 		panic(err)
 	}
-	if err := e.checkHandlers(newPage()); err != nil {
+	prototype := newPage()
+	if err := e.checkHandlers(prototype); err != nil {
 		panic(err)
+	}
+	stateless := statelessPage(pt)
+	if stateless {
+		// Preserve existing event forms and page scripts that use the
+		// connection, even on a page declared with Component.
+		t, _ := e.templates()
+		name := e.templateOf(t, prototype)
+		for _, u := range e.handlers[name+".html"] {
+			if u.nargs != formUse {
+				stateless = false
+				break
+			}
+		}
+		if scripts, ok := pageScripts.Load(t); ok && scripts.(map[string]*pageScript)[name] != nil {
+			stateless = false
+		}
 	}
 	layout, err := e.layoutFor(newPage())
 	if err != nil {
@@ -728,22 +778,23 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			e.pageError(w, r, err)
 			return
 		}
-		if r.Header.Get("X-Live-Navigate") != "" {
+		flash := e.pageFlash(r) // what the form that came here flashed
+		if !stateless && r.Header.Get("X-Live-Navigate") != "" {
 			if held := e.heldSession(r.Header.Get("X-Live-Session"), r); held != nil {
-				if p, ok := held.navigate(r.Context(), page, r); ok {
+				if p, ok := held.navigate(r.Context(), page, r, flash); ok {
 					e.serveNavigate(w, r, layout, page, held, p)
 					return
 				}
 			}
 		}
-		if !e.admit() {
+		if !stateless && !e.admit() {
 			w.Header().Set("Retry-After", "5")
 			http.Error(w, "live: too many sessions", http.StatusServiceUnavailable)
 			return
 		}
-		stored := false
+		admitted := !stateless
 		defer func() {
-			if !stored {
+			if admitted {
 				e.live.Add(-1)
 			}
 		}()
@@ -754,18 +805,41 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		}
 		s.born = time.Now()
 		s.req = r.Clone(context.Background())
+		s.flash = flash
 		html, err := s.renderRoot(r.Context())
 		if err != nil {
 			e.pageError(w, r, err)
 			return
 		}
+		// A Component page has no connection of its own. Keep a session
+		// only if the render brought live children or deferred work.
+		if stateless {
+			if len(s.comps) == 0 && !s.waits() {
+				testhook.Drop(s.id)
+				html = stripMarkers(s.first)
+			} else {
+				if !e.admit() {
+					w.Header().Set("Retry-After", "5")
+					http.Error(w, "live: too many sessions", http.StatusServiceUnavailable)
+					return
+				}
+				admitted = true
+			}
+		}
 		doc, err := e.document(r.Context(), layout, page, html)
+		if err == nil && layout != nil {
+			err = e.checkRelativeForms(r.URL, doc)
+		}
 		if err != nil {
 			e.pageError(w, r, err)
 			return
 		}
+		if !admitted {
+			e.serveDocument(w, r, page, doc, html)
+			return
+		}
 		e.pending.Store(s.id, &pendingSession{s: s, owner: e.pageOwner(w, r), expires: time.Now().Add(e.cfg.SessionTTL)})
-		stored = true
+		admitted = false // the pending session now owns the slot
 		e.serveDocument(w, r, page, doc, html)
 		if s.eager.Load() {
 			// <Suspense eager>: the deferred values load while the
@@ -1160,6 +1234,16 @@ func (e *Engine) checkHandlers(page any) error {
 	return nil
 }
 
+// Only an explicit Component marker opts a page out of a connection.
+// Legacy page structs without either marker still handle events.
+func statelessPage(pt reflect.Type) bool {
+	if pt.Kind() != reflect.Pointer || pt.Elem().Kind() != reflect.Struct {
+		return false
+	}
+	f, ok := pt.Elem().FieldByName("Component")
+	return ok && f.Anonymous && f.Type == componentT && len(f.Index) == 1
+}
+
 // checkUses checks a template's handler and bind uses against pt, a
 // pointer to the struct that handles them.
 func checkUses(pt reflect.Type, uses []handlerUse) error {
@@ -1174,6 +1258,12 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 		}
 	}
 	for _, u := range uses {
+		if u.nargs == receiptUse && statelessPage(pt) {
+			return fmt.Errorf("live: %s:%d: lv-success and lv-error need a live page; %s embeds live.Component", u.file, u.line, page)
+		}
+		if u.nargs == formUse {
+			continue
+		}
 		if u.nargs == bindPathUse {
 			if err := checkBindPath(pt.Elem(), u.name); err != nil {
 				return fmt.Errorf("live: %s:%d: bind %q: %v", u.file, u.line, u.name, err)
@@ -1210,6 +1300,9 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 		mt := m.Type // receiver first
 		if mt.NumIn() < 2 || mt.In(1) != ctxType || mt.NumOut() > 1 || mt.NumOut() == 1 && mt.Out(0) != errType {
 			return fmt.Errorf("live: %s:%d: %s.%s is not an event handler: it takes a context.Context first and returns nothing or an error", u.file, u.line, page, u.name)
+		}
+		if u.nargs == receiptUse && (mt.NumIn() > 3 || mt.NumIn() == 3 && mt.In(2) != responseType) {
+			return fmt.Errorf("live: %s:%d: %s.%s takes a live.Response or nothing, as a form's lv-success or lv-error", u.file, u.line, page, u.name)
 		}
 		if u.nargs >= 0 && u.nargs != mt.NumIn()-2 {
 			return fmt.Errorf("live: %s:%d: %s takes %d arguments, the template passes %d", u.file, u.line, u.name, mt.NumIn()-2, u.nargs)

@@ -2,6 +2,7 @@
 // over a websocket, sends lv-* events and morphs the page with replies.
 (() => {
   "use strict";
+  const MAX_UPLOAD = Number("__LIVE_MAX_UPLOAD__");
   const PREFIX = "__LIVE_PREFIX__";
   // The page's Content-Security-Policy nonce (Config.Nonce), for the
   // <style> elements this script adds and the scripts a navigate brings.
@@ -501,53 +502,6 @@
       if (!el.name || el.getAttribute("aria-invalid") !== "true" || !owns(root, el)) return;
       el.setAttribute("data-lv-edited", "");
       edited(root);
-    });
-
-    // <form lv-action="orders.store"> posts to its route as the browser
-    // would, asking for JSON: a 422's errors, or the success, go to the
-    // server as "$action"; a success without lv-success follows the
-    // route's redirect.
-    listen("submit", async (ev) => {
-      const form = ev.target;
-      if (ev.defaultPrevented || !(form instanceof HTMLFormElement) || !form.hasAttribute("lv-action") || !owns(root, form)) return;
-      const method = (form.getAttribute("method") || "post").toUpperCase();
-      if (method === "GET") return;
-      ev.preventDefault();
-      if (form.lvPosting) return;
-      form.lvPosting = true;
-      form.setAttribute("aria-busy", "true");
-      const name = form.getAttribute("lv-action");
-      const then = form.getAttribute("lv-success") || "";
-      const done = (args) => {
-        const msg = { t: "event", c: scope(root, form), name: "$action", args: Object.assign({ name, then }, args) };
-        send(msg);
-        root.lvSubmits.set(msg.ref, form);
-      };
-      try {
-        const res = await fetch(form.action, {
-          method,
-          // As the browser would: urlencoded unless the form says multipart.
-          body: form.enctype === "multipart/form-data" ? new FormData(form, ev.submitter) : new URLSearchParams(new FormData(form, ev.submitter)),
-          headers: csrfHeaders({ Accept: "application/json", "X-Requested-With": "XMLHttpRequest" }),
-          credentials: "same-origin",
-        });
-        if (res.status === 422) {
-          const body = await res.json().catch(() => ({}));
-          done({ errors: body.errors || {} });
-        } else if (!res.ok) {
-          toast("live: " + name + " answered " + res.status, "error");
-        } else if (!then && res.redirected) {
-          done({});
-          go(res.url, {});
-        } else {
-          done({});
-        }
-      } catch (e) {
-        toast("live: " + name + " failed: " + e.message, "error");
-      } finally {
-        form.lvPosting = false;
-        form.removeAttribute("aria-busy");
-      }
     });
 
     const busy = new Map(); // ref -> element
@@ -2296,6 +2250,167 @@
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // Forms outside a live root (including stateless pages and layouts)
+  // use ordinary HTML responses. A root also owns its teleport outlets.
+  document.addEventListener("submit", (ev) => {
+    const form = ev.target;
+    if (ev.defaultPrevented || !(form instanceof HTMLFormElement) || !form.hasAttribute("lv-form") || form.method !== "post") return;
+    const button = ev.submitter;
+    if (button && (button.hasAttribute("formtarget") || button.hasAttribute("formmethod"))) return;
+    const u = new URL(button && button.hasAttribute("formaction") ? button.formAction : form.action, location.href);
+    if (u.origin !== location.origin) return;
+    ev.preventDefault();
+    if (!form.lvPosting) postForm(roots.find((r) => owns(r, form)), form, u, button);
+  });
+
+  async function postForm(root, form, u, submitter) {
+    form.lvPosting = true;
+    form.setAttribute("aria-busy", "true");
+    form.setAttribute("data-loading", "");
+    const multipart = form.enctype === "multipart/form-data";
+    try {
+      const data = new FormData(form, submitter);
+      if (multipart && MAX_UPLOAD > 0) {
+        for (const file of data.values()) {
+          if (file instanceof File && file.size > MAX_UPLOAD) {
+            return toast("The file exceeds the upload limit of " + MAX_UPLOAD + " bytes.", "error");
+          }
+        }
+      }
+      const post = (token) => {
+        if (token) data.set("_token", token);
+        const headers = csrfHeaders(root ? {
+          Accept: "application/json", "X-Requested-With": "XMLHttpRequest",
+          "X-Live-Form": form.getAttribute("lv-form"), "X-Live-Session": root.getAttribute("data-lv-session"),
+        } : { Accept: "text/html" });
+        return multipart ? uploadForm(form, u, data, headers) : fetch(u.href, { method: "POST", body: new URLSearchParams(data), headers, credentials: "same-origin" });
+      };
+      let res = await post();
+      if (res.status === 403 && res.headers.get("X-CSRF-Error") === "token-mismatch") {
+        // The token was renewed (a sign-in or sign-out elsewhere): once
+        // more with the cookie's, which is always the current one.
+        const m = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);
+        res = m ? await post(decodeURIComponent(m[1])) : res;
+        if (res.status === 403 && res.headers.get("X-CSRF-Error") === "token-mismatch") return expired();
+      }
+      const disposition = res.headers.get("Content-Disposition") || "";
+      if (/^\s*attachment/i.test(disposition)) return download(await res.blob(), disposition);
+      const body = await res.text();
+      if (!root) {
+        // fetch already followed the redirect. A second GET would lose
+        // the flash, validation errors and old input from the first one.
+        if (!form.isConnected || res.status === 204) return;
+        if (!(res.headers.get("Content-Type") || "").includes("text/html")) {
+          if (!res.ok) toast(formError(res.status, body), "error");
+          return;
+        }
+        const final = new URL(res.url || u.href);
+        if (final.origin !== location.origin) return location.assign(final.href);
+        const doc = new DOMParser().parseFromString(body, "text/html");
+        const active = document.activeElement;
+        const replace = final.pathname === location.pathname && final.search === location.search;
+        await visit(final, { formPage: { res, doc }, replace, keepScroll: true });
+        if (active && !active.isConnected && active.id) document.getElementById(active.id)?.focus({ preventScroll: true });
+        return;
+      }
+      const receipt = res.headers.get("X-Live-Receipt");
+      if (!receipt) {
+        // A route the app doesn't sign: as the browser would have it.
+        if (res.redirected) go(res.url, { visit: true });
+        else if (!res.ok) toast(formError(res.status, body), "error");
+        return;
+      }
+      let rc = {};
+      try {
+        rc = JSON.parse(atob(receipt.split(".")[0].replace(/-/g, "+").replace(/_/g, "/")));
+      } catch (e) {}
+      if (rc.status < 400 && rc.redirect && !form.hasAttribute("lv-success")) {
+        const to = new URL(rc.redirect, location.href);
+        const same = to.pathname === location.pathname && to.search === location.search;
+        return go(to.href, { visit: true, receipt, replace: same, keepScroll: same });
+      }
+      const msg = { t: "event", c: scope(root, form), name: "$action", args: { receipt, body, bag: form.getAttribute("name") || "" } };
+      root.lvSubmits.set(root.lvSend(msg), form);
+    } catch (e) {
+      toast("live: the form failed: " + e.message, "error");
+    } finally {
+      form.lvPosting = false;
+      form.removeAttribute("aria-busy");
+      form.removeAttribute("data-loading");
+      form.removeAttribute("data-progress");
+    }
+  }
+
+  // uploadForm posts a multipart form with XMLHttpRequest, for its
+  // progress: data-progress (0-100) on the form. It answers as fetch.
+  function uploadForm(form, u, data, headers) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open("POST", u.href);
+      x.withCredentials = true;
+      for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+      x.responseType = "blob";
+      x.upload.onprogress = (e) => e.lengthComputable && form.setAttribute("data-progress", String(Math.round((e.loaded / e.total) * 100)));
+      x.onerror = () => reject(new Error("network error"));
+      x.onload = () => {
+        const h = new Headers();
+        x.getAllResponseHeaders().trim().split(/[\r\n]+/).forEach((line) => {
+          const i = line.indexOf(":");
+          if (i > 0) h.append(line.slice(0, i).trim(), line.slice(i + 1).trim());
+        });
+        const res = new Response(x.status === 204 ? null : x.response, { status: x.status, headers: h });
+        Object.defineProperty(res, "redirected", { value: x.responseURL && x.responseURL !== u.href });
+        Object.defineProperty(res, "url", { value: x.responseURL });
+        resolve(res);
+      };
+      x.send(data);
+    });
+  }
+
+  // formError is a failed form's message: the route's JSON "message".
+  function formError(status, body) {
+    try {
+      const m = JSON.parse(body).message;
+      if (m) return m;
+    } catch (e) {}
+    return "live: the form's route answered " + status;
+  }
+
+  // download saves a form's file answer (Content-Disposition: attachment).
+  function download(blob, disposition) {
+    const m = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = m ? decodeURIComponent(m[1] || m[2]) : "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // expired tells the visitor the page's session ended (the token
+  // couldn't be renewed), with a button to load it again.
+  function expired() {
+    errorStyles();
+    if (document.querySelector(".lv-expired")) return;
+    const el = document.createElement("div");
+    el.className = "lv-toast lv-expired";
+    el.setAttribute("role", "alert");
+    el.textContent = "This page has expired. ";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "Reload";
+    b.onclick = () => location.reload();
+    el.appendChild(b);
+    let box = document.querySelector(".lv-toasts");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "lv-toasts";
+      document.body.appendChild(box);
+    }
+    box.appendChild(el);
+  }
+
   // csrfHeaders adds the XSRF-TOKEN cookie's value, as Axios does, for
   // apps whose middleware checks POSTs for it.
   function csrfHeaders(h) {
@@ -2458,8 +2573,10 @@
     if (a) prefetchLink(a);
   }, { passive: true });
 
-  async function fetchPage(u, held) {
+  async function fetchPage(u, held, receipt) {
     const headers = { Accept: "application/vnd.live+json, text/html", "X-Live-Navigate": "1" };
+    // A form's redirect: the page shows what its route flashed.
+    if (receipt) headers["X-Live-Receipt"] = receipt;
     if (layout.text != null) headers["X-Live-Layout"] = layout.key;
     if (held) headers["X-Live-Session"] = held.getAttribute("data-lv-session");
     const res = await fetch(u.href, { headers, credentials: "same-origin" });
@@ -2584,6 +2701,7 @@
   }
 
   async function visit(u, how) {
+    const kept0 = scrollY; // a form's page refreshing in place stays put
     progress(true);
     const live = roots.filter((r) => r.isConnected);
     const held = !how.remount && live.length === 1 && live[0].lvJoined() ? live[0] : null;
@@ -2592,8 +2710,8 @@
     const pre = prefetched.get(u.href);
     prefetched.delete(u.href);
     try {
-      got = pre && Date.now() - pre.at < prefetchFor ? await pre.p : null;
-      if (!got) got = await fetchPage(u, held);
+      got = how.formPage || (!how.receipt && pre && Date.now() - pre.at < prefetchFor ? await pre.p : null);
+      if (!got) got = await fetchPage(u, held, how.receipt);
     } catch (e) {
       got = null;
     }
@@ -2606,7 +2724,7 @@
     final.hash = u.hash;
     const have = assets(document);
     const fresh = patch ? [] : [...doc.querySelectorAll("[data-lv-root]")];
-    const fits = (patch ? held.isConnected : fresh.length) && [...assets(doc)].every((a) => have.has(a));
+    const fits = (patch ? held.isConnected : fresh.length || how.formPage) && [...assets(doc)].every((a) => have.has(a));
     if (!fits || final.origin !== location.origin) {
       progress(false);
       return location.assign(final.href);
@@ -2637,7 +2755,7 @@
       // Roots swap whole: each becomes a slot while the layout morphs.
       for (const r of document.querySelectorAll("[data-lv-root]")) r.replaceWith(document.createElement("lv-slot"));
       for (const r of fresh) r.replaceWith(doc.createElement("lv-slot"));
-      morph(document.body, document.adoptNode(doc.body), { lvIslands: new Map(), lvKeepValues: true, lvBody: bodyServer });
+      morph(document.body, document.adoptNode(doc.body), { lvIslands: new Map(), lvKeepValues: !how.formPage, lvBody: bodyServer });
       const slots = [...document.querySelectorAll("lv-slot")];
       slots.forEach((s, i) => (fresh[i] ? s.replaceWith(document.adoptNode(fresh[i])) : s.remove()));
       for (const r of fresh.slice(slots.length)) document.body.appendChild(document.adoptNode(r));
@@ -2678,10 +2796,11 @@
     for (const r of roots) if (r.isConnected) transition(r, "enter", waited);
     const target = final.hash && document.getElementById(decodeURIComponent(final.hash.slice(1)));
     if (how.pop && how.scroll != null) scrollTo(0, how.scroll);
+    else if (how.keepScroll) scrollTo(0, kept0);
     else if (target) target.scrollIntoView();
     else scrollTo(0, 0);
     const root = document.querySelector("[data-lv-root]");
-    if (root && !how.pop) {
+    if (root && !how.pop && !how.keepScroll) {
       if (!root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
       root.focus({ preventScroll: true });
     }

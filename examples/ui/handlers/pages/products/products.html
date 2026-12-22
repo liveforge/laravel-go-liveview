@@ -1,0 +1,52 @@
+<main class="mx-auto flex max-w-2xl flex-col gap-6 p-8">
+  <script setup>
+    import { Button, Dialog, Input } from "live/ui"
+  </script>
+
+  <a class="lu-link text-sm" href='{{ route "home" false }}'>← Components</a>
+
+  <header class="flex items-center justify-between gap-4">
+    <div>
+      <h1 class="text-xl font-semibold">Products</h1>
+      <p class="text-sm text-muted-foreground">Plain Laravel forms: each posts to its route, which redirects back with a flash.</p>
+    </div>
+    <Button @click="Add">Add product</Button>
+  </header>
+
+  <p :if='session("status") != nil' role="status" class="rounded-md border bg-muted px-4 py-2 text-sm" data-status>{{ session("status") }}</p>
+
+  <ul class="divide-y rounded-lg border" data-rows>
+    <li :for="_, p := range Rows" class="flex items-center justify-between gap-4 px-4 py-3">
+      <span><span class="font-medium">{{ p.Name }}</span> <span class="text-muted-foreground">€{{ p.Price }}</span></span>
+      <span class="flex gap-2">
+        <Button variant="outline" size="sm" @click="Edit(p.ID)">Edit</Button>
+        <Button variant="ghost" size="sm" @click="Remove(p.ID)">Delete</Button>
+      </span>
+    </li>
+  </ul>
+
+  <Dialog :open="FormOpen">
+    <slot:title :if="Editing.ID != 0">Edit product</slot:title>
+    <slot:title :else>Add product</slot:title>
+    <form id="product-form" class="flex flex-col gap-4" novalidate
+          :action='Editing.ID != 0 ? route("products.update", "product", Editing.ID) : route("products.store")'
+          :method='Editing.ID != 0 ? "put" : "post"'>
+      <Input label="Name" name="name" :value="Editing.Name" required />
+      <Input label="Price (€)" name="price" :value="Editing.Price" inputmode="decimal" required />
+    </form>
+    <slot:footer>
+      <Button variant="outline" data-close>Cancel</Button>
+      <Button type="submit" form="product-form">Save</Button>
+    </slot:footer>
+  </Dialog>
+
+  <Dialog :open="DeleteOpen" size="sm">
+    <slot:title>Delete {{ Editing.Name }}?</slot:title>
+    It leaves the catalogue. This can't be undone.
+    <form id="delete-form" :action='route("products.destroy", "product", Editing.ID)' method="delete"></form>
+    <slot:footer>
+      <Button variant="outline" data-close>Cancel</Button>
+      <Button type="submit" form="delete-form" variant="destructive">Delete</Button>
+    </slot:footer>
+  </Dialog>
+</main>

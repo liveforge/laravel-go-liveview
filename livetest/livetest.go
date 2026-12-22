@@ -48,11 +48,16 @@ func init() { testhook.On.Store(true) }
 // from its own (laravel/livetest does).
 type Doer func(r *http.Request) (status int, body string)
 
+// HeaderDoer is a Doer that returns the response's headers too: a live
+// form's answer carries its receipt in one (live.ReceiptHeader), so a
+// test that submits forms drives its page with DriveHeaders.
+type HeaderDoer func(r *http.Request) (status int, header http.Header, body string)
+
 // Client visits live pages of one handler, keeping cookies between
 // requests as a browser does.
 type Client struct {
 	t  testing.TB
-	do Doer
+	do HeaderDoer
 }
 
 // New is a client of h: a plain net/http handler, such as the mux that
@@ -60,7 +65,7 @@ type Client struct {
 func New(t testing.TB, h http.Handler) *Client {
 	jar, _ := cookiejar.New(nil)
 	base, _ := url.Parse("http://example.com/")
-	return &Client{t: t, do: func(r *http.Request) (int, string) {
+	return &Client{t: t, do: func(r *http.Request) (int, http.Header, string) {
 		for _, c := range jar.Cookies(base) {
 			r.AddCookie(c)
 		}
@@ -72,7 +77,7 @@ func New(t testing.TB, h http.Handler) *Client {
 		res := w.Result()
 		jar.SetCookies(base, res.Cookies())
 		b, _ := io.ReadAll(res.Body)
-		return res.StatusCode, string(b)
+		return res.StatusCode, res.Header, string(b)
 	}}
 }
 
@@ -80,7 +85,7 @@ func New(t testing.TB, h http.Handler) *Client {
 // page with Connected has run it when Visit returns.
 func (c *Client) Visit(path string) *Page {
 	c.t.Helper()
-	return Drive(c.t, c.do, path)
+	return DriveHeaders(c.t, c.do, path)
 }
 
 // Page is a live page a test drives.
@@ -90,20 +95,25 @@ type Page struct {
 }
 
 type state struct {
-	t      testing.TB
-	do     Doer
-	sid    string
-	prefix string
-	b      *treeclient.Browser
-	ref    int
-	filled map[*node]string // values Fill typed into plain inputs, by element
-	refs   map[string]any   // the page script's refs, as the browser holds them
-	dom    *node            // the parsed page, until the next change
+	t        testing.TB
+	do       Doer
+	sid      string
+	path     string
+	document string     // current HTML for a page without a live root
+	doH      HeaderDoer // do, with the headers; nil when Drive got a Doer
+	prefix   string
+	b        *treeclient.Browser
+	ref      int
+	filled   map[*node]string // values Fill typed into plain inputs, by element
+	refs     map[string]any   // the page script's refs, as the browser holds them
+	dom      *node            // the parsed page, until the next change
 
 	// Body is the page's first load.
 	Body string
 	// last is the reply to the last action.
 	last msg
+	// answer is what the route of the form submitted last answered.
+	answer *formAnswer
 }
 
 // msg is a message from the server.
@@ -135,11 +145,34 @@ var Wait = 5 * time.Second
 // Drive loads the live page at path through do and joins it.
 func Drive(t testing.TB, do Doer, path string) *Page {
 	t.Helper()
+	return drive(t, do, nil, path)
+}
+
+// DriveHeaders is Drive with a doer that returns the response's
+// headers, as a page whose forms a test submits needs.
+func DriveHeaders(t testing.TB, do HeaderDoer, path string) *Page {
+	t.Helper()
+	return drive(t, func(r *http.Request) (int, string) {
+		status, _, body := do(r)
+		return status, body
+	}, do, path)
+}
+
+func drive(t testing.TB, do Doer, doH HeaderDoer, path string) *Page {
+	t.Helper()
 	status, body := do(httptest.NewRequest("GET", path, nil))
 	if status != http.StatusOK {
 		t.Fatalf("livetest: GET %s: status %d: %s", path, status, clip(body))
 	}
+	return loadPage(t, do, doH, path, body)
+}
+
+func loadPage(t testing.TB, do Doer, doH HeaderDoer, path, body string) *Page {
+	t.Helper()
 	m := sessionAttr.FindStringSubmatch(body)
+	if m == nil && scriptSrc.MatchString(body) {
+		return &Page{state: &state{t: t, do: do, doH: doH, path: path, Body: body, document: body}}
+	}
 	if m == nil {
 		t.Fatalf("livetest: %s is not a live page (no data-lv-session)", path)
 	}
@@ -149,7 +182,7 @@ func Drive(t testing.TB, do Doer, path string) *Page {
 			prefix = u.Path
 		}
 	}
-	p := &Page{state: &state{t: t, do: do, sid: m[1], prefix: prefix, b: treeclient.New(), Body: body}}
+	p := &Page{state: &state{t: t, do: do, doH: doH, sid: m[1], path: path, prefix: prefix, b: treeclient.New(), Body: body}}
 	join := p.send(map[string]any{"t": "join", "s": p.sid})
 	if len(join) == 0 || join[0].T != "render" {
 		t.Fatalf("livetest: joining %s: %+v", path, join)
@@ -302,7 +335,12 @@ func (p *Page) Receive() *Page {
 }
 
 // HTML is the page's root as the browser would show it now.
-func (p *Page) HTML() string { return p.b.HTML("c0") }
+func (p *Page) HTML() string {
+	if p.sid == "" {
+		return p.document
+	}
+	return p.b.HTML("c0")
+}
 
 func (p *Page) event(name string, args map[string]any) *Page {
 	p.t.Helper()
@@ -512,6 +550,12 @@ func (p *Page) AssertRedirect(path string) *Page {
 	}
 	if p.last.URL == path {
 		return p
+	}
+	if a := p.answer; a != nil && a.Redirect != "" {
+		if u, err := url.Parse(a.Redirect); err == nil && (a.Redirect == path || u.RequestURI() == path || u.Path == path) {
+			return p
+		}
+		went = append(went, a.Redirect)
 	}
 	p.fail("want a redirect to %s; got %v", path, went)
 	return p
