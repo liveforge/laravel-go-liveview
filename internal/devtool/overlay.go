@@ -34,6 +34,11 @@ type overlay struct {
 }
 
 func newOverlay(root string) *overlay {
+	// Go resolves the working directory's symlinks before matching
+	// overlay paths (notably /var -> /private/var on macOS).
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
 	base, err := os.UserCacheDir()
 	if err != nil {
 		base = os.TempDir()
@@ -109,15 +114,34 @@ func (o *overlay) refresh() (bool, error) {
 		return false, err
 	}
 	pruneGone(filepath.Dir(o.dir), o.dir)
-	// Outside vuka the files live only in the overlay: ones an earlier
-	// in-tree run left in the packages would shadow it and register only
-	// some packages in a plain build.
-	stale := !o.inTree && removeStale(o.root, nil)
-	changed := writeIfChanged(filepath.Join(o.dir, "root"), []byte(o.root)) || stale
-
+	changed := false
+	write := func(path string, data []byte) error {
+		wrote, err := writeIfChanged(path, data)
+		changed = changed || wrote
+		return err
+	}
+	if err := write(filepath.Join(o.dir, "root"), []byte(o.root)); err != nil {
+		return false, err
+	}
 	replace := map[string]string{}
 	keep := map[string]bool{"overlay.json": true, "root": true}
-	wanted := map[string]bool{} // in-tree files this scan needs
+	wanted := map[string]bool{}
+	register := func(target string, src []byte) error {
+		if _, err := os.Lstat(target); err == nil && !ours(target) {
+			return nil // a hand-written file, never shadow or remove it
+		} else if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if o.inTree {
+			wanted[target] = true
+			return write(target, src)
+		}
+		sum := sha256.Sum256([]byte(target))
+		local := hex.EncodeToString(sum[:8]) + ".go"
+		keep[local] = true
+		replace[target] = filepath.Join(o.dir, local)
+		return write(replace[target], src)
+	}
 	for _, u := range units {
 		name := "zz_live_register.go"
 		switch {
@@ -126,55 +150,22 @@ func (o *overlay) refresh() (bool, error) {
 		case u.test:
 			name = "zz_live_register_test.go"
 		}
-		target := filepath.Join(u.dir, name)
-		if o.inTree {
-			wanted[target] = true
-			if _, err := os.Stat(target); err == nil && !ours(target) {
-				continue // the project's own file; leave it alone
-			}
-			if writeIfChanged(target, source(u, true)) {
-				changed = true
-			}
-			continue
+		if err := register(filepath.Join(u.dir, name), source(u, o.inTree)); err != nil {
+			return false, err
 		}
-		if _, err := os.Stat(target); err == nil {
-			continue // a real file has the name; leave it alone
-		}
-		sum := sha256.Sum256([]byte(target))
-		local := hex.EncodeToString(sum[:8]) + ".go"
-		keep[local] = true
-		if writeIfChanged(filepath.Join(o.dir, local), source(u, false)) {
-			changed = true
-		}
-		replace[target] = filepath.Join(o.dir, local)
 	}
 	for target, src := range mainImports(o.root) {
-		if o.inTree {
-			wanted[target] = true
-			if _, err := os.Stat(target); err == nil && !ours(target) {
-				continue
-			}
-			if writeIfChanged(target, src) {
-				changed = true
-			}
-			continue
+		if err := register(target, src); err != nil {
+			return false, err
 		}
-		if _, err := os.Stat(target); err == nil {
-			continue
-		}
-		sum := sha256.Sum256([]byte(target))
-		local := hex.EncodeToString(sum[:8]) + ".go"
-		keep[local] = true
-		if writeIfChanged(filepath.Join(o.dir, local), src) {
-			changed = true
-		}
-		replace[target] = filepath.Join(o.dir, local)
-	}
-	if o.inTree && removeStale(o.root, wanted) {
-		changed = true
 	}
 	js, _ := json.MarshalIndent(struct{ Replace map[string]string }{replace}, "", "\t")
-	if writeIfChanged(o.file(), js) {
+	if err := write(o.file(), js); err != nil {
+		return false, err
+	}
+	// Only remove generated source files after the complete replacement
+	// overlay is on disk. A failed cache write must leave them usable.
+	if removeStale(o.root, wanted) {
 		changed = true
 	}
 	entries, _ := os.ReadDir(o.dir)
@@ -191,7 +182,7 @@ func source(u unit, inTree bool) []byte {
 	var b bytes.Buffer
 	where := " It exists only in the build overlay."
 	if inTree {
-		where = "\n// laravel live:dev and live:build keep it current; commit it, so any build registers the components."
+		where = "\n// Generated for builds without an overlay. Run laravel live:register to refresh."
 	}
 	var imports strings.Builder
 	alias := map[string]string{}
@@ -245,15 +236,18 @@ func source(u unit, inTree bool) []byte {
 	return b.Bytes()
 }
 
-func writeIfChanged(path string, data []byte) bool {
+func writeIfChanged(path string, data []byte) (bool, error) {
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-		return false
+		return false, nil
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return false
+		return false, err
 	}
-	return os.Rename(tmp, path) == nil
+	if err := os.Rename(tmp, path); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // removeStale deletes the registration files live wrote into the module
@@ -276,7 +270,12 @@ func removeStale(root string, wanted map[string]bool) bool {
 			}
 			return nil
 		}
-		if strings.HasPrefix(d.Name(), "zz_live_register") && strings.HasSuffix(p, ".go") && !wanted[p] && ours(p) {
+		switch d.Name() {
+		case "zz_live_register.go", "zz_live_register_test.go", "zz_live_register_x_test.go", importsFile:
+		default:
+			return nil
+		}
+		if d.Type().IsRegular() && !wanted[p] && ours(p) {
 			if os.Remove(p) == nil {
 				removed = true
 			}
