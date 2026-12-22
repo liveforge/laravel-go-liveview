@@ -2492,6 +2492,10 @@ func (p *Report) Refresh(ctx context.Context) error {
   underlines one the set doesn't list, and lists them on hover, for the
   app's components and a kit's alike. A string, int or other type without
   `Values` stays free.
+- A number or a bool passed to a string prop is its text:
+  `:value="Level"` gives an `Input` "3" for an `int` 3.
+- A field of a nil pointer is an error that names the pointer. Check it:
+  `{{ Obj != nil ? Obj.Name : "" }}`, or put `:if="Obj != nil"` around.
 - An empty `live.Node` is false in `{{if}}`. Slots render with the
   caller's dot.
 - Fallthrough: `class` is appended to the root element's, and other

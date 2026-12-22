@@ -176,7 +176,7 @@ func executeTo(t *template.Template, w io.Writer, name string, data any) error {
 	if t.Lookup(name) == nil {
 		return fmt.Errorf("html/template: no such template %q", name)
 	}
-	return t.ExecuteTemplate(w, dispatch, lvCall{N: name, D: data})
+	return explainNil(t.ExecuteTemplate(w, dispatch, lvCall{N: name, D: data}))
 }
 
 // stripMarkers is a render's plain HTML.
