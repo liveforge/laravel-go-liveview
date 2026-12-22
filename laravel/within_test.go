@@ -43,17 +43,26 @@ type Clock struct{ Name string }
 type deskServices struct{ Clock *Clock }
 
 type Desk struct {
+	Request                *web.Request
 	ID, Gate, Param, Clock string
 	Qty                    int
 	clock                  *Clock // injected
 }
 
+func (d *Desk) Title() string { return d.Request.URL.Path }
+
 func (d *Desk) Mount(ctx context.Context, r *http.Request) error {
+	if d.Request == nil || d.Request != livelaravel.Request(ctx) {
+		return fmt.Errorf("missing current request at Mount")
+	}
 	d.ID = r.PathValue("desk")
 	return nil
 }
 
 func (d *Desk) Add(ctx context.Context) error {
+	if d.Request == nil || d.Request != livelaravel.Request(ctx) || d.Request.URL.Path != "/desks/"+d.ID {
+		return fmt.Errorf("stale request in Add")
+	}
 	d.Gate, _ = ctx.Value(gateKey{}).(string)
 	d.Param = livelaravel.Request(ctx).PathValue("desk")
 	if d.clock != nil {

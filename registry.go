@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"net/url"
 	"reflect"
 	"runtime/debug"
 	"sort"
@@ -197,7 +198,7 @@ func describe(t reflect.Type) (*componentType, error) {
 			}
 			continue
 		}
-		if !f.IsExported() {
+		if !f.IsExported() || injectedField(f) {
 			continue
 		}
 		tag := f.Tag.Get("live")
@@ -311,6 +312,8 @@ func (ct *componentType) newInstance(ctx context.Context) (reflect.Value, error)
 	if f, ok := ctx.Value(injectKey{}).(func(context.Context, any)); ok {
 		f(ctx, v.Interface())
 	}
+	u, _ := ctx.Value(addressKey{}).(*url.URL)
+	injectFields(ctx, v, u)
 	return v, callHook(v, "Init", ctx, nil)
 }
 
