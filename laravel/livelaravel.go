@@ -28,6 +28,7 @@ import (
 
 	live "github.com/liveforge/laravel-go-liveview"
 	"github.com/liveforge/laravel-go-liveview/internal/devtool"
+	"github.com/liveforge/laravel-go-liveview/internal/requestfield"
 	"go.laravel.com"
 	"go.laravel.com/broadcast"
 	"go.laravel.com/config"
@@ -188,7 +189,7 @@ func Page(page any) web.Handler {
 	return p.pageHandler(engine.Page(live.Proto(page)))
 }
 
-type requestKey struct{}
+type requestKey = requestfield.Key
 
 // Request is the framework's request of a page's Mount or event context:
 // its session, its user, its route parameters.

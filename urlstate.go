@@ -176,20 +176,39 @@ func (s *Session) hasURLFields() bool {
 	return false
 }
 
-// fillAllURL sets the url fields of the page and its live components
-// from q; s.mu is held.
-func (s *Session) fillAllURL(q url.Values) {
-	fillURL(reflect.ValueOf(s.page), q)
+// fillAllURL applies the proposed address and returns a rollback for
+// rejected patches. A key missing from the old URL may still have held
+// an application default, so save the fields themselves.
+func (s *Session) fillAllURL(q url.Values) func() {
+	type saved struct{ field, value reflect.Value }
+	var old []saved
+	fill := func(v reflect.Value) {
+		sv, ok := structOf(v)
+		if !ok {
+			return
+		}
+		for _, k := range urlKeys(sv.Type()) {
+			f := sv.FieldByIndex(k.index)
+			old = append(old, saved{f, reflect.ValueOf(f.Interface())})
+		}
+		fillURL(v, q)
+	}
+	fill(reflect.ValueOf(s.page))
 	for _, en := range s.comps {
-		fillURL(en.inst, q)
+		fill(en.inst)
+	}
+	return func() {
+		for _, f := range old {
+			f.field.Set(f.value)
+		}
 	}
 }
 
 // syncURL replaces the browser's address when the url fields changed
 // it; s.mu is held.
-func (s *Session) syncURL() {
+func (s *Session) syncURL() bool {
 	if s.req == nil || s.req.URL == nil {
-		return
+		return false
 	}
 	q := s.req.URL.Query()
 	any := writeURL(reflect.ValueOf(s.page), q)
@@ -197,15 +216,16 @@ func (s *Session) syncURL() {
 		any = writeURL(en.inst, q) || any
 	}
 	if !any {
-		return
+		return false
 	}
 	raw := q.Encode()
 	if raw == s.req.URL.Query().Encode() {
-		return
+		return false
 	}
 	u := *s.req.URL
 	u.RawQuery = raw
 	s.req.URL = &u
 	s.req.RequestURI = u.RequestURI()
 	s.js = append(s.js, Command{Op: "url", Arg: u.RequestURI()})
+	return true
 }

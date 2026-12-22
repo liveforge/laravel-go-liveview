@@ -78,7 +78,7 @@ type navReply struct {
 
 // serveDocument writes a page's first render: the document, or for a
 // navigate the root and the layout's changes.
-func (e *Engine) serveDocument(w http.ResponseWriter, r *http.Request, layout documentSelection, page any, doc, root string) {
+func (e *Engine) serveDocument(w http.ResponseWriter, r *http.Request, title, doc, root string) {
 	w.Header().Add("Vary", "X-Live-Navigate, X-Live-Layout")
 	at := strings.Index(doc, root)
 	if r.Header.Get("X-Live-Navigate") == "" || at < 0 {
@@ -89,7 +89,7 @@ func (e *Engine) serveDocument(w http.ResponseWriter, r *http.Request, layout do
 		return
 	}
 	text := doc[:at] + "\x00" + doc[at+len(root):]
-	reply := e.layoutReply(r, layout.pageTitle(page), text)
+	reply := e.layoutReply(r, title, text)
 	reply.Root = root
 	writeNav(w, reply)
 }
@@ -275,9 +275,10 @@ const navigateWait = 150 * time.Millisecond
 // navigate makes page the session's, from request r, and returns what
 // changed for the browser; false, with the session as it was, when the
 // page needs another transport than the one the browser has open.
-func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash map[string]any) (Patch, bool) {
+func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash map[string]any) (Patch, string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.finishFields()
 	oldFlash := s.flash
 	s.flash = flash
 	old := struct {
@@ -290,7 +291,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 		snap   snapshot
 	}{s.page, s.comps, s.byCID, s.nextC, s.req, s.joined, s.sh.snapshot()}
 	s.page, s.comps, s.byCID, s.nextC = page, map[string]*liveEntry{}, map[string]string{}, 0
-	s.req, s.joined = r.Clone(context.Background()), false
+	s.req, s.joined = pageRequest(r), false
 	suspended := s.suspended.Swap(false)
 	s.js, s.emits = nil, nil
 	s.sh.deps = map[string]map[uint64]bool{} // nothing of the old page is kept by value
@@ -322,25 +323,26 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 		s.deferMu.Lock()
 		s.deferred, s.prefetching = oldDeferred, oldPrefetch
 		s.deferMu.Unlock()
-		return Patch{}, false
+		return Patch{}, "", false
 	}
 	hub.drop(s, nil) // the old page's listeners; the new page's Connected adds its own
 	s.dropFiles()    // and its uploads
 	s.stopAsync(nil) // and its background work
-	return s.stamp(Patch{Trees: trees, JS: s.js}), true
+	return s.stamp(Patch{Trees: trees, JS: s.js}), titleOf(page), true
 }
 
 // serveNavigate answers a navigate rendered into the browser's session:
 // the page's changes, and the layout's.
-func (e *Engine) serveNavigate(w http.ResponseWriter, r *http.Request, layout documentSelection, page any, s *Session, p Patch) {
+func (e *Engine) serveNavigate(w http.ResponseWriter, r *http.Request, layout documentSelection, title string, s *Session, p Patch) {
+	title = layout.pageTitle(title)
 	const cut = "<lv-root-cut></lv-root-cut>"
-	text, err := e.document(r.Context(), layout, page, cut)
+	text, err := e.document(r.Context(), layout, title, cut)
 	text = strings.Replace(text, cut, "\x00", 1)
 	if err != nil || strings.Count(text, "\x00") != 1 {
 		http.Error(w, "live: the layout can't be cut around the page", http.StatusInternalServerError)
 		return
 	}
-	reply := e.layoutReply(r, layout.pageTitle(page), text)
+	reply := e.layoutReply(r, title, text)
 	reply.Patch = &serverMsg{T: "ok", Patch: p}
 	writeNav(w, reply)
 	if s.waits() {

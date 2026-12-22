@@ -14,11 +14,13 @@ type documentSelection struct {
 	title  *string
 }
 
-func (d documentSelection) pageTitle(page any) string {
+// pageTitle is the document's title: the layout tag's own, else title,
+// the page's as its render captured it.
+func (d documentSelection) pageTitle(title string) string {
 	if d.title != nil {
 		return *d.title
 	}
-	return titleOf(page)
+	return title
 }
 
 // Peel off only a document at the root. The compiler rejects any other

@@ -232,17 +232,24 @@ func (s *Session) ID() string { return s.id }
 func (s *Session) Page() any { return s.page }
 
 func (s *Session) renderRoot(ctx context.Context) (string, error) {
+	html, _, err := s.renderInitial(ctx)
+	return html, err
+}
+
+// Capture the title while the page still owns this operation's request.
+func (s *Session) renderInitial(ctx context.Context) (string, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out, err := s.e.renderPage(ctx, s, s.page)
+	defer s.finishFields()
+	out, err := s.e.renderPage(s.renderContext(ctx), s, s.page)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	s.pendingStart.Store(s.pendingWork())
 	s.painted = true
 	s.first = out
 	s.tr = s.e.transportFor(s)
-	return s.wrap(stripMarkers(out)), nil
+	return s.wrap(stripMarkers(out)), titleOf(s.page), nil
 }
 
 // pageTrees are a page render's trees, in render order.
@@ -325,6 +332,7 @@ func (s *Session) ComponentEvent(ctx context.Context, cid, name string, args map
 func (s *Session) componentEvent(ctx context.Context, cid, name string, args map[string]any) Patch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.finishFields()
 	s.injectAll(ctx)
 	s.js, s.emits = nil, nil
 	ctx = context.WithValue(ctx, sessionKey{}, s)
@@ -506,6 +514,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	if s.joined {
 		return Patch{}, false
 	}
+	defer s.finishFields()
 	s.injectAll(ctx)
 	s.joined = true
 	pv := reflect.ValueOf(s.page)
@@ -556,7 +565,11 @@ func connectedHook(pv reflect.Value, ctx context.Context) (err error) {
 // holds are skipped; if the diff finds a skipped part out of place, the
 // render runs again in full.
 func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
-	s.syncURL()
+	if s.syncURL() {
+		// A child's query change can affect other components reading the URL.
+		path, entry = "", nil
+	}
+	ctx = s.renderContext(ctx)
 	render := func(track bool) (map[string]*tframe, []string, error) {
 		clear(s.sh.pending)
 		s.track = track
@@ -694,7 +707,8 @@ func (s *Session) RenderContext(ctx context.Context) Patch {
 		return Patch{Trees: trees, V: s.v, Held: true}
 	}
 	clear(s.streams)
-	out, err := s.e.renderPage(context.WithValue(ctx, sessionKey{}, s), s, s.page)
+	defer s.finishFields()
+	out, err := s.e.renderPage(context.WithValue(s.renderContext(ctx), sessionKey{}, s), s, s.page)
 	if err != nil {
 		return s.fail(ctx, err, nil)
 	}
