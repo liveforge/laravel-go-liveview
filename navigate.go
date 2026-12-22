@@ -278,6 +278,8 @@ const navigateWait = 150 * time.Millisecond
 func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash map[string]any) (Patch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	oldErrors, oldForm := s.errs, s.lastForm
+	s.errs, s.lastForm = nil, ""
 	oldFlash := s.flash
 	s.flash = flash
 	old := struct {
@@ -316,6 +318,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 		s.pendingStart.Store(pending)
 		s.page, s.comps, s.byCID, s.nextC, s.req, s.joined = old.page, old.comps, old.byCID, old.nextC, old.req, old.joined
 		s.flash = oldFlash
+		s.errs, s.lastForm = oldErrors, oldForm
 		s.sh.restore(old.snap)
 		s.suspended.Store(suspended)
 		s.eager.Store(oldEager)
