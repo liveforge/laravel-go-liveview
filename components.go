@@ -981,6 +981,11 @@ func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 				// the caller: their events go to the caller's scope.
 				attrs = append(attrs, tagAttr{raw: "{{liveScopeAttr $}}"})
 			}
+			post := componentPost(tag, attrs)
+			if post != "" {
+				fmt.Fprintf(&out, "{{ $lvPost := liveHTTPForm $ %q %q }}", post, fmt.Sprintf("%s#%d", file, offset+i))
+				attrs = append(attrs, tagAttr{raw: `data-lv-http action="{{$lvPost.Action}}"`})
+			}
 			out.WriteString("<" + tag.name)
 			for _, a := range attrs {
 				if a.name == "lv-csrf" {
@@ -1004,7 +1009,10 @@ func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 			} else {
 				out.WriteString(">")
 			}
-			if c.csrf && strings.EqualFold(tag.name, "form") && hasAttr(tag, "lv-csrf") {
+			if post != "" {
+				out.WriteString(`<input type="hidden" name="_lv_token" value="{{$lvPost.Token}}">`)
+			}
+			if c.csrf && strings.EqualFold(tag.name, "form") && (post != "" || hasAttr(tag, "lv-csrf")) {
 				field := `<input type="hidden" name="_token" value="{{csrfToken}}">`
 				for _, a := range tag.attrs {
 					if a.name == "lv-csrf" && a.value != "" {

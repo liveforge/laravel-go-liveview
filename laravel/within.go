@@ -102,6 +102,9 @@ func (p *Package) within(w http.ResponseWriter, base *http.Request, u string, ru
 	hr.URL = &url.URL{Path: target.Path, RawPath: target.RawPath, RawQuery: target.RawQuery}
 	hr.RequestURI = target.RequestURI()
 	hr.Body, hr.ContentLength = http.NoBody, 0
+	// A component POST may already have been parsed. Its fields belong
+	// to the event, never to the page GET used for middleware.
+	hr.Form, hr.PostForm, hr.MultipartForm = nil, nil, nil
 	hr.Header = base.Header.Clone()
 	for name := range hr.Header {
 		switch n := strings.ToLower(name); {

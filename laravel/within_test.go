@@ -8,15 +8,18 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	live "github.com/liveforge/laravel-go-liveview"
 	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
 	"go.laravel.com"
 	"go.laravel.com/config"
@@ -239,3 +242,83 @@ func jsonOf(v any) (string, error) {
 }
 
 func decode(r io.Reader, v any) error { return json.NewDecoder(r).Decode(v) }
+
+func TestComponentPostThroughPageMiddleware(t *testing.T) {
+	deny.Store(false)
+	defer deny.Store(false)
+	fs := fstest.MapFS{"desk.html": {Data: []byte(`<form method="post" @submit="Add"></form><p>{{.Qty}}|{{.Gate}}|{{.Param}}|{{.Clock}}</p>`)}}
+	srv := deskAppOf(t, livelaravel.New(livelaravel.Config{Templates: fs, Transport: "websocket"}))
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	res, err := client.Get(srv.URL + "/desks/7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	extract := func(pattern string) string {
+		m := regexp.MustCompile(pattern).FindSubmatch(body)
+		if m == nil {
+			t.Fatalf("missing %s in %s", pattern, body)
+		}
+		return string(m[1])
+	}
+	action := extract(`action="([^"]+)"`)
+	fields := url.Values{"_token": {extract(`name="_token" value="([^"]+)"`)}, "_lv_token": {extract(`name="_lv_token" value="([^"]+)"`)}}
+	post := func() string {
+		req, _ := http.NewRequest("POST", srv.URL+action, strings.NewReader(fields.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 {
+			t.Fatalf("%d: %s", res.StatusCode, data)
+		}
+		return string(data)
+	}
+	deny.Store(true)
+	if reply := post(); !strings.Contains(reply, "/login") {
+		t.Fatal(reply)
+	}
+	deny.Store(false)
+	if reply := post(); !strings.Contains(reply, "passed") || !strings.Contains(reply, "tick") {
+		t.Fatal(reply)
+	}
+}
+
+func (d *Desk) Refuse(ctx context.Context) error { return live.Invalid("name", "Not this one.") }
+
+// A refused post without JavaScript answers with the page: its template
+// and Title still read the injected request.
+func TestComponentPostRefusedKeepsTheRequest(t *testing.T) {
+	deny.Store(false)
+	fs := fstest.MapFS{"desk.html": {Data: []byte(`<form method="post" @submit="Refuse"><i>{{error "name"}}</i></form><p>at {{.Request.URL.Path}}</p>`)}}
+	srv := deskAppOf(t, livelaravel.New(livelaravel.Config{Templates: fs}))
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	page := get(t, client, srv.URL+"/desks/7")
+	field := func(pattern string) string {
+		m := regexp.MustCompile(pattern).FindStringSubmatch(page)
+		if m == nil {
+			t.Fatalf("missing %s in %s", pattern, page)
+		}
+		return m[1]
+	}
+	res, err := client.PostForm(srv.URL+field(`action="([^"]+)"`), url.Values{
+		"_token":    {field(`name="_token" value="([^"]+)"`)},
+		"_lv_token": {field(`name="_lv_token" value="([^"]+)"`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	doc := string(b)
+	if res.StatusCode != 422 || !strings.Contains(doc, "Not this one.") || !strings.Contains(doc, "<p>at /desks/7</p>") || !strings.Contains(doc, "<title>/desks/7</title>") {
+		t.Fatalf("%d %s", res.StatusCode, doc)
+	}
+}

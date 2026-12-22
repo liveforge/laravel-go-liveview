@@ -140,6 +140,7 @@ func (e *Engine) Runtime() http.Handler {
 		serveJS(w, r, src, "")
 	})
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/ws", e.serveSocket)
+	mux.HandleFunc("POST "+e.cfg.Prefix+"/f/{id}/{post}", e.serveComponentPost)
 	mux.HandleFunc("POST "+e.cfg.Prefix+"/s/{id}", e.servePost)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/events", e.serveEvents)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/s/{id}/poll", e.servePoll)
@@ -190,11 +191,14 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 	s.connection(1)
 	defer func() {
 		s.connection(-1)
-		e.sockets.Delete(s.id)
 		if revoked.Load() {
+			e.sockets.Delete(s.id)
 			e.release(s)
 			return
 		}
+		e.handoff.Lock()
+		defer e.handoff.Unlock()
+		e.sockets.Delete(s.id)
 		e.pending.Store(s.id, &pendingSession{s: s, owner: owner, expires: time.Now().Add(e.cfg.SessionTTL)})
 	}()
 	// ownerGone asks Config.OwnerValid about the socket's owner; when it

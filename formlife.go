@@ -104,6 +104,7 @@ func (s *Session) reconcileForms(path, out string) bool {
 		}
 		var form formIdentity
 		var handler, route string
+		posted := false // its action is generated, new after each post
 		for more {
 			var k, v []byte
 			k, v, more = z.TagAttr()
@@ -114,6 +115,8 @@ func (s *Session) reconcileForms(path, out string) bool {
 				p.component = s.byCID[string(v)]
 			case "lv-submit":
 				handler = string(v)
+			case "data-lv-http":
+				posted = true
 			case "lv-form":
 				route = string(v)
 			case "id":
@@ -133,6 +136,9 @@ func (s *Session) reconcileForms(path, out string) bool {
 			continue
 		}
 		form.component = p.component
+		if posted {
+			form.action = ""
+		}
 		for bag, f := range s.errs {
 			if f.routeForm != "" && route != f.routeForm || f.routeForm == "" && handler != bag {
 				continue

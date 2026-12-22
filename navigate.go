@@ -259,6 +259,8 @@ func (e *Engine) heldSession(id string, r *http.Request) *Session {
 	if id == "" {
 		return nil
 	}
+	e.handoff.RLock()
+	defer e.handoff.RUnlock()
 	if v, ok := e.sockets.Load(id); ok {
 		if p := v.(*pendingSession); p.owner == e.owner(r) {
 			return p.s
@@ -279,6 +281,8 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.finishFields()
+	oldPosts := s.posts
+	s.posts = nil
 	oldErrors, oldForm := s.errs, s.lastForm
 	s.errs, s.lastForm = nil, ""
 	oldFlash := s.flash
@@ -318,6 +322,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 	if err != nil || s.e.transportFor(s) != s.tr {
 		s.pendingStart.Store(pending)
 		s.page, s.comps, s.byCID, s.nextC, s.req, s.joined = old.page, old.comps, old.byCID, old.nextC, old.req, old.joined
+		s.posts = oldPosts
 		s.flash = oldFlash
 		s.errs, s.lastForm = oldErrors, oldForm
 		s.sh.restore(old.snap)
@@ -328,6 +333,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, flash
 		s.deferMu.Unlock()
 		return Patch{}, "", false
 	}
+	s.lastPost = nil
 	hub.drop(s, nil) // the old page's listeners; the new page's Connected adds its own
 	s.dropFiles()    // and its uploads
 	s.stopAsync(nil) // and its background work

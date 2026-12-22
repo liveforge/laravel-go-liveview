@@ -27,10 +27,12 @@ var verifyTracking = testing.Testing() || os.Getenv("LIVE_VERIFY") == "1"
 // Session is one visitor's live page: its state, its event handlers and
 // the HTML the browser holds.
 type Session struct {
-	track bool // this render may skip parts the browser holds (track.go)
-	e     *Engine
-	id    string
-	page  any
+	posts    map[postSite]postBinding // current rendered POST forms, under mu
+	lastPost *postResult              // most recent POST reply, under mu
+	track    bool                     // this render may skip parts the browser holds (track.go)
+	e        *Engine
+	id       string
+	page     any
 	// flash is what the form whose redirect brought the page here
 	// flashed (receipt.go), until the page moves again.
 	flash map[string]any
@@ -336,6 +338,11 @@ func (s *Session) ComponentEvent(ctx context.Context, cid, name string, args map
 func (s *Session) componentEvent(ctx context.Context, cid, name string, args map[string]any) Patch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.componentEventLocked(ctx, cid, name, args)
+}
+
+// componentEventLocked is componentEvent with s.mu held.
+func (s *Session) componentEventLocked(ctx context.Context, cid, name string, args map[string]any) Patch {
 	defer s.finishFields()
 	s.injectAll(ctx)
 	s.js, s.emits = nil, nil
@@ -584,6 +591,11 @@ func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]
 		path, entry = "", nil
 	}
 	ctx = s.renderContext(ctx)
+	// Reconcile the complete set of rendered POST actions, including
+	// removed forms and forms in slots, before accepting another POST.
+	if len(s.posts) > 0 {
+		path, entry = "", nil
+	}
 	// A held fragment is not evidence that a form was removed.
 	checkForms := s.checkFormsIn(path)
 	draw := func() (string, error) {
@@ -612,7 +624,7 @@ func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]
 		insts, order := pageTrees(out)
 		return insts, order, nil
 	}
-	track := !s.e.cfg.NoTracking && !checkForms
+	track := !s.e.cfg.NoTracking && !checkForms && len(s.posts) == 0
 	clear(s.streams)
 	snap := s.sh.snapshot()
 	insts, order, err := render(track)
@@ -661,6 +673,9 @@ func (s *Session) renderComponent(ctx context.Context, path string, en *liveEntr
 	out, err := s.e.execute(t, r, "x-"+en.ct.tag, en.inst.Interface(), path, en.cid)
 	if err != nil {
 		return "", err
+	}
+	if r.posts != nil {
+		s.posts = r.posts
 	}
 	s.drop(path, r.seen)
 	return out, nil
@@ -716,6 +731,10 @@ func (s *Session) Render() Patch { return s.RenderContext(context.Background()) 
 func (s *Session) RenderContext(ctx context.Context) Patch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.renderLocked(ctx)
+}
+
+func (s *Session) renderLocked(ctx context.Context) Patch {
 	s.sh = newShadow(&s.e.statics)
 	first := s.first
 	s.first = ""

@@ -142,13 +142,13 @@ func TestModalValidationInBrowser(t *testing.T) {
    input.value = "draft";
    form.requestSubmit();
    await wait(() => invalid(input) && q("#note").textContent === "Check name");
-   if (invalid(q("#other input"))) return;
+   if (invalid(q("#other [name=name]"))) return;
    q("#other").requestSubmit();
-   await wait(() => invalid(q("#other input")));
+   await wait(() => invalid(q("#other [name=name]")));
    d.close();
    await wait(() => !q("#note").textContent);
    d.showModal();
-   if (invalid(input) || input.value !== "draft" || !invalid(q("#other input"))) return;
+   if (invalid(input) || input.value !== "draft" || !invalid(q("#other [name=name]"))) return;
    form.requestSubmit();
    await wait(() => q("#note").textContent === "Check name" && !q("#note").hidden);
    form.reset();
@@ -158,29 +158,36 @@ func TestModalValidationInBrowser(t *testing.T) {
    d.close();
    d.showModal();
    await wait(() => !form.hasAttribute("aria-busy") && !q("#note").textContent);
-   if (invalid(input) || !invalid(q("#other input"))) return;
+   if (invalid(input) || !invalid(q("#other [name=name]"))) return;
    form.requestSubmit();
    await wait(() => invalid(input));
    form.hidden = true;
    await wait(() => !q("#note").textContent);
    form.hidden = false;
-   if (!invalid(input) && invalid(q("#other input"))) document.body.setAttribute("data-test", "passed");
+   if (!invalid(input) && invalid(q("#other [name=name]"))) document.body.setAttribute("data-test", "passed");
  });
  </script>`
-	e, err := engineWith(t, map[string]string{"modal.html": page})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.cfg.Transport = "http"
-	mux := http.NewServeMux()
-	mux.Handle("/_live/", e.Runtime())
-	mux.Handle("/", e.Page(Proto(&editModalPage{})))
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--user-data-dir="+t.TempDir(), "--virtual-time-budget=8000", "--dump-dom", srv.URL).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), `data-test="passed"`) {
-		t.Fatalf("Chrome: %v\n%s", err, out)
+	for name, page := range map[string]string{
+		"events": page,
+		"posts":  strings.ReplaceAll(page, `@submit=`, `method="post" @submit=`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, err := engineWith(t, map[string]string{"modal.html": page})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.cfg.Transport = "http"
+			mux := http.NewServeMux()
+			mux.Handle("/_live/", e.Runtime())
+			mux.Handle("/", e.Page(Proto(&editModalPage{})))
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--user-data-dir="+t.TempDir(), "--virtual-time-budget=8000", "--dump-dom", srv.URL).CombinedOutput()
+			if err != nil || !strings.Contains(string(out), `data-test="passed"`) {
+				t.Fatalf("Chrome: %v\n%s", err, out)
+			}
+		})
 	}
 }
