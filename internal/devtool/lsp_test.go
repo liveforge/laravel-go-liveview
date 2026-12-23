@@ -630,3 +630,18 @@ type Label struct{ live.Component }
 		t.Errorf("Label: %s", h)
 	}
 }
+
+func TestLSPVBindGivesTheRequiredProps(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "row.go"), []byte("package app\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Row struct {\n\tlive.Component\n\tTitle string `live:\",required\"`\n}\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "row.html"), []byte("<b>{{ Title }}</b>"), 0o644)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(root, "home.html"))
+	var notes []map[string]any
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<Row v-bind=\"Item\" />\n<Row />"}})
+	c.call("textDocument/hover", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{0, 2}}, &notes)
+	if d := fmt.Sprint(notes); strings.Count(d, "title is required") != 1 {
+		t.Errorf("diagnostics: %s", d)
+	}
+}

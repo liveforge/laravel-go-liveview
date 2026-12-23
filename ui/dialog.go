@@ -17,6 +17,9 @@ import (
 // holds it, so the caller writes no Close handler and no {{ if }}. It stays
 // open while a form in it is posting.
 //
+// close-on-save closes it once a form of a component in it was submitted
+// and its handler succeeded.
+//
 // @close runs the caller's handler when the user closes it that way (not
 // when the caller sets :open false itself): to reset a form, or note that
 // they cancelled. Without @close a dialog bound to a ref closes in the
@@ -30,8 +33,9 @@ import (
 type Dialog struct {
 	live.LiveComponent
 	Open        live.State[bool] `live:",show"`
-	Size        DialogSize       `default:"md"`
-	Backdrop    Backdrop         `default:"static"`
+	CloseOnSave bool
+	Size        DialogSize `default:"md"`
+	Backdrop    Backdrop   `default:"static"`
 	Title       live.Node
 	Description live.Node
 	Children    live.Node

@@ -327,6 +327,9 @@ func directiveItems(set map[string]bool, loop bool) []map[string]any {
 	if loop {
 		ds = append(ds, struct{ name, insert, doc string }{":for", `:for="\${1:_}, \${2:row} := range $3"`, "Repeats the tag for each item, as a Go range loop: i, row := range Rows."})
 	}
+	if !set["v-bind"] {
+		ds = append(ds, struct{ name, insert, doc string }{"v-bind", `v-bind="$1"`, "Passes a ref, a map or a struct as props by name, as attributes on an element. Those the tag gives itself win."})
+	}
 	var out []map[string]any
 	for _, d := range ds {
 		if set[strings.TrimPrefix(d.name, ":")] {

@@ -92,7 +92,7 @@ var pure = map[string]bool{
 	// A component's props for its script: read from the component alone.
 	"lvProps": true,
 	// Bound attributes (:name, :class, v-bind): their arguments only.
-	"lvBind": true, "lvClass": true, "lvSpread": true,
+	"lvBind": true, "lvClass": true, "lvSpread": true, "lvFormValue": true,
 	// A form's method worked out at render: its argument's value.
 	"lvFormMethod": true, "lvMethodField": true,
 	// Whether a component with a show State is drawn: its argument's value.

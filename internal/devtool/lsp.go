@@ -354,7 +354,7 @@ func (s *lsp) diagnose(text string) []diag {
 			}
 		}
 		for _, p := range c.Props {
-			if p.Required && !set[p.Name] {
+			if p.Required && !set[p.Name] && !set["v-bind"] {
 				out = append(out, diag{t.nameAt, t.nameTo, fmt.Sprintf("<%s>: %s is required", t.name, p.Name)})
 			}
 		}

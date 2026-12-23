@@ -128,6 +128,8 @@ With a page script the dialog opens and closes in the browser, without a round t
 
 Held in Go instead, `:open="Editing"` takes a `live.State[bool]` field, and `@submit="Save"` sets it false.
 
+`close-on-save` closes it once the handler of a form component in it succeeds, so the handler writes no `live.SetRef(r, "open", false)`.
+
 ## AlertDialog
 
 A yes-or-no question before something that can't be undone: `:open` · `tone` neutral, danger (a red button) · `action` ("Continue") · `cancel` ("Cancel") · `<slot:title>` · the text as its children · `@confirm`. Its button runs `@confirm` with a spinner and closes it; Cancel and Escape close it, and run `@close` when given. Like Dialog's, `:open` takes a ref (`<MenuItem @click="deleting = true">`, `<AlertDialog :open="deleting">`), and closing writes it.

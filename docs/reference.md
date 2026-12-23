@@ -259,6 +259,71 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - From an island, `live.call("Save", data)` resolves with
   `{ok, errors, error}`.
 
+### A component that is its form
+
+Give the component itself the `Rules()` (or `Authorize(r)`), and its
+fields are the form's. The handler takes no form: by the time it runs,
+the component is authorized, valid and filled in.
+
+```go
+type LevelForm struct {
+	live.Component
+	ID    int64
+	Name  string
+	Level int64
+}
+
+func (f *LevelForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, model.Unique[models.Level]().Ignore(f.ID)),
+		rule.Field(&f.Level, rule.Required, rule.Min(1)))
+}
+
+func (f *LevelForm) Save(r *web.Request) *web.Response {
+	if err := save(r, f.ID, f.Name, f.Level); err != nil {
+		return web.Fail(err)
+	}
+	return web.Back().With("status", "Level saved.")
+}
+```
+
+```html
+<!-- level_form.html -->
+<form id="level" @submit="Save">
+  <Input name="name" label="Name" />
+  <Input name="level" type="number" label="Level" />
+</form>
+```
+
+```html
+<!-- the page -->
+<Dialog :open="open" close-on-save>
+  <slot:title>{{ editing.id ? "Edit" : "Add" }} level</slot:title>
+  <LevelForm v-bind="editing" />
+</Dialog>
+```
+
+- **An input finds its field by its `name`**, whatever the case, dashes
+  and underscores, and shows it. A number still zero shows nothing, and a
+  password is never written back. An input that gives its own `value` or
+  `:value` keeps it. A plain `<select>`'s options and radio buttons are
+  marked by the template.
+- **A form sets only the fields it has an input for**, and never one
+  tagged `live:"-"`. `ID` above has none, so a submit can't change it. A
+  prop that came from a page script's ref is still the browser's word:
+  check in `Authorize` which records the user may change.
+- `Authorize` and `Rules` run on a filled copy. When they fail, the
+  errors show and the component is as it was.
+- `Mount` runs when the form appears and `Update` when its props change,
+  as in any component. While the caller passes the same props, a redraw of
+  the page around the form keeps what it holds.
+- **`v-bind`** on a component passes a ref, a map or a struct as props, by
+  name; those the tag gives itself win.
+- **`close-on-save`** on `Dialog` closes it when the handler of a form
+  component in it succeeds: no error, no failing field.
+- A handler that takes a form (`Save(in LevelInput)`) works as before, and
+  suits a component with several forms.
+
 ### Submit a component form over HTTP
 
 Add `method="post"` to a form with a named Go handler and no application
@@ -273,7 +338,7 @@ server pushes keep using the page's transport.
 </form>
 ```
 
-Keep the same typed `Save(ctx context.Context, in LevelForm) error` method.
+Keep the same handler.
 The rendered action identifies the form and component. LiveView runs the
 page middleware, event guards and validation, then applies the HTTP reply
 directly. No extra route or completion event is needed. Plain

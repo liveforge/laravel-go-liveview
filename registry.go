@@ -122,7 +122,10 @@ type componentHolder interface{ liveComponent() *Component }
 
 // componentType is a registered component.
 type componentType struct {
-	why      string // what made it live, when its template did
+	why string // what made it live, when its template did
+	// forms are the handlers its template's forms submit to, each with
+	// the fields its inputs name when the component is the form.
+	forms    map[string]map[string]int
 	tag      string // "cart-item"
 	typ      reflect.Type
 	live     bool

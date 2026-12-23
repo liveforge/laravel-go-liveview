@@ -423,6 +423,9 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 				s.setErrors(name, nil)
 				valid = true
 			}
+			if en := s.entryOf(target); err == nil && shown == nil && en != nil && en.ct.forms[name] != nil {
+				s.closeAround(en)
+			}
 		}
 		return err
 	}
@@ -890,6 +893,15 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 			return publicErr("live: "+name, err)
 		}
 		in = append(in, v)
+	}
+	if _, sent := args["$response"]; !sent && args["$args"] == nil && mt.NumIn() == n {
+		if en, fields := s.ownForm(target, name); fields != nil {
+			filled, err := s.checkOwn(ctx, en, fields, args)
+			if err != nil {
+				return err
+			}
+			en.keepOwn(filled, fields)
+		}
 	}
 	out := m.Call(in)
 	if len(out) == 1 && !out[0].IsNil() {

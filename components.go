@@ -309,6 +309,17 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 				cf.ct, comps[f.tag] = &live, &live
 			}
 		}
+		if !cf.document {
+			filled, forms, err := formOf(cf.ct, comps, f.name, goSrc)
+			if err != nil {
+				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+			}
+			if len(forms) > 0 {
+				own := *cf.ct
+				own.forms = forms
+				cf.ct, comps[f.tag], goSrc = &own, &own, filled
+			}
+		}
 		if cf.document {
 			if err := checkLiveLayout(cf.ct); err != nil {
 				return nil, nil, nil, nil, err
@@ -1488,8 +1499,17 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	if c.inSlot > 0 && hasEventAttr(tag) {
 		args = append(args, strconv.Quote("$extra:lv-scope"), "(liveScope $)")
 	}
+	bound := false // v-bind gives props too
 	for _, a := range attrs {
 		key := a.name
+		if key == "v-bind" {
+			if strings.TrimSpace(a.value) == "" {
+				return "", fmt.Errorf("%s:%d: <%s v-bind>: an expression is empty", c.file, ln, tag.name)
+			}
+			bound = true
+			args = append(args, strconv.Quote("$bind"), "("+a.value+")")
+			continue
+		}
 		dynamic := strings.HasPrefix(key, ":")
 		key = strings.TrimPrefix(key, ":")
 		var expr string
@@ -1556,7 +1576,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		args = append(args, strconv.Quote("$extra:"+key), expr)
 	}
 	for _, name := range ct.order {
-		if ct.props[name].required && !seen[name] {
+		if ct.props[name].required && !seen[name] && !bound {
 			return "", fmt.Errorf("%s:%d: <%s>: %s is required", c.file, ln, tag.name, name)
 		}
 	}

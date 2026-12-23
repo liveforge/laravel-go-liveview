@@ -27,6 +27,7 @@ type renderPass struct {
 	seen     map[string]bool
 	count    map[string]int
 	owners   []any
+	around   string           // the live component whose slots are being drawn
 	occ      map[occKey]int   // per instance and tracked part, how often it ran
 	ctxFns   template.FuncMap // Config.ContextFuncs for ctx, made on first use
 }
@@ -374,6 +375,28 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		sv.Field(as.index).Set(reflect.Zero(sv.Field(as.index).Type()))
 	}
 	kv = spreadFall(ct, kv)
+	kv, err = bindProps(ct, kv)
+	if err != nil {
+		return nil, err
+	}
+	// A form keeps what was typed in it while its caller passes the same.
+	var typed map[string]reflect.Value
+	if entry != nil && !entry.fresh && len(ct.forms) > 0 && checksItself(ct) {
+		typed = map[string]reflect.Value{}
+		for name, p := range ct.props {
+			was := reflect.New(p.typ).Elem()
+			was.Set(sv.Field(p.index))
+			typed[name] = was
+		}
+	}
+	if entry != nil {
+		entry.within = r.around
+	}
+	around := r.around
+	if ct.live {
+		r.around = path
+	}
+	defer func() { r.around = around }()
 	var passed []string
 	var lazy map[string]pendingSlot
 	on := map[string]string{}
@@ -509,6 +532,12 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			if err := callHook(v, hook, withSession(r.ctx, r.s), nil); err != nil {
 				return nil, err
 			}
+		default:
+			for _, name := range passed {
+				if was, ok := typed[name]; ok && !isState(was.Type()) {
+					sv.Field(ct.props[name].index).Set(was)
+				}
+			}
 		}
 		entry.props = props
 		entry.on = on
@@ -571,6 +600,7 @@ type liveEntry struct {
 	fresh  bool
 	on     map[string]string // emitted event -> the parent's handler
 	parent string            // the parent's identity path; "" for the page
+	within string            // the path of the live component whose slot it is in
 }
 
 // propValues is what the parent passed: a live component's other
