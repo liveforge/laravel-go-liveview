@@ -167,6 +167,9 @@ func (e *Engine) serveComponentPost(w http.ResponseWriter, r *http.Request) {
 			}
 			version, _ := strconv.Atoi(r.Header.Get("X-Live-Version"))
 			missing := version != s.v
+			if !enhanced {
+				ctx = context.WithValue(ctx, plainPostKey{}, true)
+			}
 			result.patch = s.componentEventLocked(ctx, key.cid, key.handler, args)
 			if enhanced && (missing || result.patch.Error != "") {
 				// A push was missed while disconnected. Return a complete snapshot

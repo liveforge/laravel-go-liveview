@@ -250,6 +250,9 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.Failure == nil {
 		p.cfg.Failure = p.failure
 	}
+	if p.cfg.Answer == nil {
+		p.cfg.Answer = p.answer
+	}
 	if p.cfg.PageError == nil {
 		p.cfg.PageError = pageError
 	}
@@ -346,6 +349,11 @@ func (p *Package) Engine() (*live.Engine, error) {
 func (p *Package) handler(h http.Handler) web.Handler {
 	wrapped := web.WrapHandler(h)
 	return func(r *web.Request) *web.Response {
+		if r.HasSession() {
+			// The transport carries the page's request, which is the one
+			// that reads what the last event flashed.
+			r.Session().Reflash()
+		}
 		ctx := context.WithValue(r.Context(), requestKey{}, r)
 		return wrapped(r.WithContext(context.WithValue(ctx, transportKey{}, r)))
 	}

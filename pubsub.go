@@ -232,16 +232,19 @@ func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.finishFields()
+	ctx = bindRequest(context.WithValue(ctx, sessionKey{}, s))
 	s.injectAll(ctx)
 	s.js, s.emits = nil, nil
-	ctx = context.WithValue(ctx, sessionKey{}, s)
 	path, first, around := "", true, false
 	for _, in := range batch {
 		l := in.l
 		if l.path != "" && s.comps[l.path] == nil {
 			continue // its component is gone
 		}
-		lctx := context.WithValue(ctx, componentKey{}, l.path)
+		lctx := bindRequest(context.WithValue(ctx, componentKey{}, l.path))
+		if en := s.comps[l.path]; en != nil {
+			injectRequest(lctx, en.inst.Interface())
+		}
 		if err := runListener(lctx, l, in.msg); err != nil {
 			return s.fail(ctx, err, s.js)
 		}

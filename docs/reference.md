@@ -127,6 +127,12 @@ func (p *Page) Save(ctx context.Context, f struct{ Title string }) error { … }
 ```
 
 - A handler is an exported method `func(ctx context.Context, args...) error`.
+  In a go.laravel.com app it may take the request instead, as a route's
+  handler does: `func(r *web.Request, args...) error`. That first argument
+  is what opens a method to the browser; a method without it is never an
+  event handler.
+- Such a handler may also answer as a route's does, with a
+  `*web.Response`; see [Laravel responses](#laravel-responses).
 - `Handler(args)` passes arguments by position. Each argument is a
   template expression, evaluated when the page renders (`.ID`, `1`,
   `'text'`).
@@ -577,6 +583,35 @@ live.Config{
   domain, since its contents are the user's.
 - A field tagged `upload:"direct"` with no `Config.Presign` fails when
   the page is registered.
+
+### Laravel responses
+
+In a go.laravel.com app a handler can return a `*web.Response`, and the
+live page does what the response says:
+
+```go
+func (f *LevelForm) Save(r *web.Request, in Form) *web.Response {
+	row := models.Level{Name: in.Name}
+	if err := model.Create(r, &row); err != nil {
+		return web.Fail(err)
+	}
+	return web.Back().With("status", "Level added.")
+}
+```
+
+| Returned | The live page |
+|---|---|
+| `web.RedirectRoute(…)`, `web.Redirect(…)` to the same page | moves the address and runs `HandleParams` |
+| the same, to another page | goes there, without a full load when it is a live page |
+| `web.Back()` | stays, runs `HandleParams` again and draws the page |
+| `.With("status", …)` | flashes it: `{{ session("status") }}` shows it once |
+| `web.Invalid(field, …)`, `web.InvalidErrors(…)` | shows the messages under the form's fields |
+| `web.Fail(err)`, `web.Abort(403)` | shows the error as a returned one |
+| `web.NoContent()`, `nil` | draws what changed |
+
+`web.Back()` is the page the event came from, and refreshes it in the
+same round trip. A response with content (a page, JSON, a file) or a
+cookie is an error: link to a route that answers with it.
 
 ## Go syntax in templates
 
@@ -2227,6 +2262,20 @@ Each field gets its own snapshot before initialization, events and rendering.
 Use `{{ URL.Path }}` in a template. Editing the snapshot does not navigate.
 Keep `HandleParams` to reload data after a patch. The field alone does not
 enable patching. Query parameters still need validation.
+
+The request is also the live context: pass it to a query, or to
+`live.Emit`, `live.PushPatch` and the rest, in an event, in `Connected`
+and in a patch's `HandleParams`. A form component needs nothing else:
+
+```go
+func (f *LevelForm) Save(r *web.Request, in Form) error {
+    row := models.Level{Name: in.Name}
+    if err := model.Create(r, &row); err != nil {
+        return err
+    }
+    return live.Emit(r, "saved", row.Name)
+}
+```
 
 The Laravel request belongs to the current operation. Read it inside the
 hook or handler and avoid retaining it for background work. Use the URL

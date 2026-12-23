@@ -78,6 +78,28 @@ func injectFields(ctx context.Context, v reflect.Value, u *url.URL) {
 	}
 }
 
+// bindRequest makes ctx's request carry ctx itself, so the live session
+// is reached through either.
+func bindRequest(ctx context.Context) context.Context {
+	req := ctx.Value(requestfield.Key{})
+	if req == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, requestfield.Key{}, requestfield.WithContext(req, ctx))
+}
+
+// injectRequest gives target's request fields ctx's request.
+func injectRequest(ctx context.Context, target any) {
+	v := reflect.ValueOf(target)
+	req := ctx.Value(requestfield.Key{})
+	if req == nil {
+		return
+	}
+	for _, i := range dependencies(v.Type()).requests {
+		v.Elem().Field(i).Set(reflect.ValueOf(req))
+	}
+}
+
 func (s *Session) refreshFields(ctx context.Context, u *url.URL) {
 	injectFields(ctx, reflect.ValueOf(s.page), u)
 	for _, en := range s.comps {

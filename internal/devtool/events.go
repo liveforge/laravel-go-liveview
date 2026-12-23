@@ -318,7 +318,7 @@ func (s *lsp) diagnoseEvents(uri, text string) []diag {
 					}
 					out = append(out, diag{c[0], c[1], msg})
 				case !m.Handler:
-					out = append(out, diag{c[0], c[1], fmt.Sprintf("%s.%s %s: a handler is func(ctx context.Context, …) error", t.Name, name, needs(m))})
+					out = append(out, diag{c[0], c[1], fmt.Sprintf("%s.%s %s: a handler is func(ctx context.Context, …) error, or func(r *web.Request, …) error", t.Name, name, needs(m))})
 				}
 			}
 		}
@@ -329,9 +329,9 @@ func (s *lsp) diagnoseEvents(uri, text string) []diag {
 // needs says what keeps a method from being a handler.
 func needs(m *methodInfo) string {
 	if !m.HasCtx {
-		return "needs ctx context.Context first"
+		return "needs ctx context.Context or r *web.Request first"
 	}
-	return "must return nothing or an error"
+	return "must return nothing, an error or a *web.Response"
 }
 
 // inlayHints show, in the template, the context each handler call
@@ -353,19 +353,20 @@ func (s *lsp) inlayHints(uri string) []map[string]any {
 				if m == nil || !m.HasCtx {
 					continue
 				}
-				at, label := c[1], "(ctx)"
+				first, typ := m.first()
+				at, label := c[1], "("+first+")"
 				if len(m.Params) > 0 {
-					label = "(ctx, …)"
+					label = "(" + first + ", …)"
 				}
 				if c[1] < len(text) && text[c[1]] == '(' {
-					at, label = c[1]+1, "ctx"
+					at, label = c[1]+1, first
 					if close := c[1] + 1; close < len(text) && text[close] != ')' {
-						label = "ctx, "
+						label = first + ", "
 					}
 				}
 				out = append(out, map[string]any{
 					"position": offsetPos(text, at), "label": label, "kind": 2,
-					"tooltip": "ctx context.Context is passed for you",
+					"tooltip": first + " " + typ + " is passed for you",
 				})
 			}
 		}
@@ -422,8 +423,9 @@ func methodSignature(m *methodInfo, arg int) any {
 	params := []map[string]any{}
 	label := m.Name + "("
 	if m.HasCtx {
-		params = append(params, map[string]any{"label": "ctx", "documentation": "context.Context, passed for you"})
-		label += "ctx"
+		first, typ := m.first()
+		params = append(params, map[string]any{"label": first, "documentation": typ + ", passed for you"})
+		label += first
 		if len(m.Params) > 0 {
 			label += ", "
 		}
@@ -442,7 +444,8 @@ func methodSignature(m *methodInfo, arg int) any {
 	}
 	doc := m.Doc
 	if m.HasCtx {
-		doc = "ctx is passed for you: write only the arguments after it."
+		first, _ := m.first()
+		doc = first + " is passed for you: write only the arguments after it."
 		if m.Doc != "" {
 			doc = m.Doc + "\n\n" + doc
 		}
