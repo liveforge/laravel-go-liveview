@@ -354,9 +354,9 @@ func (s *Session) patchIn(ctx context.Context, u *url.URL) Patch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.finishFields()
+	ctx = bindRequest(context.WithValue(ctx, sessionKey{}, s))
 	s.injectAll(ctx)
 	s.js, s.emits = nil, nil
-	ctx = context.WithValue(ctx, sessionKey{}, s)
 	req := s.req.Clone(ctx)
 	req.URL = u
 	req.RequestURI = u.RequestURI()

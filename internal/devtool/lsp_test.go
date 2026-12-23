@@ -208,13 +208,13 @@ func (c *Counter) Bad() {}
 		t.Fatalf("lv-success's handlers: %s", res)
 	}
 	diags := fmt.Sprint(notes)
-	if !strings.Contains(diags, "Counter.Bad needs ctx context.Context first") || !strings.Contains(diags, "Counter has no handler Rset (did you mean Reset?)") || !strings.Contains(diags, "Counter has no handler Rest") || strings.Contains(diags, "handler Add") || strings.Contains(diags, "handler js") {
+	if !strings.Contains(diags, "Counter.Bad needs ctx context.Context or r *web.Request first") || !strings.Contains(diags, "Counter has no handler Rset (did you mean Reset?)") || !strings.Contains(diags, "Counter has no handler Rest") || strings.Contains(diags, "handler Add") || strings.Contains(diags, "handler js") {
 		t.Fatalf("diagnostics: %s", diags)
 	}
 
 	// Inside the value: the handlers, Add with an argument snippet.
 	res = c.call("textDocument/completion", at(2, 12), nil)
-	if !strings.Contains(string(res), `"newText":"Add($1)"`) || !strings.Contains(string(res), `"newText":"Reset"`) || !strings.Contains(string(res), `"description":"needs ctx context.Context first"`) {
+	if !strings.Contains(string(res), `"newText":"Add($1)"`) || !strings.Contains(string(res), `"newText":"Reset"`) || !strings.Contains(string(res), `"description":"needs ctx context.Context or r *web.Request first"`) {
 		t.Fatalf("handlers: %s", res)
 	}
 
@@ -560,5 +560,38 @@ type Row struct {
 	// The half-typed {{.N}} is checked against Row, the range's element.
 	if !strings.Contains(diags, "Can has no field or method Delte (did you mean Delete?)") || !strings.Contains(diags, "Row has no field or method N") || strings.Count(diags, "has no field") != 2 {
 		t.Fatalf("diagnostics: %s", diags)
+	}
+}
+
+func TestLSPRequestHandlers(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "orders.go"), []byte(`package app
+
+import (
+	"go.laravel.com/web"
+	live "github.com/liveforge/laravel-go-liveview"
+)
+
+type Orders struct{ live.LiveComponent }
+
+func (o *Orders) Open(r *web.Request, id int) error { return nil }
+func (o *Orders) Close(r *web.Request) *web.Response { return nil }
+func (o *Orders) Path(r *web.Request) string { return "" }
+`), 0o644)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(root, "orders.html"))
+	var notes []map[string]any
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<b @click=\"Open(1)\">x</b>\n<b @click=\"Path\">x</b>\n<b @click=\"Close\">x</b>"}})
+	res := string(c.call("textDocument/signatureHelp", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{0, 16}}, &notes))
+	if !strings.Contains(res, `"label":"Open(r, id int)"`) || !strings.Contains(res, "r is passed for you") {
+		t.Errorf("signature help: %s", res)
+	}
+	if d := fmt.Sprint(notes); strings.Contains(d, "Orders.Open") || strings.Contains(d, "Orders.Close") || !strings.Contains(d, "Orders.Path needs ctx context.Context or r *web.Request first") {
+		t.Errorf("diagnostics: %s", d)
+	}
+	res = string(c.call("textDocument/inlayHint", map[string]any{"textDocument": map[string]any{"uri": uri}, "range": rng{position{0, 0}, position{2, 0}}}, nil))
+	if !strings.Contains(res, `"label":"r, "`) || !strings.Contains(res, "r *web.Request is passed for you") {
+		t.Errorf("inlay hints: %s", res)
 	}
 }

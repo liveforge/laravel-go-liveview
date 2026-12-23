@@ -49,10 +49,11 @@ type methodInfo struct {
 	File      string
 	Line, Col int
 	Doc       string
-	Params    []string // after the context
+	Params    []string // after the context or the request
 	Signature string
-	Handler   bool // takes a context.Context first, returns nothing or an error
-	HasCtx    bool // takes a context.Context first
+	Handler   bool // takes a context.Context or a *web.Request first, returns nothing, an error or a *web.Response
+	HasCtx    bool // takes a context.Context first, or a handler's *web.Request
+	HasReq    bool // a handler that takes a *web.Request first
 	Deferred  bool // takes only a context.Context, returns a value and an error: read as a field
 }
 
@@ -97,7 +98,7 @@ func typesIndex(root string) map[string]*typeInfo {
 		if f == nil {
 			return nil
 		}
-		ctxAlias := ""
+		ctxAlias, webAlias := "", ""
 		imports := map[string]string{}
 		for _, im := range f.Imports {
 			v, _ := strconv.Unquote(im.Path.Value)
@@ -108,6 +109,9 @@ func typesIndex(root string) map[string]*typeInfo {
 			imports[alias] = v
 			if v == "context" {
 				ctxAlias = alias
+			}
+			if v == "go.laravel.com/web" {
+				webAlias = alias
 			}
 		}
 		pkg := packagePath(module, root, filepath.Dir(p))
@@ -222,7 +226,10 @@ func typesIndex(root string) map[string]*typeInfo {
 					first = types.ExprString(d.Type.Params.List[0].Type)
 				}
 				m.HasCtx = ctxAlias != "" && first == ctxAlias+".Context"
-				m.Handler = m.HasCtx && (results == "" || results == "error")
+				answers := results == "" || results == "error" || webAlias != "" && results == "*"+webAlias+".Response"
+				m.HasReq = webAlias != "" && first == "*"+webAlias+".Request" && answers
+				m.HasCtx = m.HasCtx || m.HasReq
+				m.Handler = m.HasCtx && answers
 				m.Params = params
 				m.Deferred = m.HasCtx && len(params) == 1 && d.Type.Results != nil && len(d.Type.Results.List) == 2 && strings.HasSuffix(results, ", error")
 				if m.HasCtx {
@@ -312,6 +319,14 @@ func returnedLiteral(d *ast.FuncDecl) string {
 		return s
 	}
 	return ""
+}
+
+// first is the argument passed for the caller, by name and type.
+func (m *methodInfo) first() (string, string) {
+	if m.HasReq {
+		return "r", "*web.Request"
+	}
+	return "ctx", "context.Context"
 }
 
 // owner is the struct whose methods a template's events call: the

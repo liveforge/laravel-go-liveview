@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/liveforge/laravel-go-liveview/internal/requestfield"
 	"github.com/liveforge/laravel-go-liveview/internal/testhook"
 )
 
@@ -54,6 +55,7 @@ type Session struct {
 	js []Command
 
 	emits   []emitted
+	again   []Answer              // redirects to the page's own address, under mu
 	streams map[*streamCore]bool  // streams the last render wrote
 	comps   map[string]*liveEntry // live components by identity path
 	byCID   map[string]string     // DOM id -> path
@@ -352,9 +354,9 @@ func (s *Session) componentEvent(ctx context.Context, cid, name string, args map
 // componentEventLocked is componentEvent with s.mu held.
 func (s *Session) componentEventLocked(ctx context.Context, cid, name string, args map[string]any) Patch {
 	defer s.finishFields()
+	ctx = bindRequest(context.WithValue(ctx, sessionKey{}, s))
 	s.injectAll(ctx)
-	s.js, s.emits = nil, nil
-	ctx = context.WithValue(ctx, sessionKey{}, s)
+	s.js, s.emits, s.again = nil, nil, nil
 	target := s.page
 	var entry *liveEntry
 	path := ""
@@ -365,7 +367,8 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 			return s.fail(ctx, &PublicError{Msg: "live: that component is gone; reload the page"}, nil)
 		}
 		target = entry.inst.Interface()
-		ctx = context.WithValue(ctx, componentKey{}, path)
+		ctx = bindRequest(context.WithValue(ctx, componentKey{}, path))
+		injectRequest(ctx, target)
 	}
 	var shown map[string][]string // a form's errors, for the browser
 	valid := false
@@ -468,6 +471,12 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 			path = from.parent
 		}
 	}
+	if len(s.again) > 0 {
+		if err := s.refresh(ctx); err != nil {
+			return s.fail(ctx, err, s.js)
+		}
+		path = ""
+	}
 	// A State the event changed draws its owner again; one given a ref
 	// writes the ref.
 	s.refStates(before)
@@ -481,6 +490,7 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 	if err != nil {
 		return s.fail(ctx, err, s.js)
 	}
+	s.shown(ctx)
 	var failureID string
 	if len(shown) > 0 {
 		if f := s.errs[s.lastForm]; f != nil {
@@ -545,6 +555,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 		return Patch{}, false
 	}
 	defer s.finishFields()
+	ctx = bindRequest(context.WithValue(ctx, sessionKey{}, s))
 	s.injectAll(ctx)
 	s.joined = true
 	pv := reflect.ValueOf(s.page)
@@ -553,7 +564,6 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 		return Patch{}, false
 	}
 	s.js, s.emits = nil, nil
-	ctx = context.WithValue(ctx, sessionKey{}, s)
 	if hook {
 		if err := connectedHook(pv, ctx); err != nil {
 			return s.fail(ctx, err, s.js), true
@@ -808,8 +818,8 @@ var (
 )
 
 // call runs a handler. A handler is an exported method taking a
-// context.Context and at most one more argument, and returning nothing
-// or an error. A struct argument binds args by field name (or `live`
+// context.Context or a *web.Request and at most one more argument, and returning nothing,
+// an error or a *web.Response. A struct argument binds args by field name (or `live`
 // tag); any other argument takes the only value in args.
 func (s *Session) call(ctx context.Context, target any, name string, args map[string]any) (err error) {
 	defer func() {
@@ -828,7 +838,16 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 	if !isHandler(mt) {
 		return &NoHandlerError{Name: name, Page: fmt.Sprintf("%T", target)}
 	}
+	ctx = bindRequest(ctx)
+	injectRequest(ctx, target)
 	in := []reflect.Value{reflect.ValueOf(ctx)}
+	if mt.In(0) != ctxType {
+		req := ctx.Value(requestfield.Key{})
+		if req == nil {
+			return fmt.Errorf("live: %T.%s takes a *web.Request, which only a page served with livelaravel has; take a context.Context", target, name)
+		}
+		in[0] = reflect.ValueOf(req)
+	}
 	if res, ok := args["$response"].(Response); ok {
 		// A form's lv-success or lv-error: the route's answer, or nothing.
 		switch {
@@ -866,7 +885,13 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 	}
 	out := m.Call(in)
 	if len(out) == 1 && !out[0].IsNil() {
-		return returnedBy(out[0].Interface().(error), reflect.ValueOf(target), name)
+		err, _ := out[0].Interface().(error)
+		if answerOf(mt) {
+			err = s.answer(ctx, out[0].Interface())
+		}
+		if err != nil {
+			return returnedBy(err, reflect.ValueOf(target), name)
+		}
 	}
 	return nil
 }
@@ -876,10 +901,15 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 const SetEvent = "$set"
 
 // isHandler reports whether a method type is an event handler: a
-// context.Context, any arguments, and nothing or an error back.
-func isHandler(mt reflect.Type) bool {
-	return mt.NumIn() >= 1 && mt.In(0) == ctxType &&
-		(mt.NumOut() == 0 || mt.NumOut() == 1 && mt.Out(0) == errType)
+// context.Context or a *web.Request, any arguments, and nothing, an error
+// or a *web.Response back. The first argument is what opens a method to the browser.
+func isHandler(mt reflect.Type) bool { return handlerAt(mt, 0) }
+
+// handlerAt is isHandler for a type whose arguments start at first (1 to
+// skip a receiver).
+func handlerAt(mt reflect.Type, first int) bool {
+	return mt.NumIn() > first && (mt.In(first) == ctxType || requestfield.Is(mt.In(first))) &&
+		(mt.NumOut() == 0 || mt.NumOut() == 1 && mt.Out(0) == errType || answerOf(mt))
 }
 
 var reservedMethods = map[string]bool{"Mount": true, "Update": true, "Init": true, "Template": true, "Title": true, "Connected": true, "HandleParams": true, "Recover": true}
@@ -888,7 +918,7 @@ var reservedMethods = map[string]bool{"Mount": true, "Update": true, "Init": tru
 type NoHandlerError struct{ Name, Page string }
 
 func (e *NoHandlerError) Error() string {
-	return fmt.Sprintf("live: %s has no event handler %q (an exported method taking a context.Context)", e.Page, e.Name)
+	return fmt.Sprintf("live: %s has no event handler %q (an exported method taking a context.Context or a *web.Request)", e.Page, e.Name)
 }
 
 func bindArg(t reflect.Type, args map[string]any) (reflect.Value, error) {

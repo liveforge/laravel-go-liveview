@@ -138,6 +138,10 @@ type Config struct {
 	// ErrorText's text, and in development the error's page.
 	Failure func(ctx context.Context, err error) Failure
 
+	// Answer reads the framework response a handler returned (a
+	// redirect, a failure). livelaravel sets it.
+	Answer func(ctx context.Context, res any) (Answer, error)
+
 	// PageError answers a page whose first render failed (Mount,
 	// HandleParams, the render) instead of the error's text: livelaravel
 	// renders the framework's error page. It may write nothing when the
@@ -1328,7 +1332,7 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 	page := typeLabel(pt)
 	var methods []string
 	for i := 0; i < pt.NumMethod(); i++ {
-		if m := pt.Method(i); m.Type.NumIn() >= 2 && m.Type.In(1) == ctxType && !reservedMethods[m.Name] {
+		if m := pt.Method(i); handlerAt(m.Type, 1) && !reservedMethods[m.Name] {
 			methods = append(methods, m.Name)
 		}
 	}
@@ -1373,8 +1377,8 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 			return fmt.Errorf("live: %s:%d: %s has no method %s%s", u.file, u.line, page, u.name, didYouMean(u.name, methods))
 		}
 		mt := m.Type // receiver first
-		if mt.NumIn() < 2 || mt.In(1) != ctxType || mt.NumOut() > 1 || mt.NumOut() == 1 && mt.Out(0) != errType {
-			return fmt.Errorf("live: %s:%d: %s.%s is not an event handler: it takes a context.Context first and returns nothing or an error", u.file, u.line, page, u.name)
+		if !handlerAt(mt, 1) {
+			return fmt.Errorf("live: %s:%d: %s.%s is not an event handler: it takes a context.Context or a *web.Request first and returns nothing, an error or a *web.Response", u.file, u.line, page, u.name)
 		}
 		if u.nargs == receiptUse && (mt.NumIn() > 3 || mt.NumIn() == 3 && mt.In(2) != responseType) {
 			return fmt.Errorf("live: %s:%d: %s.%s takes a live.Response or nothing, as a form's lv-success or lv-error", u.file, u.line, page, u.name)
