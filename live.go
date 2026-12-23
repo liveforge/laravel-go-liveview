@@ -403,6 +403,7 @@ type Engine struct {
 	// named are the handlers any template or script names, as the
 	// templates parsed last have them: what the browser may call under
 	// StrictHandlers.
+	opened     atomic.Pointer[opened]
 	named      atomic.Pointer[map[string]bool]
 	unnamedLog sync.Map // handler name -> logged, in Dev
 
@@ -527,7 +528,8 @@ func (e *Engine) parse() (*template.Template, error) {
 	styles := map[string]string{}
 	var untracked []string
 	documents := map[string]documentSelection{}
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{documents: documents, funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), stateNames: e.pageStateNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked})
+	open := opened{}
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{documents: documents, funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), stateNames: e.pageStateNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked, opened: open})
 	if err != nil {
 		return nil, err
 	}
@@ -545,6 +547,7 @@ func (e *Engine) parse() (*template.Template, error) {
 		e.handlers = handlers
 	}
 	e.named.Store(namedHandlers(handlers))
+	e.opened.Store(&open)
 	e.forms.Store(formsOf(handlers))
 	if e.cfg.Vite {
 		// The Vite plugin builds the components'; the pages' are served
@@ -580,20 +583,21 @@ func (e *Engine) bundle() *scriptBundle {
 }
 
 var builtinFuncs = template.FuncMap{
-	"json":     func(v any) (template.JS, error) { return jsonJS(v) },
-	"island":   island,
-	"lvIsland": islandOpen,
-	"lvProps":  setupProps,
-	"bind":     func(field string, v any) Bound { return Bound{Field: field, Value: v} },
-	"list":     func(v ...any) []any { return v },
-	"dict":     dict,
-	"event":    func(name string) Handler { return Handler{Name: name} },
-	"stream":   streamItems,
-	"lvStream": lvStream,
-	"lvBroken": func(msg string) (string, error) { return "", errors.New(msg) },
-	"lvBind":   lvBind,
-	"lvClass":  lvClass,
-	"lvSpread": lvSpread,
+	"json":        func(v any) (template.JS, error) { return jsonJS(v) },
+	"island":      island,
+	"lvIsland":    islandOpen,
+	"lvProps":     setupProps,
+	"bind":        func(field string, v any) Bound { return Bound{Field: field, Value: v} },
+	"list":        func(v ...any) []any { return v },
+	"dict":        dict,
+	"event":       func(name string) Handler { return Handler{Name: name} },
+	"stream":      streamItems,
+	"lvStream":    lvStream,
+	"lvBroken":    func(msg string) (string, error) { return "", errors.New(msg) },
+	"lvBind":      lvBind,
+	"lvClass":     lvClass,
+	"lvSpread":    lvSpread,
+	"lvFormValue": formValue,
 
 	"lvFormMethod":  lvFormMethod,
 	"lvMethodField": lvMethodField,
@@ -1377,14 +1381,15 @@ func checkUses(pt reflect.Type, uses []handlerUse) error {
 			return fmt.Errorf("live: %s:%d: %s has no method %s%s", u.file, u.line, page, u.name, didYouMean(u.name, methods))
 		}
 		mt := m.Type // receiver first
-		if !handlerAt(mt, 1) {
-			return fmt.Errorf("live: %s:%d: %s.%s is not an event handler: it takes a context.Context or a *web.Request first and returns nothing, an error or a *web.Response", u.file, u.line, page, u.name)
+		if !eventShape(mt) {
+			return fmt.Errorf("live: %s:%d: %s.%s is not an event handler: it returns nothing, an error or a *web.Response", u.file, u.line, page, u.name)
 		}
-		if u.nargs == receiptUse && (mt.NumIn() > 3 || mt.NumIn() == 3 && mt.In(2) != responseType) {
+		n := 1 + lead(mt, 1) // the receiver, and what the engine passes
+		if u.nargs == receiptUse && (mt.NumIn() > n+1 || mt.NumIn() == n+1 && mt.In(n) != responseType) {
 			return fmt.Errorf("live: %s:%d: %s.%s takes a live.Response or nothing, as a form's lv-success or lv-error", u.file, u.line, page, u.name)
 		}
-		if u.nargs >= 0 && u.nargs != mt.NumIn()-2 {
-			return fmt.Errorf("live: %s:%d: %s takes %d arguments, the template passes %d", u.file, u.line, u.name, mt.NumIn()-2, u.nargs)
+		if u.nargs >= 0 && u.nargs != mt.NumIn()-n {
+			return fmt.Errorf("live: %s:%d: %s takes %d arguments, the template passes %d", u.file, u.line, u.name, mt.NumIn()-n, u.nargs)
 		}
 	}
 	return nil

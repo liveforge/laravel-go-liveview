@@ -211,6 +211,9 @@ func (cx *trackCtx) checkComponent(tag string) string {
 	if _, ok := reflect.PointerTo(ct.typ).MethodByName("Init"); ok {
 		return "has an Init hook"
 	}
+	if _, ok := reflect.PointerTo(ct.typ).MethodByName("Mount"); ok {
+		return "has a Mount hook"
+	}
 	for i := 0; i < ct.typ.NumField(); i++ {
 		f := ct.typ.Field(i)
 		if f.Anonymous && f.Type == componentT {

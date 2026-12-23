@@ -49,6 +49,7 @@ func (s *Session) refresh(ctx context.Context) error {
 	ctx = bindRequest(context.WithValue(ctx, componentKey{}, ""))
 	injectRequest(ctx, s.page)
 	s.layout.stale = true
+	s.dropLoaded()
 	return callHook(reflect.ValueOf(s.page), "HandleParams", ctx, s.req.Clone(ctx))
 }
 

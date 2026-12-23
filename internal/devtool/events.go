@@ -37,7 +37,7 @@ func isEventAttr(name string) bool {
 // event's, or a form's lv-success and lv-error (run on its route's
 // answer).
 func isHandlerAttr(name string) bool {
-	return isEventAttr(name) || name == "lv-success" || name == "lv-error"
+	return isEventAttr(name) || name == "lv-success" || name == "lv-error" || name == "lv-handles"
 }
 
 // liveAttrs are the lv- attributes the editor completes: on any tag, or
@@ -49,6 +49,7 @@ var liveAttrs = []struct {
 	{"lv-navigate", "navigate without a page load", "Links and GET forms inside move without a page load: a patch to the same path (HandleParams runs), else the other live page swapped in. \"replace\" replaces the history entry; \"off\" opts out.", false},
 	{"lv-success", "the handler the route's success runs", "The form's handler for its route's 2xx answer, verified by its receipt: func(ctx) error, or func(ctx, live.Response) error. Without it, a redirect refreshes the page in place.", true},
 	{"lv-error", "the handler the route's failure runs", "The form's handler for its route's 4xx or 5xx answer (a 422's errors show on the fields too): func(ctx) error, or func(ctx, live.Response) error.", true},
+	{"lv-handles", "handlers a script calls", "On the root element: the handlers, by name, that a script the template can't show calls with push (one in an imported file). It opens them to the browser.", false},
 	{"lv-native", "post this form in full", "The browser posts the form itself, reloading the page. It keeps its _method and CSRF token.", true},
 }
 
@@ -152,7 +153,6 @@ func (s *lsp) handlerItems(uri, text string, a xattr, off int) []map[string]any 
 			item := map[string]any{
 				"label": m.Name, "kind": 2, "detail": m.Signature, "documentation": m.Doc,
 				"textEdit": map[string]any{"range": r, "newText": insert}, "insertTextFormat": 2,
-				"labelDetails": map[string]any{"description": "ctx ✓"},
 			}
 			if !m.Handler {
 				item["labelDetails"] = map[string]any{"description": needs(m)}
@@ -318,7 +318,7 @@ func (s *lsp) diagnoseEvents(uri, text string) []diag {
 					}
 					out = append(out, diag{c[0], c[1], msg})
 				case !m.Handler:
-					out = append(out, diag{c[0], c[1], fmt.Sprintf("%s.%s %s: a handler is func(ctx context.Context, …) error, or func(r *web.Request, …) error", t.Name, name, needs(m))})
+					out = append(out, diag{c[0], c[1], fmt.Sprintf("%s.%s %s to answer an event", t.Name, name, needs(m))})
 				}
 			}
 		}
@@ -328,9 +328,6 @@ func (s *lsp) diagnoseEvents(uri, text string) []diag {
 
 // needs says what keeps a method from being a handler.
 func needs(m *methodInfo) string {
-	if !m.HasCtx {
-		return "needs ctx context.Context or r *web.Request first"
-	}
 	return "must return nothing, an error or a *web.Response"
 }
 

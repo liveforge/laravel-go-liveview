@@ -26,7 +26,7 @@ func (s *Session) recoverForm(ctx context.Context, target any, args map[string]a
 	}
 	handler, _ := args["handler"].(string)
 	hm := reflect.ValueOf(target).MethodByName(handler)
-	if handler == "" || reservedMethods[handler] || !hm.IsValid() || hm.Type().NumIn() != 2 || hm.Type().In(1) != rm.Type().In(1) {
+	if handler == "" || reservedMethods[handler] || !hm.IsValid() || hm.Type().NumIn() != lead(hm.Type(), 0)+1 || hm.Type().In(lead(hm.Type(), 0)) != rm.Type().In(1) {
 		return nil // a form of another type
 	}
 	if s.e.browserMayCall(target, handler) != nil {

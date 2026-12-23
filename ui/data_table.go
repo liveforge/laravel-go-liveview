@@ -105,6 +105,30 @@ func (q TableQuery) Values() url.Values {
 	return v
 }
 
+// Rows is one page of a table: its rows, how many there are in all, and
+// the query they answer. A page loads it from the request, and a
+// DataTable given it as :rows needs no :query, :total or @query: it
+// moves the page's address itself, and the page loads again.
+//
+//	func (p *Orders) Orders(r *web.Request) (ui.Rows[Order], error) {
+//		q := ui.QueryOf(r.URL.Query())
+//		orders, total, err := p.load(r, q)
+//		return ui.Rows[Order]{Items: orders, Total: total, Query: q}, err
+//	}
+//
+//	<DataTable :rows="Orders" noun="order">…</DataTable>
+type Rows[T any] struct {
+	Items []T
+	Total int
+	Query TableQuery
+}
+
+func (r Rows[T]) tableRows() (any, int, TableQuery) { return r.Items, r.Total, r.Query }
+
+type tableRows interface {
+	tableRows() (any, int, TableQuery)
+}
+
 // DataTable is the frame of a table searched, sorted and paged on the
 // server: a search box, headers that sort, the pager, rows per page and
 // the empty state. Its owner draws the rows, one <tr> each, in the default
@@ -122,8 +146,10 @@ type DataTable struct {
 	Columns []Column
 	// Rows is a slice the table draws itself, a row each, with its
 	// columns' cells. Without it the owner draws the rows as children.
+	// Rows[T] brings its total and query, and the table then moves the
+	// address itself.
 	Rows        any
-	Query       TableQuery `live:",required"`
+	Query       TableQuery
 	Total       int
 	Title       string
 	Description string
@@ -136,6 +162,7 @@ type DataTable struct {
 	Sizes      []int
 	Resizable  bool `default:"true"`
 	Flush      bool // no outer border, for a table inside a Card
+	URL        *url.URL
 	Children   live.Node
 	Toolbar    live.Node
 	Header     live.Node
@@ -143,10 +170,45 @@ type DataTable struct {
 	Footer     live.Node
 }
 
+// Mount takes the total and the query of Rows, on each new page of them.
+func (t *DataTable) Mount() {
+	if r, ok := t.Rows.(tableRows); ok {
+		_, t.Total, t.Query = r.tableRows()
+	}
+}
+
+// ask asks for the rows of q: at the page's address for Rows, else of
+// the owner.
+func (t *DataTable) ask(ctx context.Context, q TableQuery) error {
+	if _, ok := t.Rows.(tableRows); !ok {
+		return live.Emit(ctx, "query", q)
+	}
+	v := url.Values{}
+	if t.URL != nil {
+		v = t.URL.Query()
+	}
+	for _, k := range []string{"q", "sort", "dir", "page", "per_page"} {
+		v.Del(k)
+	}
+	for k, vs := range q.Values() {
+		v[k] = vs
+	}
+	live.PushPatch(ctx, "?"+v.Encode())
+	return nil
+}
+
+func (t *DataTable) list() any {
+	if r, ok := t.Rows.(tableRows); ok {
+		items, _, _ := r.tableRows()
+		return items
+	}
+	return t.Rows
+}
+
 func (t *DataTable) Search(ctx context.Context, f struct{ Q string }) error {
 	q := t.Query.norm()
 	q.Search, q.Page = f.Q, 1
-	return live.Emit(ctx, "query", q)
+	return t.ask(ctx, q)
 }
 
 // SortBy sorts by the column: ascending, then descending, then not at all.
@@ -161,13 +223,13 @@ func (t *DataTable) SortBy(ctx context.Context, key string) error {
 		q.Sort, q.Desc = "", false
 	}
 	q.Page = 1
-	return live.Emit(ctx, "query", q)
+	return t.ask(ctx, q)
 }
 
 func (t *DataTable) GoTo(ctx context.Context, page int) error {
 	q := t.Query.norm()
 	q.Page = min(max(page, 1), t.Last())
-	return live.Emit(ctx, "query", q)
+	return t.ask(ctx, q)
 }
 
 func (t *DataTable) Resize(ctx context.Context, f struct {
@@ -175,7 +237,7 @@ func (t *DataTable) Resize(ctx context.Context, f struct {
 }) error {
 	q := t.Query
 	q.PerPage, q.Page = f.PerPage, 1
-	return live.Emit(ctx, "query", q.norm())
+	return t.ask(ctx, q.norm())
 }
 
 func (t *DataTable) Page() int { return t.Query.norm().Page }
@@ -268,7 +330,7 @@ func (t *DataTable) Glyph(name string) template.HTML { return icon.SVG(name, "")
 
 // Items is Rows as a list.
 func (d *DataTable) Items() []any {
-	v := reflect.ValueOf(d.Rows)
+	v := reflect.ValueOf(d.list())
 	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
 		return nil
 	}
@@ -286,7 +348,7 @@ func (d *DataTable) CellOf(c Column, row any, i int) (template.HTML, error) {
 	if c.Cell.Given() {
 		// A tag written empty (<slot:column key="city"></slot:column>)
 		// shows the field, as one left out does.
-		last := i == reflect.ValueOf(d.Rows).Len()-1
+		last := i == reflect.ValueOf(d.list()).Len()-1
 		if h, err := c.Cell.Render(Cell{Row: row, Index: i, Last: last}); err != nil || !blank(string(h)) {
 			return h, err
 		}

@@ -59,6 +59,8 @@ type componentFile struct {
 	falls []*componentFile
 	// wrapLine is where its root starts, when that is wrapped in <lv-c>.
 	wrapLine int
+	// handles are the handlers its lv-handles names.
+	handles []handlerUse
 }
 
 // loadTemplates reads the templates of registered components
@@ -278,6 +280,12 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			if f.script.hasScript() {
 				return nil, nil, nil, nil, fmt.Errorf("live: %s: %s embeds %s, which wraps it: put its scripts in a component it uses", f.name, cf.ct.typ.Name(), b.typ.Name())
 			}
+			if why := becomesLive(cf.ct, f.src, f.script, nil); why != "" && !copies[f.name] {
+				return nil, nil, nil, nil, fmt.Errorf("live: %s: %s would be live because of %s, but it embeds %s, which wraps it and only draws: use <%s> as a tag instead", f.name, cf.ct.typ.Name(), why, b.typ.Name(), b.typ.Name())
+			}
+			if files2[b.tag].ct.why != "" {
+				return nil, nil, nil, nil, fmt.Errorf("live: %s embeds %s, a live component%s: use it as a tag", cf.ct.typ.Name(), b.typ.Name(), because(files2[b.tag].ct))
+			}
 			continue // the embedded component's root takes the attributes
 		}
 		setup := ""
@@ -291,6 +299,27 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
 		translated[f.name] = cf.ct.typ
+		goSrc, handled := takeHandles(f.name, goSrc)
+		cf.handles = handled
+		inferred := false
+		if !cf.ct.live {
+			if why := becomesLive(cf.ct, goSrc, f.script, handled); why != "" {
+				live := *cf.ct
+				live.live, live.why, inferred = true, why, true
+				cf.ct, comps[f.tag] = &live, &live
+			}
+		}
+		if !cf.document {
+			filled, forms, err := formOf(cf.ct, comps, f.name, goSrc)
+			if err != nil {
+				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+			}
+			if len(forms) > 0 {
+				own := *cf.ct
+				own.forms = forms
+				cf.ct, comps[f.tag], goSrc = &own, &own, filled
+			}
+		}
 		if cf.document {
 			if err := checkLiveLayout(cf.ct); err != nil {
 				return nil, nil, nil, nil, err
@@ -307,6 +336,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			props += ")"
 		}
 		src, rt, err := injectRoot(f.name, goSrc, cf.ct.live, setup, props)
+		if inferred && copies[f.name] && (err != nil || !rt.found()) {
+			// A page's template may have several roots; as a tag it can't.
+			plain := *cf.ct
+			plain.live = false
+			cf.ct, comps[f.tag] = &plain, &plain
+			src, rt, err = injectRoot(f.name, goSrc, false, setup, props)
+		}
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
@@ -321,7 +357,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			scripts = append(scripts, f.script)
 		}
 		if cf.ct.live && !rt.found() {
-			return nil, nil, nil, nil, fmt.Errorf("live: %s: %s is a live component, so its template is one element (the one its updates replace); wrap it in one", f.name, cf.ct.typ.Name())
+			return nil, nil, nil, nil, fmt.Errorf("live: %s: %s is a live component%s, so its template is one element (the one its updates replace); wrap it in one", f.name, cf.ct.typ.Name(), because(cf.ct))
 		}
 		files[i].src, cf.rootTag, cf.inner, cf.wrapLine = src, rt.tag, rt.inner, rt.wrapLine
 	}
@@ -374,7 +410,8 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
 
-	var pagesParsed []string // page files parsed as their page's template
+	named, inside := opened{}, map[string][]string{} // the handlers each template names, and the components it uses
+	var pagesParsed []string                         // page files parsed as their page's template
 	for _, f := range files {
 		// A page that imports components is live's; another's errors
 		// wait until it is used as a page.
@@ -438,7 +475,15 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 			}
 		}
+		var handled []handlerUse
+		if err == nil {
+			src, handled = takeHandles(f.name, src)
+			if f.tag != "" && files2[f.tag] != nil {
+				handled = append(handled, files2[f.tag].handles...)
+			}
+		}
 		out, err := c.compile(src)
+		c.handlers = append(c.handlers, handled...)
 		if ps != nil && err == nil {
 			out = ps.marker() + out
 			imports, code := hoistImports(f.script.pageCode)
@@ -507,6 +552,16 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			body = `{{define "` + pageName(f.name) + `"}}` + out + `{{end}}`
 		}
 		body += out2 + c.slots.String()
+		at := pageName(f.name)
+		if f.tag != "" {
+			at = "x-" + f.tag
+		}
+		named.add(at, handlers[key])
+		for _, m := range tagUse.FindAllStringSubmatch(body, -1) {
+			if m[1] != f.tag {
+				inside[at] = append(inside[at], m[1])
+			}
+		}
 		name := f.name
 		if f.tag == "" && hasDefine(f.src) && !definesOnly(out) {
 			// As html/template parses a file: the text outside its
@@ -560,6 +615,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			return nil, nil, nil, nil, err
 		}
 	}
+	named.through(inside, comps, fo.opened)
 	dnames := deferredNames(comps)
 	for n := range fo.deferNames {
 		dnames[n] = true
@@ -1443,8 +1499,17 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	if c.inSlot > 0 && hasEventAttr(tag) {
 		args = append(args, strconv.Quote("$extra:lv-scope"), "(liveScope $)")
 	}
+	bound := false // v-bind gives props too
 	for _, a := range attrs {
 		key := a.name
+		if key == "v-bind" {
+			if strings.TrimSpace(a.value) == "" {
+				return "", fmt.Errorf("%s:%d: <%s v-bind>: an expression is empty", c.file, ln, tag.name)
+			}
+			bound = true
+			args = append(args, strconv.Quote("$bind"), "("+a.value+")")
+			continue
+		}
 		dynamic := strings.HasPrefix(key, ":")
 		key = strings.TrimPrefix(key, ":")
 		var expr string
@@ -1511,12 +1576,12 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		args = append(args, strconv.Quote("$extra:"+key), expr)
 	}
 	for _, name := range ct.order {
-		if ct.props[name].required && !seen[name] {
+		if ct.props[name].required && !seen[name] && !bound {
 			return "", fmt.Errorf("%s:%d: <%s>: %s is required", c.file, ln, tag.name, name)
 		}
 	}
 	if ct.live && !hasKey && c.inRange() {
-		return "", fmt.Errorf("%s:%d: <%s> is a live component inside {{range}}: give it key=\"{{.ID}}\" (any value unique in the list) so each item keeps its state", c.file, ln, tag.name)
+		return "", fmt.Errorf("%s:%d: <%s> is a live component%s inside {{range}}: give it key=\"{{.ID}}\" (any value unique in the list) so each item keeps its state", c.file, ln, tag.name, because(ct))
 	}
 	for _, s := range sortedKeys(slots) {
 		args = append(args, strconv.Quote("$slot:"+s), slots[s])

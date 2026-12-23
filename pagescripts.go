@@ -535,6 +535,15 @@ func (ps *pageScript) rewriteTag(src string, i int, t *tagToken, chain *ifChainS
 			}
 			n := ps.binding("(s, lv) => " + showJS)
 			put(a, `data-lv-show="`+strconv.Itoa(n)+`" {{ if !(`+showGo+`) }}hidden{{ end }}`)
+		case a.name == "v-bind" && component:
+			if ps.readsValue(a.value) {
+				// The component's props follow the mirror.
+				expr, err := ps.serverExpr(strings.TrimSpace(a.value), 0)
+				if err != nil {
+					return "", nil, err
+				}
+				put(a, "v-bind="+quoteAttr(expr))
+			}
 		case a.name == "v-model":
 			name := strings.TrimSpace(a.value)
 			if ps.kind(name) != pagescript.Ref {

@@ -126,13 +126,19 @@ func (p *Page) Delete(ctx context.Context, id int) error           { … }
 func (p *Page) Save(ctx context.Context, f struct{ Title string }) error { … }
 ```
 
-- A handler is an exported method `func(ctx context.Context, args...) error`.
-  In a go.laravel.com app it may take the request instead, as a route's
-  handler does: `func(r *web.Request, args...) error`. That first argument
-  is what opens a method to the browser; a method without it is never an
-  event handler.
-- Such a handler may also answer as a route's does, with a
+- A handler is an exported method the template names. It takes what it
+  needs: `func()`, `func(id int) error`, `func(in Form)`. A
+  `ctx context.Context`, or in a go.laravel.com app a `r *web.Request`,
+  comes first and is passed for you.
+- It returns nothing, an error or, in a go.laravel.com app, a
   `*web.Response`; see [Laravel responses](#laravel-responses).
+- **What the browser may call.** A method the page's or component's own
+  template names (or that of a component in it that only draws), and one
+  whose first argument is a context or the request. Any other exported
+  method stays the server's. `Config.StrictHandlers` closes the second
+  kind too, unless some template names it.
+- `lv-handles="Done"` on the root element names a handler the template
+  doesn't show, called by a script in another file (`push("Done")`).
 - `Handler(args)` passes arguments by position. Each argument is a
   template expression, evaluated when the page renders (`.ID`, `1`,
   `'text'`).
@@ -253,6 +259,71 @@ func (p *Levels) Save(ctx context.Context, f LevelForm) error { … }
 - From an island, `live.call("Save", data)` resolves with
   `{ok, errors, error}`.
 
+### A component that is its form
+
+Give the component itself the `Rules()` (or `Authorize(r)`), and its
+fields are the form's. The handler takes no form: by the time it runs,
+the component is authorized, valid and filled in.
+
+```go
+type LevelForm struct {
+	live.Component
+	ID    int64
+	Name  string
+	Level int64
+}
+
+func (f *LevelForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, model.Unique[models.Level]().Ignore(f.ID)),
+		rule.Field(&f.Level, rule.Required, rule.Min(1)))
+}
+
+func (f *LevelForm) Save(r *web.Request) *web.Response {
+	if err := save(r, f.ID, f.Name, f.Level); err != nil {
+		return web.Fail(err)
+	}
+	return web.Back().With("status", "Level saved.")
+}
+```
+
+```html
+<!-- level_form.html -->
+<form id="level" @submit="Save">
+  <Input name="name" label="Name" />
+  <Input name="level" type="number" label="Level" />
+</form>
+```
+
+```html
+<!-- the page -->
+<Dialog :open="open" close-on-save>
+  <slot:title>{{ editing.id ? "Edit" : "Add" }} level</slot:title>
+  <LevelForm v-bind="editing" />
+</Dialog>
+```
+
+- **An input finds its field by its `name`**, whatever the case, dashes
+  and underscores, and shows it. A number still zero shows nothing, and a
+  password is never written back. An input that gives its own `value` or
+  `:value` keeps it. A plain `<select>`'s options and radio buttons are
+  marked by the template.
+- **A form sets only the fields it has an input for**, and never one
+  tagged `live:"-"`. `ID` above has none, so a submit can't change it. A
+  prop that came from a page script's ref is still the browser's word:
+  check in `Authorize` which records the user may change.
+- `Authorize` and `Rules` run on a filled copy. When they fail, the
+  errors show and the component is as it was.
+- `Mount` runs when the form appears and `Update` when its props change,
+  as in any component. While the caller passes the same props, a redraw of
+  the page around the form keeps what it holds.
+- **`v-bind`** on a component passes a ref, a map or a struct as props, by
+  name; those the tag gives itself win.
+- **`close-on-save`** on `Dialog` closes it when the handler of a form
+  component in it succeeds: no error, no failing field.
+- A handler that takes a form (`Save(in LevelInput)`) works as before, and
+  suits a component with several forms.
+
 ### Submit a component form over HTTP
 
 Add `method="post"` to a form with a named Go handler and no application
@@ -267,7 +338,7 @@ server pushes keep using the page's transport.
 </form>
 ```
 
-Keep the same typed `Save(ctx context.Context, in LevelForm) error` method.
+Keep the same handler.
 The rendered action identifies the form and component. LiveView runs the
 page middleware, event guards and validation, then applies the HTTP reply
 directly. No extra route or completion event is needed. Plain
@@ -390,7 +461,7 @@ Laravel redirects normally, flashing errors and old input when validation
 fails. The browser applies the returned HTML in place, keeping scroll and
 focus. It uses the first response after the redirect so that a second GET
 cannot consume the flash. A stateless page cannot declare `lv-success`
-or `lv-error`. Use `live.LiveComponent` for a page with response handlers.
+or `lv-error`, unless its template has another event or a page script.
 
 **The answer on a connected page is signed.** livelaravel's middleware on the web routes
 handles a request carrying `X-Live-Form`: a redirect becomes
@@ -1101,11 +1172,12 @@ func (p *Users) Remove(ctx context.Context, id int) error {
 ### Beside the struct
 
 Put each template beside the Go file that declares its struct, in any
-folder. Pages are components too: embed `live.Component` for a page
-without events of its own, `live.LiveComponent` for one with them.
+folder. Pages are components too: embed `live.Component`. One with events, a
+page script or live components keeps a connection; one that only draws,
+whatever its `Mount` loads, keeps none.
 
 ```
-handlers/pages/admin/dashboard.go     type Dashboard struct{ live.LiveComponent … }
+handlers/pages/admin/dashboard.go     type Dashboard struct{ live.Component … }
 handlers/pages/admin/dashboard.html
 handlers/components/empty_state.go    type EmptyState struct{ live.Component … }
 handlers/components/empty_state.html
@@ -1182,13 +1254,25 @@ that name. `live lsp` leaves a kit's tags to the check at startup.
 
 ## Live components
 
-Embed `live.LiveComponent` instead, and the component keeps its own state
+A component is **live** when its template uses something of it that
+changes after it was drawn, and nothing more is written to say so:
+
+| In its template | |
+|---|---|
+| `@click`, `@submit`, … naming a method of its own | live |
+| `@click` naming a method it doesn't have | the event is the parent's |
+| a field tagged `live:"client"` bound to an input | live |
+| a `live.Async` or `live.Stream` field, one kept in the address, or an `Update` method | live |
+| text, props and slots | it only draws |
+
+`live.LiveComponent` in place of `live.Component` makes it live whatever
+the template uses. A live component keeps its own state
 in the session and handles its own events. An event in it re-renders that
 component alone.
 
 ```go
 type CartItem struct {
-	live.LiveComponent
+	live.Component
 	Item Product `live:",required"` // a prop, set by the parent
 	Qty  int                        // not passed in: the instance's own state
 }
@@ -1206,6 +1290,8 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
 {{range .Items}}<CartItem key="{{.ID}}" :item="." />{{end}}
 ```
 
+- A component that only draws is made anew each time: its `Mount` runs on
+  each draw, once its props are set.
 - `Mount(ctx)` runs once, before the first render. `Update(ctx)` runs when
   the parent passes props that differ from last time; a component without
   `Update` runs `Mount` again then.
@@ -2468,6 +2554,44 @@ func (p *Dashboard) Refresh(ctx context.Context) error {
   warning names it when it would now be another.
 - The page must be one `Page` names, or a registered component. Methods
   run concurrently, so they shouldn't write the struct.
+
+### Loading from the request
+
+A method that takes a `*web.Request` and returns a value and an error is
+a page's data, as a route's index action answers it. The template reads
+it as a field:
+
+```go
+func (p *Orders) Orders(r *web.Request) (ui.Rows[models.Order], error) {
+	q := ui.QueryOf(r.URL.Query())
+	page, err := model.Query[models.Order]().Paginate(r, pagination.Page{Number: q.Page, Size: q.PerPage})
+	if err != nil {
+		return ui.Rows[models.Order]{}, err
+	}
+	return ui.Rows[models.Order]{Items: page.Items(), Total: page.Total(), Query: q}, nil
+}
+```
+
+```html
+<DataTable :rows="Orders" noun="order">…</DataTable>
+```
+
+- It loads when the page opens, and again when the page's address changes
+  (`live.PushPatch`, a redirect to the page, Back and Forward) and when a
+  handler returns `web.Back()`. Other events keep the value;
+  `live.Reload(r, "Orders")` loads it again.
+- The page needs no `HandleParams` to move its address in place. One that
+  has it keeps it, and it runs before the load.
+- A live component can load the same way.
+- It returns a value, so it is never an event handler: the browser can't
+  call it.
+- `ui.Rows[T]` holds a page of rows, their total and the query they
+  answer. A `DataTable` given one needs no `:query`, `:total` or
+  `@query`: search, sort and paging move the address (`q`, `sort`, `dir`,
+  `page`, `per_page`), keeping its other parameters. Two tables on a page
+  would share them, so give the second its rows with `@query`.
+- In a test, `page.Find("#next").Click().Follow()` goes where the click
+  moved the address.
 
 ### Background work
 

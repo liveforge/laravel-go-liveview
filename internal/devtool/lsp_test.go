@@ -181,7 +181,7 @@ func (c *Counter) Add(ctx context.Context, n int) error { c.N += n; return nil }
 
 func (c *Counter) Reset(ctx context.Context) error { c.N = 0; return nil }
 
-func (c *Counter) Bad() {}
+func (c *Counter) Bad() int { return 0 }
 `), 0o644)
 	c := start(t, root)
 	uri := pathURI(filepath.Join(dir, "counter.html"))
@@ -208,13 +208,13 @@ func (c *Counter) Bad() {}
 		t.Fatalf("lv-success's handlers: %s", res)
 	}
 	diags := fmt.Sprint(notes)
-	if !strings.Contains(diags, "Counter.Bad needs ctx context.Context or r *web.Request first") || !strings.Contains(diags, "Counter has no handler Rset (did you mean Reset?)") || !strings.Contains(diags, "Counter has no handler Rest") || strings.Contains(diags, "handler Add") || strings.Contains(diags, "handler js") {
+	if !strings.Contains(diags, "Counter.Bad must return nothing, an error or a *web.Response to answer an event") || !strings.Contains(diags, "Counter has no handler Rset (did you mean Reset?)") || !strings.Contains(diags, "Counter has no handler Rest") || strings.Contains(diags, "handler Add") || strings.Contains(diags, "handler js") {
 		t.Fatalf("diagnostics: %s", diags)
 	}
 
 	// Inside the value: the handlers, Add with an argument snippet.
 	res = c.call("textDocument/completion", at(2, 12), nil)
-	if !strings.Contains(string(res), `"newText":"Add($1)"`) || !strings.Contains(string(res), `"newText":"Reset"`) || !strings.Contains(string(res), `"description":"needs ctx context.Context or r *web.Request first"`) {
+	if !strings.Contains(string(res), `"newText":"Add($1)"`) || !strings.Contains(string(res), `"newText":"Reset"`) || !strings.Contains(string(res), `"description":"must return nothing, an error or a *web.Response"`) {
 		t.Fatalf("handlers: %s", res)
 	}
 
@@ -578,20 +578,70 @@ type Orders struct{ live.LiveComponent }
 func (o *Orders) Open(r *web.Request, id int) error { return nil }
 func (o *Orders) Close(r *web.Request) *web.Response { return nil }
 func (o *Orders) Path(r *web.Request) string { return "" }
+func (o *Orders) Rows(r *web.Request) ([]string, error) { return nil, nil }
 `), 0o644)
 	c := start(t, root)
 	uri := pathURI(filepath.Join(root, "orders.html"))
 	var notes []map[string]any
-	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<b @click=\"Open(1)\">x</b>\n<b @click=\"Path\">x</b>\n<b @click=\"Close\">x</b>"}})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<b @click=\"Open(1)\">x</b>\n<b @click=\"Path\">x</b>\n<b @click=\"Close\">x</b>\n<i :for=\"_, o := range Rows\">{{ Row }}</i>"}})
 	res := string(c.call("textDocument/signatureHelp", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{0, 16}}, &notes))
 	if !strings.Contains(res, `"label":"Open(r, id int)"`) || !strings.Contains(res, "r is passed for you") {
 		t.Errorf("signature help: %s", res)
 	}
-	if d := fmt.Sprint(notes); strings.Contains(d, "Orders.Open") || strings.Contains(d, "Orders.Close") || !strings.Contains(d, "Orders.Path needs ctx context.Context or r *web.Request first") {
+	if d := fmt.Sprint(notes); strings.Contains(d, "Orders.Open") || strings.Contains(d, "Orders.Close") || !strings.Contains(d, "Orders.Path must return nothing, an error or a *web.Response to answer an event") {
 		t.Errorf("diagnostics: %s", d)
+	}
+	res = string(c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{3, 35}}, nil))
+	if !strings.Contains(res, `"label":"Rows"`) {
+		t.Errorf("a method that loads from the request isn't completed as a field: %s", res)
 	}
 	res = string(c.call("textDocument/inlayHint", map[string]any{"textDocument": map[string]any{"uri": uri}, "range": rng{position{0, 0}, position{2, 0}}}, nil))
 	if !strings.Contains(res, `"label":"r, "`) || !strings.Contains(res, "r *web.Request is passed for you") {
 		t.Errorf("inlay hints: %s", res)
+	}
+}
+
+func TestLSPSaysWhatMakesAComponentLive(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, text string) { os.WriteFile(filepath.Join(root, name), []byte(text), 0o644) }
+	write("go.mod", "module app\n")
+	write("parts.go", `package app
+
+import live "github.com/liveforge/laravel-go-liveview"
+
+type Tally struct{ live.Component }
+
+func (t *Tally) Inc() {}
+
+type Label struct{ live.Component }
+`)
+	write("tally.html", `<button @click="Inc">+</button>`)
+	write("label.html", `<b @click="Hit">x</b>`)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(root, "home.html"))
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<Tally />\n<Label />"}})
+	hover := func(line int) string {
+		return string(c.call("textDocument/hover", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{line, 3}}, nil))
+	}
+	if h := hover(0); !strings.Contains(h, "live component: because of @click=") {
+		t.Errorf("Tally: %s", h)
+	}
+	if h := hover(1); strings.Contains(h, "live component") || !strings.Contains(h, "(component)") {
+		t.Errorf("Label: %s", h)
+	}
+}
+
+func TestLSPVBindGivesTheRequiredProps(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "row.go"), []byte("package app\n\nimport live \"github.com/liveforge/laravel-go-liveview\"\n\ntype Row struct {\n\tlive.Component\n\tTitle string `live:\",required\"`\n}\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "row.html"), []byte("<b>{{ Title }}</b>"), 0o644)
+	c := start(t, root)
+	uri := pathURI(filepath.Join(root, "home.html"))
+	var notes []map[string]any
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<Row v-bind=\"Item\" />\n<Row />"}})
+	c.call("textDocument/hover", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{0, 2}}, &notes)
+	if d := fmt.Sprint(notes); strings.Count(d, "title is required") != 1 {
+		t.Errorf("diagnostics: %s", d)
 	}
 }
