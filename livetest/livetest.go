@@ -455,6 +455,38 @@ func (p *Page) event(name string, args map[string]any) *Page {
 	return p
 }
 
+// Follow goes where the last action moved the page's own address, as the
+// browser does after live.PushPatch or a redirect to the same page. It
+// fails the test when the last action moved it nowhere, or to another
+// page, which Visit opens.
+//
+//	page.Find("#next").Click().Follow().AssertSee("Row 11")
+func (p *Page) Follow() *Page {
+	p.t.Helper()
+	for _, c := range p.last.JS {
+		if c.Op != "patch" {
+			continue
+		}
+		at, err := url.Parse(p.path)
+		if err == nil {
+			at, err = at.Parse(fmt.Sprint(c.Arg))
+		}
+		if err != nil {
+			p.t.Fatalf("livetest: following %v: %v", c.Arg, err)
+		}
+		p.send(map[string]any{"t": "patch", "url": at.RequestURI()})
+		for _, c := range p.last.JS {
+			if c.Op == "visit" {
+				p.t.Fatalf("livetest: %s is another page: open it with Visit", at.RequestURI())
+			}
+		}
+		p.path = at.RequestURI()
+		return p
+	}
+	p.fail("want the page's address moved, to follow it")
+	return p
+}
+
 func (p *Page) send(m map[string]any) []msg {
 	p.t.Helper()
 	p.ref++

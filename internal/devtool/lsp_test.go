@@ -578,17 +578,22 @@ type Orders struct{ live.LiveComponent }
 func (o *Orders) Open(r *web.Request, id int) error { return nil }
 func (o *Orders) Close(r *web.Request) *web.Response { return nil }
 func (o *Orders) Path(r *web.Request) string { return "" }
+func (o *Orders) Rows(r *web.Request) ([]string, error) { return nil, nil }
 `), 0o644)
 	c := start(t, root)
 	uri := pathURI(filepath.Join(root, "orders.html"))
 	var notes []map[string]any
-	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<b @click=\"Open(1)\">x</b>\n<b @click=\"Path\">x</b>\n<b @click=\"Close\">x</b>"}})
+	c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<b @click=\"Open(1)\">x</b>\n<b @click=\"Path\">x</b>\n<b @click=\"Close\">x</b>\n<i :for=\"_, o := range Rows\">{{ Row }}</i>"}})
 	res := string(c.call("textDocument/signatureHelp", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{0, 16}}, &notes))
 	if !strings.Contains(res, `"label":"Open(r, id int)"`) || !strings.Contains(res, "r is passed for you") {
 		t.Errorf("signature help: %s", res)
 	}
 	if d := fmt.Sprint(notes); strings.Contains(d, "Orders.Open") || strings.Contains(d, "Orders.Close") || !strings.Contains(d, "Orders.Path needs ctx context.Context or r *web.Request first") {
 		t.Errorf("diagnostics: %s", d)
+	}
+	res = string(c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{3, 35}}, nil))
+	if !strings.Contains(res, `"label":"Rows"`) {
+		t.Errorf("a method that loads from the request isn't completed as a field: %s", res)
 	}
 	res = string(c.call("textDocument/inlayHint", map[string]any{"textDocument": map[string]any{"uri": uri}, "range": rng{position{0, 0}, position{2, 0}}}, nil))
 	if !strings.Contains(res, `"label":"r, "`) || !strings.Contains(res, "r *web.Request is passed for you") {

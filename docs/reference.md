@@ -2469,6 +2469,44 @@ func (p *Dashboard) Refresh(ctx context.Context) error {
 - The page must be one `Page` names, or a registered component. Methods
   run concurrently, so they shouldn't write the struct.
 
+### Loading from the request
+
+A method that takes a `*web.Request` and returns a value and an error is
+a page's data, as a route's index action answers it. The template reads
+it as a field:
+
+```go
+func (p *Orders) Orders(r *web.Request) (ui.Rows[models.Order], error) {
+	q := ui.QueryOf(r.URL.Query())
+	page, err := model.Query[models.Order]().Paginate(r, pagination.Page{Number: q.Page, Size: q.PerPage})
+	if err != nil {
+		return ui.Rows[models.Order]{}, err
+	}
+	return ui.Rows[models.Order]{Items: page.Items(), Total: page.Total(), Query: q}, nil
+}
+```
+
+```html
+<DataTable :rows="Orders" noun="order">…</DataTable>
+```
+
+- It loads when the page opens, and again when the page's address changes
+  (`live.PushPatch`, a redirect to the page, Back and Forward) and when a
+  handler returns `web.Back()`. Other events keep the value;
+  `live.Reload(r, "Orders")` loads it again.
+- The page needs no `HandleParams` to move its address in place. One that
+  has it keeps it, and it runs before the load.
+- A live component can load the same way.
+- It returns a value, so it is never an event handler: the browser can't
+  call it.
+- `ui.Rows[T]` holds a page of rows, their total and the query they
+  answer. A `DataTable` given one needs no `:query`, `:total` or
+  `@query`: search, sort and paging move the address (`q`, `sort`, `dir`,
+  `page`, `per_page`), keeping its other parameters. Two tables on a page
+  would share them, so give the second its rows with `@query`.
+- In a test, `page.Find("#next").Click().Follow()` goes where the click
+  moved the address.
+
 ### Background work
 
 A slow query started by a click shouldn't freeze the page. Make the

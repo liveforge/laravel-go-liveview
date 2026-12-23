@@ -79,6 +79,8 @@ type Session struct {
 	// deferred are the deferred methods' values (defer.go).
 	deferMu  sync.Mutex
 	deferred map[string]any
+	// fromRequest are the keys of those that read the request.
+	fromRequest map[string]bool
 	// With Config.Dev, the owner's fields each value was kept with, and
 	// the values found stale already (staleDeferred).
 	deferSeen   map[string]string

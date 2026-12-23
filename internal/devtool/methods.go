@@ -54,7 +54,7 @@ type methodInfo struct {
 	Handler   bool // takes a context.Context or a *web.Request first, returns nothing, an error or a *web.Response
 	HasCtx    bool // takes a context.Context first, or a handler's *web.Request
 	HasReq    bool // a handler that takes a *web.Request first
-	Deferred  bool // takes only a context.Context, returns a value and an error: read as a field
+	Deferred  bool // takes only a context.Context or a *web.Request, returns a value and an error: read as a field
 }
 
 // reserved methods are lifecycle hooks, not events.
@@ -231,8 +231,8 @@ func typesIndex(root string) map[string]*typeInfo {
 				m.HasCtx = m.HasCtx || m.HasReq
 				m.Handler = m.HasCtx && answers
 				m.Params = params
-				m.Deferred = m.HasCtx && len(params) == 1 && d.Type.Results != nil && len(d.Type.Results.List) == 2 && strings.HasSuffix(results, ", error")
-				if m.HasCtx {
+				m.Deferred = (m.HasCtx || webAlias != "" && first == "*"+webAlias+".Request") && len(params) == 1 && d.Type.Results != nil && len(d.Type.Results.List) == 2 && strings.HasSuffix(results, ", error")
+				if m.HasCtx || m.Deferred {
 					m.Params = params[1:]
 				}
 				t.Methods[m.Name] = m

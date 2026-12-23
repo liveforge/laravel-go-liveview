@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"text/template/parse"
+
+	"github.com/liveforge/laravel-go-liveview/internal/requestfield"
 )
 
 // Deferred methods. A method that takes the request's context and
@@ -23,13 +25,72 @@ import (
 // it with the render's context, once per session, and keeps the value
 // until Reload names it. Inside <Suspense> it runs after the browser
 // joins (the page's in parallel); an error shows the nearest error slot.
+//
+// One that takes a *web.Request instead reads what the address asks for:
+//
+//	func (p *Levels) Levels(r *web.Request) (ui.Rows[models.Level], error)
+//
+// It is kept the same way, and loaded again when the page's address
+// changes or a handler answers with web.Back.
 
 // deferred reports whether m, a method of a pointer type, is a deferred
-// value: func (ctx context.Context) (V, error).
+// value: func (ctx context.Context) (V, error), or with a *web.Request.
 func deferred(m reflect.Method) bool {
 	mt := m.Type
-	return mt.NumIn() == 2 && mt.In(1) == ctxType && mt.NumOut() == 2 && mt.Out(1) == errType &&
+	return mt.NumIn() == 2 && (mt.In(1) == ctxType || requestfield.Is(mt.In(1))) && mt.NumOut() == 2 && mt.Out(1) == errType &&
 		!reservedMethods[m.Name]
+}
+
+// loaded reports whether deferred method m reads the request, and so the
+// address.
+func loaded(m reflect.Method) bool { return requestfield.Is(m.Type.In(1)) }
+
+var hasLoadedCache sync.Map // reflect.Type -> bool
+
+// hasLoaded reports whether *t has a method that loads from the request.
+func hasLoaded(pt reflect.Type) bool {
+	if v, ok := hasLoadedCache.Load(pt); ok {
+		return v.(bool)
+	}
+	has := false
+	for i := 0; i < pt.NumMethod() && !has; i++ {
+		m := pt.Method(i)
+		has = deferred(m) && loaded(m)
+	}
+	hasLoadedCache.Store(pt, has)
+	return has
+}
+
+// loads reports whether the page or a live component loads from the
+// request; s.mu is held.
+func (s *Session) loads() bool {
+	if hasLoaded(reflect.TypeOf(s.page)) {
+		return true
+	}
+	for _, en := range s.comps {
+		if hasLoaded(en.inst.Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropLoaded forgets what was loaded from the request.
+func (s *Session) dropLoaded() {
+	s.deferMu.Lock()
+	defer s.deferMu.Unlock()
+	for key := range s.fromRequest {
+		delete(s.deferred, key)
+	}
+	clear(s.fromRequest)
+}
+
+// markLoaded records that key's value came from the request; deferMu is held.
+func (s *Session) markLoaded(key string) {
+	if s.fromRequest == nil {
+		s.fromRequest = map[string]bool{}
+	}
+	s.fromRequest[key] = true
 }
 
 // deferredNames are the deferred methods of the registered types.
@@ -220,7 +281,9 @@ func (s *templateSet) lvDefer(root, dot any, name string) (any, error) {
 		return callDeferred(ctx, recv, name)
 	}
 	key := f.key + "\x00" + name
-	dev := f.r.s.e.cfg.Dev
+	// What reads the request follows the address, not the fields, and is
+	// often a query: it isn't run again to check.
+	dev := f.r.s.e.cfg.Dev && !loaded(m)
 	if val, ok := f.r.s.deferGet(key); ok {
 		if dev {
 			f.r.s.staleDeferred(ctx, recv, key, name, val)
@@ -232,6 +295,11 @@ func (s *templateSet) lvDefer(root, dot any, name string) (any, error) {
 		return nil, err // tried again on the next render
 	}
 	f.r.s.deferPut(key, val)
+	if loaded(m) {
+		f.r.s.deferMu.Lock()
+		f.r.s.markLoaded(key)
+		f.r.s.deferMu.Unlock()
+	}
 	if dev {
 		f.r.s.deferMu.Lock()
 		f.r.s.deferSeenPut(key, ownerState(recv))
@@ -324,7 +392,16 @@ func callDeferred(ctx context.Context, recv reflect.Value, name string) (val any
 			err = recovered("live: %s.%s panicked: %v", typeLabel(recv.Type()), name, r)
 		}
 	}()
-	out := recv.MethodByName(name).Call([]reflect.Value{reflect.ValueOf(&ctx).Elem()})
+	m := recv.MethodByName(name)
+	arg := reflect.ValueOf(&ctx).Elem()
+	if m.Type().In(0) != ctxType {
+		req := ctx.Value(requestfield.Key{})
+		if req == nil {
+			return nil, fmt.Errorf("%s.%s takes a *web.Request, which only a page served with livelaravel has; take a context.Context", typeLabel(recv.Type()), name)
+		}
+		arg = reflect.ValueOf(req)
+	}
+	out := m.Call([]reflect.Value{arg})
 	if e := out[1].Interface(); e != nil {
 		return nil, fmt.Errorf("%s: %w", name, returnedBy(e.(error), recv, name))
 	}
@@ -468,6 +545,9 @@ func (s *Session) prefetch(ctx context.Context, page any) bool {
 						s.deferred = map[string]any{}
 					}
 					s.deferred["\x00"+name] = v
+					if m, _ := pv.Type().MethodByName(name); loaded(m) {
+						s.markLoaded("\x00" + name)
+					}
 				}
 				s.deferMu.Unlock()
 			} // an error comes again from the render, to its error slot

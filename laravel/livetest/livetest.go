@@ -139,6 +139,13 @@ func (p *Page) Upload(field string, files ...webtest.File) *Page {
 	return p.wrap(p.p.Upload(field, fs...))
 }
 
+// Follow goes where the last action moved the page's own address, as the
+// browser does after live.PushPatch or a redirect to the same page.
+func (p *Page) Follow() *Page {
+	p.t.Helper()
+	return p.wrap(p.p.Follow())
+}
+
 // Receive waits for what the server sends outside a reply, such as a
 // message Publish delivered to the page, and applies it.
 func (p *Page) Receive() *Page {

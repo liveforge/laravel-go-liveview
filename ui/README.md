@@ -208,6 +208,7 @@ The frame of a table searched, sorted and paged on the server: a search box, hea
 - **Rows**: `:rows` is a slice the table draws a `<tr>` for each, from its columns. Without it, the owner draws the `<tr>`s as the default slot.
 - **Slots**: `<slot:header>` holds the title (or pass `title` and `description` for the plain one), `<slot:toolbar>` the buttons beside it, `<slot:empty>` what shows with no rows (by default `empty-title` and `empty-text`), and `<slot:footer>` replaces the "Showing 1–10 of 57 orders" line; rows per page and the pager stay.
 - **Props**: `:query` (`components.TableQuery`: search, sort, desc, page, per page) · `total` · `searchable` · `placeholder` · `noun` (made plural in the summary) · `sizes`. `components.QueryOf(url.Values)` and `query.Values()` keep it in the URL; the example's Tables page is the reference.
+- **Rows from the request**: give `:rows` a `ui.Rows[T]` (a method `func (p *Orders) Orders(r *web.Request) (ui.Rows[Order], error)`) and leave out `:query`, `:total` and `@query`: the table moves the page's address and the method runs again.
 
 ## Row and Col
 
