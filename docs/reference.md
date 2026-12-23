@@ -126,13 +126,19 @@ func (p *Page) Delete(ctx context.Context, id int) error           { … }
 func (p *Page) Save(ctx context.Context, f struct{ Title string }) error { … }
 ```
 
-- A handler is an exported method `func(ctx context.Context, args...) error`.
-  In a go.laravel.com app it may take the request instead, as a route's
-  handler does: `func(r *web.Request, args...) error`. That first argument
-  is what opens a method to the browser; a method without it is never an
-  event handler.
-- Such a handler may also answer as a route's does, with a
+- A handler is an exported method the template names. It takes what it
+  needs: `func()`, `func(id int) error`, `func(in Form)`. A
+  `ctx context.Context`, or in a go.laravel.com app a `r *web.Request`,
+  comes first and is passed for you.
+- It returns nothing, an error or, in a go.laravel.com app, a
   `*web.Response`; see [Laravel responses](#laravel-responses).
+- **What the browser may call.** A method the page's or component's own
+  template names (or that of a component in it that only draws), and one
+  whose first argument is a context or the request. Any other exported
+  method stays the server's. `Config.StrictHandlers` closes the second
+  kind too, unless some template names it.
+- `lv-handles="Done"` on the root element names a handler the template
+  doesn't show, called by a script in another file (`push("Done")`).
 - `Handler(args)` passes arguments by position. Each argument is a
   template expression, evaluated when the page renders (`.ID`, `1`,
   `'text'`).
@@ -390,7 +396,7 @@ Laravel redirects normally, flashing errors and old input when validation
 fails. The browser applies the returned HTML in place, keeping scroll and
 focus. It uses the first response after the redirect so that a second GET
 cannot consume the flash. A stateless page cannot declare `lv-success`
-or `lv-error`. Use `live.LiveComponent` for a page with response handlers.
+or `lv-error`, unless its template has another event or a page script.
 
 **The answer on a connected page is signed.** livelaravel's middleware on the web routes
 handles a request carrying `X-Live-Form`: a redirect becomes
@@ -1101,11 +1107,12 @@ func (p *Users) Remove(ctx context.Context, id int) error {
 ### Beside the struct
 
 Put each template beside the Go file that declares its struct, in any
-folder. Pages are components too: embed `live.Component` for a page
-without events of its own, `live.LiveComponent` for one with them.
+folder. Pages are components too: embed `live.Component`. One with events, a
+page script or live components keeps a connection; one that only draws,
+whatever its `Mount` loads, keeps none.
 
 ```
-handlers/pages/admin/dashboard.go     type Dashboard struct{ live.LiveComponent … }
+handlers/pages/admin/dashboard.go     type Dashboard struct{ live.Component … }
 handlers/pages/admin/dashboard.html
 handlers/components/empty_state.go    type EmptyState struct{ live.Component … }
 handlers/components/empty_state.html
@@ -1182,13 +1189,25 @@ that name. `live lsp` leaves a kit's tags to the check at startup.
 
 ## Live components
 
-Embed `live.LiveComponent` instead, and the component keeps its own state
+A component is **live** when its template uses something of it that
+changes after it was drawn, and nothing more is written to say so:
+
+| In its template | |
+|---|---|
+| `@click`, `@submit`, … naming a method of its own | live |
+| `@click` naming a method it doesn't have | the event is the parent's |
+| a field tagged `live:"client"` bound to an input | live |
+| a `live.Async` or `live.Stream` field, one kept in the address, or an `Update` method | live |
+| text, props and slots | it only draws |
+
+`live.LiveComponent` in place of `live.Component` makes it live whatever
+the template uses. A live component keeps its own state
 in the session and handles its own events. An event in it re-renders that
 component alone.
 
 ```go
 type CartItem struct {
-	live.LiveComponent
+	live.Component
 	Item Product `live:",required"` // a prop, set by the parent
 	Qty  int                        // not passed in: the instance's own state
 }
@@ -1206,6 +1225,8 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
 {{range .Items}}<CartItem key="{{.ID}}" :item="." />{{end}}
 ```
 
+- A component that only draws is made anew each time: its `Mount` runs on
+  each draw, once its props are set.
 - `Mount(ctx)` runs once, before the first render. `Update(ctx)` runs when
   the parent passes props that differ from last time; a component without
   `Update` runs `Mount` again then.

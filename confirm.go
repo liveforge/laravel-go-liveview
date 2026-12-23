@@ -47,11 +47,17 @@ func Confirm(ctx context.Context, ask Ask, handler string, args ...any) error {
 		}
 	}
 	m := reflect.ValueOf(target).MethodByName(handler)
-	if handler == "" || !unicode.IsUpper(rune(handler[0])) || reservedMethods[handler] || !m.IsValid() || !isHandler(m.Type()) {
+	if handler == "" || !unicode.IsUpper(rune(handler[0])) || reservedMethods[handler] || !m.IsValid() || !eventShape(m.Type()) {
 		return &NoHandlerError{Name: handler, Page: fmt.Sprintf("%T", target)}
 	}
 	if args == nil {
 		args = []any{}
+	}
+	if lead(m.Type(), 0) == 0 {
+		if s.asks == nil {
+			s.asks = map[string]bool{}
+		}
+		s.asks[c+" "+handler] = true // the server's own question opens it
 	}
 	s.js = append(s.js, Command{Op: "confirm", Arg: confirmCmd{Ask: ask, C: c, Name: handler, Args: args}})
 	return nil
@@ -70,4 +76,21 @@ func Flash(ctx context.Context, kind, text string) {
 	if s, ok := ctx.Value(sessionKey{}).(*Session); ok {
 		s.js = append(s.js, Command{Op: "flash", Arg: map[string]string{"kind": kind, "text": text}})
 	}
+}
+
+// asked reports whether live.Confirm asked to call handler name of
+// target, once per question.
+func (s *Session) asked(target any, name string) bool {
+	c := ""
+	if target != s.page {
+		for _, en := range s.comps {
+			if en.inst.Interface() == target {
+				c = en.cid
+			}
+		}
+	}
+	key := c + " " + name
+	ok := s.asks[key]
+	delete(s.asks, key)
+	return ok
 }

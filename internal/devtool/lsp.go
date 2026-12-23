@@ -243,6 +243,7 @@ func (s *lsp) components() map[string]*compInfo {
 	}
 	if st := stamp(s.root, ".go", ".html"); st != s.stamp || s.comps == nil {
 		s.stamp, s.comps, s.types, s.sent = st, index(s.root), typesIndex(s.root), sends(s.root)
+		inferLive(s.root, s.comps, s.types)
 		s.kits, s.pkgs = nil, nil
 		withOptions(s.comps, s.pkgDir)
 		s.funcs = appFuncs(s.root)
@@ -497,6 +498,9 @@ func (s *lsp) completion(p docPos) any {
 }
 
 func kindLabel(c *compInfo) string {
+	if c.Live && c.Why != "" {
+		return " (live component: because of " + c.Why + ")"
+	}
 	if c.Live {
 		return " (live component)"
 	}

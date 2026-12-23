@@ -332,6 +332,7 @@ func (s *lsp) diagnoseSetup(uri, text string) []diag {
 // checked with JSDoc.
 func writeTypes(root string) (int, error) {
 	comps := index(root)
+	inferLive(root, comps, typesIndex(root))
 	ts := typesIndex(root)
 	tpls := templateFiles(root)
 	dir := filepath.Join(root, ".live", "types")

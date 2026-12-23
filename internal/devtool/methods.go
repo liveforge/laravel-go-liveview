@@ -39,6 +39,7 @@ type fieldInfo struct {
 	// into another package; a type parameter stays bare.
 	Key       string
 	Tag       string // its json tag, as written: "points,omitempty"
+	Client    bool   // tagged live:"client", for the browser to write
 	File      string
 	Line, Col int
 	Doc       string
@@ -51,14 +52,14 @@ type methodInfo struct {
 	Doc       string
 	Params    []string // after the context or the request
 	Signature string
-	Handler   bool // takes a context.Context or a *web.Request first, returns nothing, an error or a *web.Response
+	Handler   bool // can answer an event: returns nothing, an error or a *web.Response
 	HasCtx    bool // takes a context.Context first, or a handler's *web.Request
 	HasReq    bool // a handler that takes a *web.Request first
 	Deferred  bool // takes only a context.Context or a *web.Request, returns a value and an error: read as a field
 }
 
 // reserved methods are lifecycle hooks, not events.
-var reserved = map[string]bool{"Mount": true, "Update": true, "Init": true, "Template": true, "Title": true}
+var reserved = map[string]bool{"Mount": true, "Update": true, "Init": true, "Template": true, "Title": true, "Connected": true, "HandleParams": true, "Recover": true}
 
 // typesIndex reads the module's struct types and their methods, each by
 // its name (Table) and by its import path (app/handlers/crud.Table), so a
@@ -156,10 +157,11 @@ func typesIndex(root string) map[string]*typeInfo {
 						if doc == "" {
 							doc = strings.TrimSpace(fl.Comment.Text())
 						}
-						tag := ""
+						tag, client := "", false
 						if fl.Tag != nil {
 							if v, err := strconv.Unquote(fl.Tag.Value); err == nil {
 								tag, _ = reflect.StructTag(v).Lookup("json")
+								client = strings.Contains(reflect.StructTag(v).Get("live"), "client")
 							}
 						}
 						for _, n := range fl.Names {
@@ -167,7 +169,7 @@ func typesIndex(root string) map[string]*typeInfo {
 								continue
 							}
 							fp := fset.Position(n.Pos())
-							fi := &fieldInfo{Name: n.Name, Type: typ, Key: q.key(fl.Type), Tag: tag, File: p, Line: fp.Line, Col: fp.Column, Doc: doc}
+							fi := &fieldInfo{Name: n.Name, Type: typ, Key: q.key(fl.Type), Tag: tag, Client: client, File: p, Line: fp.Line, Col: fp.Column, Doc: doc}
 							t.Fields[n.Name] = fi
 							qt.Fields[n.Name] = fi
 						}
@@ -229,7 +231,7 @@ func typesIndex(root string) map[string]*typeInfo {
 				answers := results == "" || results == "error" || webAlias != "" && results == "*"+webAlias+".Response"
 				m.HasReq = webAlias != "" && first == "*"+webAlias+".Request" && answers
 				m.HasCtx = m.HasCtx || m.HasReq
-				m.Handler = m.HasCtx && answers
+				m.Handler = answers && !strings.Contains(strings.Join(params, ","), "...")
 				m.Params = params
 				m.Deferred = (m.HasCtx || webAlias != "" && first == "*"+webAlias+".Request") && len(params) == 1 && d.Type.Results != nil && len(d.Type.Results.List) == 2 && strings.HasSuffix(results, ", error")
 				if m.HasCtx || m.Deferred {

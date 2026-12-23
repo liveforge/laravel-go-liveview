@@ -184,22 +184,17 @@ type [[.Name]] struct {
 
 var liveLayoutScaffold = []genFile{{".go", `package [[.Package]]
 
-import (
-	"context"
-
-	live "github.com/liveforge/laravel-go-liveview"
-)
+import live "github.com/liveforge/laravel-go-liveview"
 
 // [[.Name]] wraps a page as <[[.Name]] title="…">…</[[.Name]]>. Its state
 // stays while the browser moves between the pages that use it.
 type [[.Name]] struct {
-	live.LiveComponent
+	live.Component
 	MenuOpen live.State[bool]
 }
 
-func ([[.Var]] *[[.Name]]) ToggleMenu(ctx context.Context) error {
+func ([[.Var]] *[[.Name]]) ToggleMenu() {
 	[[.Var]].MenuOpen.Set(![[.Var]].MenuOpen.Get())
-	return nil
 }
 `}, {".html", `<!doctype html>
 <html lang="en">
@@ -217,23 +212,16 @@ func ([[.Var]] *[[.Name]]) ToggleMenu(ctx context.Context) error {
 
 var pageFiles = []genFile{{".go", `package [[.Package]]
 
-import (
-	"context"
-
-	live "github.com/liveforge/laravel-go-liveview"
-)
+import live "github.com/liveforge/laravel-go-liveview"
 
 // [[.Name]] is a live page; [[.Snake]].html is its template.
 type [[.Name]] struct {
-	live.LiveComponent
+	live.Component
 	Count int
 }
 
 // Add runs on @click="Add".
-func ([[.Var]] *[[.Name]]) Add(ctx context.Context) error {
-	[[.Var]].Count++
-	return nil
-}
+func ([[.Var]] *[[.Name]]) Add() { [[.Var]].Count++ }
 `}, {".html", `<main>
   <h1>[[.Title]]</h1>
   <p>Clicked {{.Count}} times</p>

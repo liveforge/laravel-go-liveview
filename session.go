@@ -55,6 +55,7 @@ type Session struct {
 	js []Command
 
 	emits   []emitted
+	asks    map[string]bool       // handlers live.Confirm asked about, under mu
 	again   []Answer              // redirects to the page's own address, under mu
 	streams map[*streamCore]bool  // streams the last render wrote
 	comps   map[string]*liveEntry // live components by identity path
@@ -837,49 +838,54 @@ func (s *Session) call(ctx context.Context, target any, name string, args map[st
 		return &NoHandlerError{Name: name, Page: fmt.Sprintf("%T", target)}
 	}
 	mt := m.Type()
-	if !isHandler(mt) {
+	n := lead(mt, 0)
+	if !eventShape(mt) || n == 0 && !s.asked(target, name) && !s.names(target, name) {
 		return &NoHandlerError{Name: name, Page: fmt.Sprintf("%T", target)}
 	}
 	ctx = bindRequest(ctx)
 	injectRequest(ctx, target)
-	in := []reflect.Value{reflect.ValueOf(ctx)}
-	if mt.In(0) != ctxType {
+	in := make([]reflect.Value, n, mt.NumIn())
+	for i := range in {
+		if mt.In(i) == ctxType {
+			in[i] = reflect.ValueOf(ctx)
+			continue
+		}
 		req := ctx.Value(requestfield.Key{})
 		if req == nil {
 			return fmt.Errorf("live: %T.%s takes a *web.Request, which only a page served with livelaravel has; take a context.Context", target, name)
 		}
-		in[0] = reflect.ValueOf(req)
+		in[i] = reflect.ValueOf(req)
 	}
 	if res, ok := args["$response"].(Response); ok {
 		// A form's lv-success or lv-error: the route's answer, or nothing.
 		switch {
-		case mt.NumIn() == 2 && mt.In(1) == responseType:
+		case mt.NumIn() == n+1 && mt.In(n) == responseType:
 			in = append(in, reflect.ValueOf(res))
-		case mt.NumIn() != 1:
+		case mt.NumIn() != n:
 			return fmt.Errorf("live: %T.%s takes a live.Response or nothing, as a form's lv-success or lv-error", target, name)
 		}
 	} else if pos, ok := args["$args"].([]any); ok {
 		// @click="Move(.ID, 1)": arguments by position.
-		if len(pos) != mt.NumIn()-1 {
-			return &PublicError{Msg: fmt.Sprintf("live: %s takes %d arguments, got %d", name, mt.NumIn()-1, len(pos))}
+		if len(pos) != mt.NumIn()-n {
+			return &PublicError{Msg: fmt.Sprintf("live: %s takes %d arguments, got %d", name, mt.NumIn()-n, len(pos))}
 		}
 		for i, raw := range pos {
-			v, err := convert(mt.In(i+1), raw)
+			v, err := convert(mt.In(i+n), raw)
 			if err != nil {
 				return publicErr(fmt.Sprintf("live: %s argument %d", name, i+1), err)
 			}
 			in = append(in, v)
 		}
-	} else if mt.NumIn() > 2 {
-		return &PublicError{Msg: fmt.Sprintf("live: %s takes %d arguments; pass them as @event=\"%s(…)\"", name, mt.NumIn()-1, name)}
-	} else if mt.NumIn() == 2 && s.e.validates(mt.In(1)) {
-		v, err := s.bindForm(ctx, mt.In(1), args)
+	} else if mt.NumIn() > n+1 {
+		return &PublicError{Msg: fmt.Sprintf("live: %s takes %d arguments; pass them as @event=\"%s(…)\"", name, mt.NumIn()-n, name)}
+	} else if mt.NumIn() == n+1 && s.e.validates(mt.In(n)) {
+		v, err := s.bindForm(ctx, mt.In(n), args)
 		if err != nil {
 			return err
 		}
 		in = append(in, v)
-	} else if mt.NumIn() == 2 {
-		v, err := bindArg(mt.In(1), args)
+	} else if mt.NumIn() == n+1 {
+		v, err := bindArg(mt.In(n), args)
 		if err != nil {
 			return publicErr("live: "+name, err)
 		}
@@ -910,8 +916,7 @@ func isHandler(mt reflect.Type) bool { return handlerAt(mt, 0) }
 // handlerAt is isHandler for a type whose arguments start at first (1 to
 // skip a receiver).
 func handlerAt(mt reflect.Type, first int) bool {
-	return mt.NumIn() > first && (mt.In(first) == ctxType || requestfield.Is(mt.In(first))) &&
-		(mt.NumOut() == 0 || mt.NumOut() == 1 && mt.Out(0) == errType || answerOf(mt))
+	return lead(mt, first) > 0 && eventShape(mt)
 }
 
 var reservedMethods = map[string]bool{"Mount": true, "Update": true, "Init": true, "Template": true, "Title": true, "Connected": true, "HandleParams": true, "Recover": true}
@@ -920,7 +925,7 @@ var reservedMethods = map[string]bool{"Mount": true, "Update": true, "Init": tru
 type NoHandlerError struct{ Name, Page string }
 
 func (e *NoHandlerError) Error() string {
-	return fmt.Sprintf("live: %s has no event handler %q (an exported method taking a context.Context or a *web.Request)", e.Page, e.Name)
+	return fmt.Sprintf("live: %s has no event handler %q (an exported method its template names, or one taking a context.Context or a *web.Request)", e.Page, e.Name)
 }
 
 func bindArg(t reflect.Type, args map[string]any) (reflect.Value, error) {

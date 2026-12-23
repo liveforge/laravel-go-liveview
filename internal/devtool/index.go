@@ -24,6 +24,7 @@ type compInfo struct {
 	Doc       string
 	Document  bool
 	Live      bool
+	Why       string // what in its template made it live, if that did
 	Props     []propInfo
 	Slots     []string            // "" is the default slot (Children)
 	Rows      map[string]*rowSlot // a repeated slot's rows, by slot name

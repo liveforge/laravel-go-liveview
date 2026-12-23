@@ -515,6 +515,11 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		entry.parent = f.path
 		adoptStates(r.s, v, path, cid)
 	}
+	if entry == nil {
+		if err := callHook(v, "Mount", withSession(r.ctx, r.s), nil); err != nil {
+			return nil, err
+		}
+	}
 	dkey := path
 	if !ct.live && hasDeferred(ct.typ) {
 		// A stateless instance is made again each render: its deferred

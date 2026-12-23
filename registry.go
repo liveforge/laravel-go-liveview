@@ -13,9 +13,11 @@ import (
 	"unicode"
 )
 
-// Component is embedded by a stateless component: a struct whose fields
-// are its props and whose template is <name>.html, beside it
-// or under components/.
+// Component is embedded by a component: a struct whose fields are its
+// props and whose template is <name>.html, beside it or under
+// components/. It is live, keeping its state and handling its events,
+// when its template uses one: an @event naming a method of its own, a
+// bound field, a live.Async or live.Stream. Otherwise it only draws.
 //
 //	type Button struct {
 //		live.Component
@@ -29,8 +31,8 @@ type Component struct {
 	cid   string // a live component's DOM id
 }
 
-// LiveComponent is embedded by a component that keeps state and handles
-// its own events.
+// LiveComponent is embedded by a component that is live whatever its
+// template uses.
 type LiveComponent struct{ Component }
 
 // Layout is embedded by the component every page renders in on its
@@ -120,6 +122,7 @@ type componentHolder interface{ liveComponent() *Component }
 
 // componentType is a registered component.
 type componentType struct {
+	why      string // what made it live, when its template did
 	tag      string // "cart-item"
 	typ      reflect.Type
 	live     bool
@@ -289,22 +292,13 @@ func describe(t reflect.Type) (*componentType, error) {
 		}
 	}
 	if !embeds {
-		return nil, fmt.Errorf("live: Register[%s]: embed live.Component (stateless), live.LiveComponent (stateful) or live.Layout", t.Name())
+		return nil, fmt.Errorf("live: Register[%s]: embed live.Component or live.Layout", t.Name())
 	}
 	if ct.base != nil && ct.live {
 		return nil, fmt.Errorf("live: %s embeds %s, so it is stateless: it can't also embed live.LiveComponent", t.Name(), ct.base.typ.Name())
 	}
 	if _, ok := ct.slots[""]; ct.layout && !ok {
 		return nil, fmt.Errorf("live: %s embeds live.Layout, so it has a Children live.Node field, where the page goes", t.Name())
-	}
-	if !ct.live {
-		pt := reflect.PointerTo(t)
-		for i := 0; i < pt.NumMethod(); i++ {
-			m := pt.Method(i)
-			if _, hook := hooks[false][m.Name]; !hook && !deferred(m) && (handlerAt(m.Type, 1) || m.Type.NumIn() >= 2 && m.Type.In(1) == ctxType) {
-				return nil, fmt.Errorf("live: %s.%s handles events, so %s embeds live.LiveComponent, not live.Component", t.Name(), m.Name, t.Name())
-			}
-		}
 	}
 	return ct, nil
 }

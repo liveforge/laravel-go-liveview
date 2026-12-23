@@ -209,7 +209,8 @@ func ResetErrors(ctx context.Context, bags ...string) {
 func (s *Session) validateField(ctx context.Context, target any, args map[string]any) (map[string][]string, error) {
 	handler, _ := args["handler"].(string)
 	m := reflect.ValueOf(target).MethodByName(handler)
-	if handler == "" || !m.IsValid() || !isHandler(m.Type()) || m.Type().NumIn() != 2 || !s.e.validates(m.Type().In(1)) {
+	if handler == "" || !m.IsValid() || !eventShape(m.Type()) || lead(m.Type(), 0) == 0 && !s.names(target, handler) ||
+		m.Type().NumIn() != lead(m.Type(), 0)+1 || !s.e.validates(m.Type().In(lead(m.Type(), 0))) {
 		return nil, &PublicError{Msg: fmt.Sprintf("live: %s takes no form to validate", handler)}
 	}
 	data, _ := args["data"].(map[string]any)
@@ -221,7 +222,7 @@ func (s *Session) validateField(ctx context.Context, target any, args map[string
 			}
 		}
 	}
-	_, err := s.bindForm(ctx, m.Type().In(1), data)
+	_, err := s.bindForm(ctx, m.Type().In(lead(m.Type(), 0)), data)
 	shown := map[string][]string{}
 	var inv *InvalidError
 	if errors.As(err, &inv) {
