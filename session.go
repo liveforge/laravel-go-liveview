@@ -56,6 +56,7 @@ type Session struct {
 
 	emits   []emitted
 	asks    map[string]bool       // handlers live.Confirm asked about, under mu
+	key     atomic.Pointer[string] // the loaded page that joined: see Engine.reclaim
 	again   []Answer              // redirects to the page's own address, under mu
 	streams map[*streamCore]bool  // streams the last render wrote
 	comps   map[string]*liveEntry // live components by identity path

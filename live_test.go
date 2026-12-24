@@ -106,10 +106,10 @@ func TestOwner(t *testing.T) {
 	}
 	other := httptest.NewRequest("GET", "/_live/ws", nil)
 	other.Header.Set("X-Owner", "mallory")
-	if e.take(id, other) != nil {
+	if e.take(id, "", other, nil, nil) != nil {
 		t.Fatal("another owner joined")
 	}
-	if e.take(id, req) == nil {
+	if e.take(id, "", req, nil, nil) == nil {
 		t.Fatal("owner couldn't join after a refused attempt")
 	}
 }

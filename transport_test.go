@@ -320,3 +320,63 @@ type navPage struct{}
 
 func (*navPage) Template() string               { return "p" }
 func (*navPage) Noop(ctx context.Context) error { return nil }
+
+// A socket the server still counts as open gives its session back to the
+// page it served, over HTTP or another socket, and to no other copy of it.
+func TestAPageTakesItsSessionBackFromADeadSocket(t *testing.T) {
+	e, _ := New(Config{Templates: os.DirFS("testdata"), Transport: "websocket"})
+	srv, sid, _ := liveServer(t, e, func() any { return &pager{} })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	dial := func(key string) (*websocket.Conn, serverMsg) {
+		t.Helper()
+		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/_live/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		_ = wsjson.Write(ctx, c, clientMsg{T: "join", S: sid, K: key})
+		var reply serverMsg
+		if err := wsjson.Read(ctx, c, &reply); err != nil {
+			t.Fatal(err)
+		}
+		return c, reply
+	}
+	first, reply := dial("page")
+	if reply.T != "render" {
+		t.Fatalf("join: %+v", reply)
+	}
+	for _, key := range []string{"", "another"} {
+		if r := postMsg(t, srv, sid, clientMsg{T: "join", K: key}); r[0].T != "reload" || r[0].Why != "taken" {
+			t.Fatalf("a copy of the page (%q) took the session: %+v", key, r)
+		}
+	}
+	if _, reply := dial("another"); reply.T != "reload" {
+		t.Fatalf("a copy's socket took the session: %+v", reply)
+	}
+	if r := postMsg(t, srv, sid, clientMsg{T: "join", K: "page"}); r[0].T != "render" {
+		t.Fatalf("the page over HTTP: %+v", r)
+	}
+	var none serverMsg
+	if err := wsjson.Read(ctx, first, &none); err == nil {
+		t.Fatalf("the dead socket still answers: %+v", none)
+	}
+	second, reply := dial("page")
+	if reply.T != "render" {
+		t.Fatalf("a socket after HTTP: %+v", reply)
+	}
+	if _, reply := dial("page"); reply.T != "render" {
+		t.Fatalf("a socket after a dead one: %+v", reply)
+	}
+	if err := wsjson.Read(ctx, second, &none); err == nil {
+		t.Fatal("two sockets hold the session")
+	}
+	res, err := http.Get(srv.URL + "/_live/s/" + sid + "/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		t.Errorf("the event stream of a page on a websocket: %d", res.StatusCode)
+	}
+}
