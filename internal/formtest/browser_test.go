@@ -59,6 +59,7 @@ window.addEventListener("load", async () => {
     await wait("connection", () => q(".lv-connected")?.lvPage?.ready);
     q('[aria-label="Next page"]').click();
     await wait("page 2", () => location.search === "?page=2" && all(".row")[0] === "Level 11");
+    if (q(".lv-toast,.lv-error-page")) throw Error("paging showed an error");
     history.back();
     await wait("page 1 after Back", () => location.search === "" && all(".row")[0] === "Level 01");
 
@@ -84,6 +85,7 @@ window.addEventListener("load", async () => {
     q("#save").click();
     await wait("the dialog closed after editing", () => !q("dialog"));
     if (!window.kept) throw Error("the page was loaded again");
+    if (q(".lv-toast,.lv-error-page")) throw Error("an error showed: " + q(".lv-toast,.lv-error-page").textContent);
     say("passed");
   } catch (e) { say("failed: " + e.message + " at " + location.search + " " + q("main").innerText.slice(0, 300)); }
 });
