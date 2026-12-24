@@ -85,7 +85,7 @@ func TestFoldModules(t *testing.T) {
 	if needsFold(root) {
 		t.Error("needsFold after folding")
 	}
-	if !foldsInto("latest") || !foldsInto("v0.22.0") || !foldsInto("v0.23.1") || foldsInto("v0.21.5") {
+	if !foldsInto("latest") || !foldsInto("v0.22.0") || !foldsInto("v0.23.1") || foldsInto("v0.21.5") || !foldsInto("v0.1.1") || foldsInto("v0.1.0") || foldsInto("v0.2.0") {
 		t.Error("foldsInto")
 	}
 }
@@ -158,5 +158,17 @@ func TestLSPKnowsLaravelFromTheOneModule(t *testing.T) {
 	res := c.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{0, 4}}, nil)
 	if !strings.Contains(string(res), `"label":"csrfField"`) {
 		t.Errorf("no framework helpers: %s", res)
+	}
+}
+
+// The numbers started again at v0.1.1, after v0.30.2.
+func TestRenumberedVersionsComeLast(t *testing.T) {
+	order := []string{"v0.1.0", "v0.2.0", "v0.21.5", "v0.22.0", "v0.30.2", "v0.1.1", "v0.1.2-0.20261224000000-abcdef123456", "v0.1.2", "v0.1.10", "v0.31.0", "v1.0.0"}
+	for i, a := range order {
+		for j, b := range order {
+			if got := libLess(a, b); got != (i < j) {
+				t.Errorf("libLess(%s, %s) = %v", a, b, got)
+			}
+		}
 	}
 }

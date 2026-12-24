@@ -145,7 +145,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, m.Ref)})
 		return
 	}
-	if m.T == "join" && m.K != "" {
+	if (m.T == "join" || m.J) && m.K != "" {
 		s.key.Store(&m.K)
 	}
 	s.hmu.Lock()
@@ -167,8 +167,15 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(withBase(r.Context(), w, r), 30*time.Second)
 	defer cancel()
-	msgs := s.handle(ctx, m)
-	s.lastRef, s.lastReply = m.Ref, msgs
+	var msgs []serverMsg
+	if m.J && !s.joinedHTTP {
+		msgs = s.handle(ctx, clientMsg{T: "join"})
+	}
+	s.joinedHTTP = s.joinedHTTP || m.J || m.T == "join"
+	msgs = append(msgs, s.handle(ctx, m)...)
+	if m.Ref != 0 { // a join runs again safely, and may come after what was sent with it
+		s.lastRef, s.lastReply = m.Ref, msgs
+	}
 	writeMsgs(w, msgs)
 }
 

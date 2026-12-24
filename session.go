@@ -100,9 +100,10 @@ type Session struct {
 	req *http.Request // the page's request, for patches
 	tr  string        // the transport the page starts with
 
-	hmu       sync.Mutex  // HTTP messages run one at a time
-	lastRef   int         // the last HTTP message's ref
-	lastReply []serverMsg // and its reply, sent again for a retry
+	hmu        sync.Mutex  // HTTP messages run one at a time
+	lastRef    int         // the last HTTP message's ref
+	lastReply  []serverMsg // and its reply, sent again for a retry
+	joinedHTTP bool        // a join came over HTTP, or a message sent with it: see clientMsg.J
 
 	// Forms (forms.go): failing fields by handler, and the last one sent.
 	errs     map[string]*formFailure

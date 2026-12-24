@@ -3028,6 +3028,9 @@ These are measured on a 1,000-row table where one cell changes.
   components. Tests, and runs with `LIVE_VERIFY=1`, render in full after
   each event and fail if a skip was wrong. `Config.NoTracking` turns
   skipping off.
+  A part that only asks whether two plain values are equal depends on the
+  answer: with `{{ r.ID == Selected ? "sel" : "" }}` in each row, choosing
+  another draws the two rows whose answer changed, not the whole table.
 - **Held live components.** When a parent draws again, a live child whose
   template reads only its fields (no method, no impure function, no other
   live component) isn't drawn again while those fields and its
@@ -3043,9 +3046,17 @@ These are measured on a 1,000-row table where one cell changes.
 
 ## Browser and reconnects
 
+- On a first visit the page's script is fetched with `live.js`, and over
+  HTTP a click made while the page is joining is sent at once, without
+  waiting for the join's reply.
+- `live.js` is served minified (about 23 KB compressed), and as written
+  with `Config.Dev`. After changing `client/live.js`, run `go generate .`
+  to write `client/live.min.js`; a test fails until you do.
 - The browser morphs only the components whose trees changed. When a
-  patch changes only some items of a loop, and each item is one element
-  with an `id`, the browser morphs those elements alone. Don't
+  patch changes only some items of a loop (up to 250), and each item is
+  one element with an `id`, the browser morphs those elements alone, also
+  when the change is in a condition or a loop inside the item. Give long
+  tables' rows an `id`. Don't
   change the DOM inside a live page from other JavaScript, except under an
   element marked `lv-ignore`.
 - When the socket drops, the client joins again with backoff, HTTP

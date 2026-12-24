@@ -38,6 +38,10 @@ type read struct {
 	base byte // '.', '$' or 'v'
 	vr   int  // the variable's index among the call's arguments
 	path []string
+	// eq says the part only reads whether this value equals the next
+	// read's: of a table whose rows compare their id with the selected
+	// one, only the two rows whose answer changed run again.
+	eq bool
 }
 
 type partInfo struct {
@@ -223,8 +227,14 @@ func (rd *reader) pipe(p *parse.PipeNode, dot bool) {
 		if rd.deferRead(c, dot) || rd.stateRead(c, dot) {
 			continue
 		}
+		at := len(rd.reads)
 		for _, a := range c.Args {
 			rd.node(a, dot)
+		}
+		if len(c.Args) == 3 && len(rd.reads) == at+2 && !rd.reads[at].eq {
+			if id, ok := c.Args[0].(*parse.IdentifierNode); ok && (id.Ident == "eq" || id.Ident == "ne") && isPath(c.Args[1]) && isPath(c.Args[2]) {
+				rd.reads[at].eq = true
+			}
 		}
 	}
 	for _, v := range p.Decl {
@@ -233,6 +243,42 @@ func (rd *reader) pipe(p *parse.PipeNode, dot bool) {
 		}
 		rd.declared[v.Ident[0]] = true
 	}
+}
+
+// isPath reports whether n is a value read as it is: the dot, a field or
+// a variable, not a call that makes another of it.
+func isPath(n parse.Node) bool {
+	switch n.(type) {
+	case *parse.DotNode, *parse.FieldNode, *parse.VariableNode:
+		return true
+	}
+	return false
+}
+
+// equal compares two plain values as the template's eq does; ok is false
+// for what it leaves to the values themselves.
+func equal(a, b reflect.Value) (same, ok bool) {
+	plain := func(v reflect.Value) reflect.Value {
+		if v.IsValid() && v.Kind() == reflect.Interface {
+			return v.Elem()
+		}
+		return v
+	}
+	a, b = plain(a), plain(b)
+	if !a.IsValid() || !b.IsValid() {
+		return false, false
+	}
+	switch {
+	case a.CanInt() && b.CanInt():
+		return a.Int() == b.Int(), true
+	case a.CanUint() && b.CanUint():
+		return a.Uint() == b.Uint(), true
+	case a.Kind() == reflect.String && b.Kind() == reflect.String:
+		return a.String() == b.String(), true
+	case a.Kind() == reflect.Bool && b.Kind() == reflect.Bool:
+		return a.Bool() == b.Bool(), true
+	}
+	return false, false
 }
 
 // stateRead reads passState's lvState x "Name" as the read x.Name it
@@ -470,10 +516,10 @@ func lvSkip(root any, id int, dot any, vars ...any) lvMark {
 	}
 	binary.LittleEndian.PutUint64(b[:], uint64(occ))
 	h.Write(b[:])
-	for _, rd := range p.reads {
+	value := func(rd read) (reflect.Value, bool) {
 		if len(f.slots) > 0 && len(rd.path) > 0 && (rd.base == '$' || rd.base == '.' && f.owns(dot)) {
 			if _, lazy := f.slots[rd.path[0]]; lazy {
-				return noMark // a slot not drawn yet: the part runs
+				return reflect.Value{}, false // a slot not drawn yet: the part runs
 			}
 		}
 		var base reflect.Value
@@ -484,12 +530,33 @@ func lvSkip(root any, id int, dot any, vars ...any) lvMark {
 			base = reflect.ValueOf(root)
 		default:
 			if rd.vr >= len(vars) {
-				return noMark
+				return reflect.Value{}, false
 			}
 			base = reflect.ValueOf(vars[rd.vr])
 		}
-		v, ok := follow(base, rd.path)
-		if !ok || !hashValue(&h, v, 0, nil) {
+		return follow(base, rd.path)
+	}
+	for i := 0; i < len(p.reads); i++ {
+		v, ok := value(p.reads[i])
+		if !ok {
+			return noMark
+		}
+		if p.reads[i].eq {
+			other, ok := value(p.reads[i+1])
+			if !ok {
+				return noMark
+			}
+			if same, ok := equal(v, other); ok {
+				i++
+				if same {
+					h.WriteByte(3)
+				} else {
+					h.WriteByte(4)
+				}
+				continue
+			}
+		}
+		if !hashValue(&h, v, 0, nil) {
 			return noMark
 		}
 	}
