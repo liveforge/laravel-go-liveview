@@ -84,40 +84,25 @@ npm version to install or bump:
 command (CI, a Dockerfile) runs `laravel live:sync` first, which writes
 the copy.
 
-> **The version numbers started again at v0.1.1.** It comes after
-> v0.30.2, which retracts every version before it, so `@latest` and
-> `laravel live:upgrade` bring an app from any older one to the new line.
-> The `v0.22.0` and other old numbers below are of the first line.
-
-> **One module from v0.22.0.** Earlier versions split liveview into three
-> Go modules (the library, `.../laravel` and `.../liveotel`) and the kit
-> into its own repository, `github.com/liveforge/liveui`, with its own npm
-> package. `laravel live:upgrade` moves an app across: it drops the old
-> modules from `go.mod` (Go refuses a package two required modules
-> provide), rewrites `liveui/components` imports to `ui` in Go (an alias
-> such as `lu` goes, its uses becoming `ui.X`; a blank import goes, since
-> livelaravel brings the kit) and to `"live/ui"` in
-> templates, moves `@import "liveui/css"` to `laravel-go-liveview/ui/css`
-> and uninstalls the `liveui` npm package. Templates that still import
-> `github.com/liveforge/liveui/components` keep working for now: it reads
-> as the ui package.
-
 Every option, rule and edge case is in the
 [reference](docs/reference.md).
 
-> **Moved to the liveforge organization.** From v0.19.0 the module is
-> `github.com/liveforge/laravel-go-liveview` (and the component kit
-> `github.com/liveforge/liveui`). Versions up to v0.18.12 keep the old
-> `github.com/paulmanoni/...` path and get no more releases. Move an app
-> once with the new command, which rewrites its imports, `go.mod` and
-> `package.json`, then upgrades as usual:
->
-> ```sh
-> go run github.com/liveforge/laravel-go-liveview/cmd/live@latest upgrade
-> ```
->
-> After that, `laravel live:upgrade` works as before. `laravel live:doctor`
-> says so when an app still uses the old path.
+## Versions
+
+The versions are v0.1.1, v0.1.2 and so on, until v1.0.0. `@latest` is the
+newest of them, and `laravel live:upgrade` moves an app to it.
+
+The higher numbers of an earlier line are retracted: Go skips them. An app
+still on one, or on the old `github.com/paulmanoni/...` path, moves with
+
+```sh
+go run github.com/liveforge/laravel-go-liveview/cmd/live@latest upgrade
+```
+
+which also does what the old versions needed: the `.../laravel`,
+`.../liveotel` and `github.com/liveforge/liveui` modules are packages of
+this one now, so they leave `go.mod`, and imports in Go, templates and
+stylesheets are rewritten.
 
 ## Events
 
@@ -524,7 +509,7 @@ Other modules can be kits too: a module whose npm package holds a
 `live-kit.json` naming it. Its components are imported by Go package
 (`import { Chart } from "github.com/acme/kit/charts"`), and
 `laravel live:upgrade` moves it with liveview, to its newest release that
-works with the new version or the one you name (`kit@v0.2.0`). Copies are
+works with the new version or the one you name (`kit@v1.2.0`). Copies are
 never changed: `live:upgrade` lists the ones whose source has changed
 since, and `live add <package> --force --dry-run` shows how.
 

@@ -14,7 +14,7 @@
 //	live test ./...        # also run, vet, install
 //	live overlay           # refresh it; prints the overlay file's path
 //	live clean             # remove this project's overlay
-//	live upgrade [v0.13.0] [kit@v0.2.0] # move the go module, the npm package's copy, kits and this command (latest)
+//	live upgrade [v0.1.1] [kit@v1.2.0] # move the go module, the npm package's copy, kits and this command (latest)
 //	live install [--dry-run] # set liveview up in a go.laravel.com app; only what is missing
 //	live doctor            # check the setup: one version everywhere, nothing missing
 //	live sync              # copy the npm package from the Go module into .live/npm (before npm ci)
