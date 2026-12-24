@@ -578,7 +578,7 @@ func (upgradeCommand) Description() string {
 }
 
 func (upgradeCommand) Arguments() []laravel.Argument {
-	return []laravel.Argument{{Name: "version", Description: "The version to move to, such as v0.13.2; the latest when omitted"}}
+	return []laravel.Argument{{Name: "version", Description: "The version to move to, such as v0.1.1; the latest when omitted"}}
 }
 
 func (upgradeCommand) Run(ctx context.Context, c *console.Console) error {

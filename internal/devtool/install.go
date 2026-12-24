@@ -22,7 +22,7 @@ import (
 // install and the live command. It looks first: a step already done is
 // left alone, and an app with nothing left to do is said to be installed.
 //
-//	live install [--dry-run] [--version v0.18.11]
+//	live install [--dry-run] [--version v0.1.1]
 func install(root string, args []string, w io.Writer) error {
 	dry, version := false, ""
 	for i := 0; i < len(args); i++ {
@@ -35,7 +35,7 @@ func install(root string, args []string, w io.Writer) error {
 		case strings.HasPrefix(a, "--version="):
 			version = strings.TrimPrefix(a, "--version=")
 		default:
-			return fmt.Errorf("live install: unknown argument %s (usage: live install [--dry-run] [--version v0.18.11])", a)
+			return fmt.Errorf("live install: unknown argument %s (usage: live install [--dry-run] [--version v0.1.1])", a)
 		}
 	}
 	version = strings.TrimPrefix(version, "@")

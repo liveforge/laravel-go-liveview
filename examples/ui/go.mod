@@ -5,7 +5,7 @@ go 1.27
 ignore ./node_modules
 
 require (
-	github.com/liveforge/laravel-go-liveview v0.21.5
+	github.com/liveforge/laravel-go-liveview v0.1.1
 	go.laravel.com v0.3.0
 )
 

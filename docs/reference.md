@@ -926,7 +926,7 @@ var _ = live.Register[Button]() // optional with the live command
   (`github.com/liveforge/laravel-go-liveview/ui` is the same package), as
   `@/` is for the app's root; another module is named in full
   (`github.com/acme/kit/charts`). `github.com/liveforge/liveui/components`,
-  where the kit was before v0.22.0, reads as `live/ui` for now.
+  where the kit was once a module of its own, reads as `live/ui` for now.
   Several of one package's components come in one import, in braces:
   `import { Row, Col, Card } from "live/ui"`,
   on one line or one name per line as Vue writes it.
@@ -2116,7 +2116,9 @@ into your project.
   `live` command itself, which the editor runs. Then it runs `live:init`. The library is fetched from GitHub
   (`GONOPROXY`), so a tag just pushed arrives at once, and it is still
   checked against the checksum database. Restart `live:dev` and reload
-  the editor after it. Moving an app from before v0.22.0, it first folds
+  the editor after it. The versions started again at v0.1.1; the higher
+  numbers of the earlier line are retracted. Moving an app that still has
+  liveview in several modules, it first folds
   it onto the one module: it drops `.../laravel`, `.../liveotel` and
   `github.com/liveforge/liveui` from `go.mod`, rewrites liveui's imports
   to the ui package (`ui.X` in Go, `"live/ui"` in templates,
@@ -2124,7 +2126,7 @@ into your project.
   npm package. Other component kits move with it (one go.mod requires,
   one npm installed, or one `live add` copied from): each to its newest
   release whose go.mod accepts the new version, or to the one named as
-  `kit@v0.2.0`. Copies are left alone; those the kit (or the ui package)
+  `kit@v1.2.0`. Copies are left alone; those the kit (or the ui package)
   has since changed are listed.
 - `live types` writes TypeScript types for component scripts into
   `.live/types` (gitignored), and `live dev` keeps them current from then
