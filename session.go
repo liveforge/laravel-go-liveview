@@ -55,12 +55,12 @@ type Session struct {
 	js []Command
 
 	emits   []emitted
-	asks    map[string]bool       // handlers live.Confirm asked about, under mu
+	asks    map[string]bool        // handlers live.Confirm asked about, under mu
 	key     atomic.Pointer[string] // the loaded page that joined: see Engine.reclaim
-	again   []Answer              // redirects to the page's own address, under mu
-	streams map[*streamCore]bool  // streams the last render wrote
-	comps   map[string]*liveEntry // live components by identity path
-	byCID   map[string]string     // DOM id -> path
+	again   []Answer               // redirects to the page's own address, under mu
+	streams map[*streamCore]bool   // streams the last render wrote
+	comps   map[string]*liveEntry  // live components by identity path
+	byCID   map[string]string      // DOM id -> path
 	nextC   int
 	// layout is the live layout around the page (livelayout.go), nextL
 	// numbers it and the components in it, and layoutWaits says its
