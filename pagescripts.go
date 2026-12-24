@@ -834,13 +834,6 @@ func checkPageScript(t any, name string, pt reflect.Type) error {
 	m, _ := pageScripts.Load(t)
 	scripts, _ := m.(map[string]*pageScript)
 	if ps := scripts[name]; ps != nil {
-		refs := map[string]bool{}
-		for _, d := range ps.sc.Decls {
-			if d.Kind == pagescript.Ref {
-				refs[d.Name] = true
-			}
-		}
-		pageRefNames.Store(pt, refs)
 		return ps.check(pt)
 	}
 	return nil
@@ -1194,9 +1187,33 @@ func (ps *pageScript) funcNames() []string {
 	return out
 }
 
-// pageRefNames are the refs each page type's script declares: the only
-// names the browser may write.
-var pageRefNames sync.Map // reflect.Type -> map[string]bool
+// refNames are the refs the page's script declares, the only names the
+// browser may write. They are the template's as it is now: in
+// development it may have been broken, or without the ref, at startup.
+func (e *Engine) refNames(page any) (map[string]bool, error) {
+	t, err := e.templates()
+	if err != nil {
+		return nil, err
+	}
+	name := e.templateOf(t, page)
+	e.brokenMu.Lock()
+	err = e.broken[name]
+	e.brokenMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	m, _ := pageScripts.Load(t)
+	scripts, _ := m.(map[string]*pageScript)
+	refs := map[string]bool{}
+	if ps := scripts[name]; ps != nil {
+		for _, d := range ps.sc.Decls {
+			if d.Kind == pagescript.Ref {
+				refs[d.Name] = true
+			}
+		}
+	}
+	return refs, nil
+}
 
 // Limits on what the browser writes to the mirror: the refs are UI
 // state, not a store.
@@ -1209,8 +1226,10 @@ const (
 // the page's script declares and isn't too big. echo sends them back
 // with the reply (a component's set, which the page's refs follow).
 func (s *Session) browserRefs(args map[string]any, echo bool) error {
-	known, _ := pageRefNames.Load(reflect.TypeOf(s.page))
-	names, _ := known.(map[string]bool)
+	names, err := s.e.refNames(s.page)
+	if err != nil {
+		return err
+	}
 	if len(args) > maxRefsSent {
 		return &PublicError{Msg: "live: too many refs in one message"}
 	}
