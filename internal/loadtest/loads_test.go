@@ -73,6 +73,22 @@ type Tabs struct {
 
 func (p *Tabs) To(r *web.Request, tab string) { live.PushPatch(r, "?tab="+tab) }
 
+// Panel is a live component that owns a table: the cells are its own.
+type Panel struct {
+	live.Component
+	Title  string `live:"-"`
+	Picked string `live:"-"`
+	Items  []level
+	Query  ui.TableQuery
+}
+
+func (p *Panel) Mount()           { p.Title, p.Items = "cell", []level{{"one"}, {"two"}} }
+func (p *Panel) Pick(name string) { p.Picked = name }
+
+var _ = live.Register[Panel]()
+
+type Sheet struct{ live.Component }
+
 func visit(t *testing.T, path string) *livetest.Page {
 	t.Helper()
 	lv := livelaravel.New(livelaravel.Config{Templates: fstest.MapFS{
@@ -80,6 +96,14 @@ func visit(t *testing.T, path string) *livetest.Page {
 <main><i>{{ Clicks }}</i><DataTable :rows="Levels" noun="level"><slot:column key="name" label="Name" sortable v-slot="{ row }">{{ row.Name }}</slot:column></DataTable></main>`)},
 		"tabs.html": {Data: []byte(`<script setup>import Tab from "./components/tab"</script>
 <main><Tab /></main>`)},
+		"sheet.html": {Data: []byte(`<script setup>
+import Panel from "./components/panel"
+</script>
+<main><Panel /></main>`)},
+		"components/panel.html": {Data: []byte(`<script setup>
+import { DataTable, DropdownMenu, MenuItem } from "live/ui"
+</script>
+<section><b>{{ Picked }}</b><DataTable :rows="Items" :query="Query" :total="2"><slot:column key="name" label="Name" v-slot="{ row, index }"><i>{{ Title }} {{ index }} {{ row.Name }}</i><DropdownMenu><slot:trigger>menu</slot:trigger><MenuItem class="pick" @click="Pick(row.Name)">Pick</MenuItem></DropdownMenu></slot:column></DataTable></section>`)},
 		"components/tab.html": {Data: []byte(`<b>{{ Name }}</b>`)},
 	}})
 	client := laraveltest.New(t, laravel.Options{
@@ -87,6 +111,7 @@ func visit(t *testing.T, path string) *livetest.Page {
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			livelaravel.Live("/levels", &Levels{})
 			livelaravel.Live("/tabs", &Tabs{})
+			livelaravel.Live("/sheet", &Sheet{})
 		}},
 	})
 	return livetest.Visit(t, client.Client, path)
@@ -99,13 +124,13 @@ func TestATableOfRowsMovesTheAddressItself(t *testing.T) {
 	page := visit(t, "/levels?show=all")
 	page.AssertSee("Level 10").AssertDontSee("Level 11").AssertSee("25")
 
-	page.Find(".lu-data-table").Component().Call("GoTo", 2).AssertRedirect("?page=2&show=all")
+	page.Find(".lu-data-table").Component().Call("GoTo", 2).AssertOK().AssertRedirect("?page=2&show=all")
 	page.Follow().AssertSee("Level 11").AssertSee("Level 20").AssertDontSee("Level 10").AssertDontSee("Level 21")
 
 	page.Find(".lu-sort-button").Click().AssertRedirect("?show=all&sort=name")
 	page.Follow().AssertSee("Level 01").AssertSee(`aria-sort="ascending"`)
 
-	page.Find(".lu-data-table").Component().Submit("Search", map[string][]string{"q": {"Level 2"}}).AssertRedirect("?q=Level+2&show=all&sort=name")
+	page.Find(".lu-data-table").Component().Submit("Search", map[string][]string{"q": {"Level 2"}}).AssertOK().AssertRedirect("?q=Level+2&show=all&sort=name")
 	page.Follow().AssertSee("Level 25").AssertDontSee("Level 01")
 }
 
@@ -128,4 +153,16 @@ func TestRowsLoadOnlyWhenTheAddressOrTheDataChanged(t *testing.T) {
 func TestAComponentLoadsAgainWithTheAddress(t *testing.T) {
 	page := visit(t, "/tabs?tab=one")
 	page.AssertSee("tab one").Call("To", "two").Follow().AssertSee("tab two")
+}
+
+func TestATableDrawsItsCallersCellsAfterItsOwnEvents(t *testing.T) {
+	page := visit(t, "/sheet")
+	table := page.Find(".lu-data-table").Component()
+	for range 3 { // nobody listens for its query: the table's event is all there is
+		table.Call("SortBy", "name").AssertOK()
+		page.AssertSee("<i>cell 0 one</i>").AssertSee("<i>cell 1 two</i>")
+	}
+	page.Find(".pick").Click().AssertOK().AssertSee("<b>one</b>")
+	table.Call("GoTo", 1).AssertOK()
+	page.Find(".pick").Click().AssertOK().AssertSee("<i>cell 1 two</i>")
 }
