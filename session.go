@@ -639,6 +639,12 @@ func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]
 // render runs again in full.
 func (s *Session) updatePage(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
 	ctx = s.renderContext(ctx)
+	// What a component's Slot[T] draws is its caller's template, read
+	// against the caller: they are drawn together.
+	for entry != nil && len(entry.ct.argSlots) > 0 {
+		path = entry.parent
+		entry = s.comps[path]
+	}
 	// Reconcile the complete set of rendered POST actions, including
 	// removed forms and forms in slots, before accepting another POST.
 	if s.pagePosts() {
