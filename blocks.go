@@ -20,11 +20,14 @@ type fileBlocks struct {
 	trees map[string]*parse.Tree
 }
 
-func parseBlocks(main, body string) (fileBlocks, error) {
+func parseBlocks(main, file, body string) (fileBlocks, error) {
 	tr := parse.New(main)
 	tr.Mode = parse.SkipFuncCheck
 	trees := map[string]*parse.Tree{}
 	_, err := tr.Parse(body, "{{", "}}", trees)
+	for _, tr := range trees {
+		tr.ParseName = file
+	}
 	return fileBlocks{main: main, trees: trees}, err
 }
 

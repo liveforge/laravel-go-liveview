@@ -89,6 +89,15 @@ error opens the framework's debug page. An error that redirects (a
 `web.Responder`) sends the browser on. A page whose `Mount` fails
 answers with the framework's error page.
 
+An error in a template opens the debug page at the template that has it:
+its file and line, the code around it with that line marked, and what is
+wrong. That covers a template that doesn't parse, a check of live's own,
+and a method or helper that fails while a page or a later update draws.
+The line is the one in your file, also inside slots, `<DataTable>` cells
+and after component tags (with `Config.Dev`, as in every development
+setup). `{{old 'name'}}` says "a template's text takes double quotes or
+backticks".
+
 To show errors your own way, cancel the `lv:error` event; restyle the
 defaults with `.lv-toast` and `.lv-error-page`:
 

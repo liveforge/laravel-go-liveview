@@ -30,7 +30,7 @@ func (s *Session) fail(ctx context.Context, err error, js []Command) Patch {
 		return p
 	}
 	if f.Page {
-		p.Page = s.e.cfg.Prefix + "/s/" + s.id + "/error/" + strconv.Itoa(s.keepFailure(err))
+		p.Page = s.e.cfg.Prefix + "/s/" + s.id + "/error/" + strconv.Itoa(s.keepFailure(s.e.placed(err)))
 	}
 	return p
 }
@@ -44,7 +44,7 @@ func (s *Session) caughtError(ctx context.Context, err error) {
 	if !f.Page {
 		return
 	}
-	page := s.e.cfg.Prefix + "/s/" + s.id + "/error/" + strconv.Itoa(s.keepFailure(err))
+	page := s.e.cfg.Prefix + "/s/" + s.id + "/error/" + strconv.Itoa(s.keepFailure(s.e.placed(err)))
 	s.failMu.Lock()
 	if s.caught == "" {
 		s.caught, s.caughtStatus = page, f.Status
@@ -54,6 +54,7 @@ func (s *Session) caughtError(ctx context.Context, err error) {
 
 // failure is how err shows: Config.Failure's answer, or the engine's own.
 func (e *Engine) failure(ctx context.Context, err error) Failure {
+	err = e.placed(err)
 	if e.cfg.Failure != nil {
 		f := e.cfg.Failure(ctx, err)
 		if f.Message == "" && f.Visit == "" {
