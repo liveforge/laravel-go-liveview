@@ -26,13 +26,6 @@ var pureNames = []string{
 	"batch", "sum", "min", "max", "seq", "merge", "methodField",
 }
 
-// ctxNames are the framework's helpers that read the app or the
-// request through their context, used as the framework defines them.
-var ctxNames = []string{
-	"route", "url", "config", "viteAsset", "vendorAsset", "cspNonce",
-	"feature", "user", "shared", "forHumans", "compactForHumans", "now", "dump",
-}
-
 // pureFuncs are the framework's pure view helpers, for Config.PureFuncs.
 func pureFuncs() template.FuncMap {
 	all := view.Funcs(context.Background())
@@ -52,10 +45,23 @@ func pureFuncs() template.FuncMap {
 func contextFuncs(ctx context.Context) template.FuncMap {
 	all := view.Funcs(ctx)
 	out := template.FuncMap{}
-	for _, n := range ctxNames {
-		if f, ok := all[n]; ok {
+	// Every helper the installed framework has, those of a later version
+	// too: read each time, unless it is known to depend on its arguments
+	// only.
+	for n, f := range all {
+		if n != "vite" && !live.Builtin(n) && !slices.Contains(pureNames, n) {
 			out[n] = f
 		}
+	}
+	// A view of the app or the framework, for a {{template}} live has no
+	// template for.
+	out["lvView"] = func(name string, data any) (template.HTML, error) {
+		r := Request(ctx)
+		if r == nil {
+			return "", fmt.Errorf("livelaravel: there is no live template %s, and a view of the app needs the request, which this render hasn't", name)
+		}
+		b, err := view.Render(r, name, data)
+		return template.HTML(b), err
 	}
 	sess := func(helper string) (*session.Session, error) {
 		r := Request(ctx)

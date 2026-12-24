@@ -1,7 +1,10 @@
 package live
 
 import (
+	"bytes"
+	"fmt"
 	"html/template"
+	"strconv"
 	"strings"
 	"text/template/parse"
 )
@@ -56,7 +59,7 @@ var partialFuncs = template.FuncMap{"lvPartial": lvPartial, "lvArg": lvArg}
 
 // passRender rewrites the templates that need the render, and the
 // calls of them.
-func passRender(t *template.Template) {
+func passRender(t *template.Template) map[string]bool {
 	trees := map[string]*parse.Tree{}
 	for _, tt := range t.Templates() {
 		if tt.Tree != nil && tt.Tree.Root != nil && tt.Name() != dispatch {
@@ -84,6 +87,51 @@ func passRender(t *template.Template) {
 			tr.Root.Nodes = append(declArg(), tr.Root.Nodes...)
 		}
 	}
+	return needs
+}
+
+// renderBlock is {{render "name" data}}: a {{define}}d block as HTML, to
+// pass to a view or a component as a value.
+func (s *templateSet) renderBlock(root any, args []any) (template.HTML, error) {
+	if len(args) != 2 {
+		return "", fmt.Errorf("render takes a block's name and its data, not %d arguments", len(args))
+	}
+	name, ok := args[0].(string)
+	if !ok {
+		return "", fmt.Errorf("render: the first argument is a block's name, not a %T", args[0])
+	}
+	data := args[1]
+	if s.needs[name] {
+		data = lvPartial(root, data)
+	}
+	var b bytes.Buffer
+	err := executeTo(s.t, &b, name, data)
+	return template.HTML(b.String()), err
+}
+
+// viewFunc is the context function that renders one of the app's other
+// views, which livelaravel gives: a {{template}} naming a template that
+// live doesn't have is one of those.
+const viewFunc = "lvView"
+
+func borrowViews(t *template.Template) error {
+	missing := map[string]bool{}
+	for _, tt := range t.Templates() {
+		if tt.Tree == nil || tt.Tree.Root == nil {
+			continue
+		}
+		walk(tt.Tree.Root, true, func(n parse.Node, _ bool) {
+			if tn, ok := n.(*parse.TemplateNode); ok && t.Lookup(tn.Name) == nil {
+				missing[tn.Name] = true
+			}
+		})
+	}
+	for name := range missing {
+		if _, err := t.New(name).Parse("{{" + viewFunc + " " + strconv.Quote(name) + " .}}"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func declArg() []parse.Node {

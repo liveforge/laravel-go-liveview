@@ -156,7 +156,7 @@ func (p *Page) postForm(form *node) *Page {
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if p.sid == "" {
 		r.Header.Set("Accept", "text/html")
-		r.Header.Set("Referer", "http://localhost"+p.path)
+		r.Header.Set("Referer", "http://"+r.Host+p.path) // the app takes only its own address
 		status, h, body := p.doH(r)
 		answer := &formAnswer{Status: status}
 		if status >= 300 && status < 400 {

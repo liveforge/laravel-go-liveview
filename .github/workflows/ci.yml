@@ -2,6 +2,8 @@ name: ci
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "0 5 * * 1" # a framework released since the last push
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -14,6 +16,17 @@ jobs:
       - run: go test -race ./...
       - run: node client/vite.test.mjs && node client/errors.test.mjs
       - run: npm pack --dry-run
+
+  # The framework's latest release: its templates guide and the adapter.
+  laravel-latest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go get go.laravel.com@latest && go mod tidy
+      - run: go test ./internal/laraveldocs ./internal/requesttest ./internal/loadtest ./laravel/...
 
   # The ui kit's example app: a page per component, with feature tests.
   ui-examples:

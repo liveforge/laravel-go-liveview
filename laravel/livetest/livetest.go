@@ -51,7 +51,11 @@ func Visit(t testing.TB, client *webtest.Client, path string) *Page {
 	pg := &Page{client: client, t: t}
 	first := true
 	do := func(r *http.Request) (int, http.Header, string) {
-		res := client.Do(r)
+		c := client
+		if r.Method != http.MethodGet {
+			c = client.WithoutRedirects() // the page follows its forms' itself
+		}
+		res := c.Do(r)
 		if first {
 			first = false
 			pg.Response = res

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"reflect"
+	"regexp"
 	"strconv"
 	"text/template/parse"
 )
@@ -219,4 +220,21 @@ func argValue(a any, t reflect.Type) (reflect.Value, error) {
 
 func isNumber(k reflect.Kind) bool {
 	return reflect.Int <= k && k <= reflect.Float64
+}
+
+// Builtin reports whether name is a template function of live's own, which
+// an adapter's functions of the same name leave alone.
+func Builtin(name string) bool {
+	return builtinFuncs[name] != nil || goSyntaxFuncs[name] != nil || partialFuncs[name] != nil || skipFuncs[name] != nil || name == "render"
+}
+
+var undefinedFunc = regexp.MustCompile(`function "\w+" not defined`)
+
+// hintFunc says, of an error about a function no one defined, where one
+// of the app's own goes.
+func hintFunc(msg string) string {
+	if !undefinedFunc.MatchString(msg) {
+		return msg
+	}
+	return msg + " (a function of your own goes in Config.ContextFuncs or Config.Funcs; in a go.laravel.com app, ContextFuncs gives it to every view, and laravel.Options.ViewFuncs only to those that aren't live)"
 }
