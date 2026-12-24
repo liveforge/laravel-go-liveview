@@ -139,10 +139,14 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "live: bad message", http.StatusBadRequest)
 		return
 	}
+	e.reclaim(r.PathValue("id"), m.K, r)
 	s := e.borrow(r.PathValue("id"), r)
 	if s == nil {
 		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, m.Ref)})
 		return
+	}
+	if m.T == "join" && m.K != "" {
+		s.key.Store(&m.K)
 	}
 	s.hmu.Lock()
 	defer s.hmu.Unlock()
@@ -243,6 +247,10 @@ func (e *Engine) serveEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	s := e.borrow(id, r)
+	if s == nil && e.whyGone(id, r) == "taken" {
+		w.WriteHeader(http.StatusNoContent) // a websocket carries it: the stream isn't needed
+		return
+	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "live: streaming unsupported", http.StatusInternalServerError)
@@ -304,6 +312,14 @@ func (e *Engine) servePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := e.borrow(r.PathValue("id"), r)
+	if s == nil && e.whyGone(r.PathValue("id"), r) == "taken" {
+		select { // a websocket carries it
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+		writeMsgs(w, []serverMsg{})
+		return
+	}
 	if s == nil {
 		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
 		return

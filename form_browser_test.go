@@ -91,6 +91,7 @@ func TestComponentPostInBrowser(t *testing.T) {
 	}
 	const script = `<script inline>
  window.WebSocket = class { close() {} };
+ window.EventSource = class { close() {} }; // an open stream holds Chrome's virtual time
  window.addEventListener("load", () => {
  const form=document.querySelector("form"), field=form.elements.name;
  field.value="draft";
@@ -121,7 +122,7 @@ func TestComponentPostInBrowser(t *testing.T) {
 	mux.Handle("/_live/", e.Runtime())
 	mux.Handle("GET /{$}", e.Page(Proto(&postPage{})))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "POST" {
+		if r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/_live/f/") { // not the join HTTP stands in with
 			posts.Add(1)
 		}
 		mux.ServeHTTP(w, r)

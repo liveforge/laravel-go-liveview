@@ -3030,7 +3030,8 @@ These are measured on a 1,000-row table where one cell changes.
   with an `id`, the browser morphs those elements alone. Don't
   change the DOM inside a live page from other JavaScript, except under an
   element marked `lv-ignore`.
-- When the socket drops, the client joins again with backoff. The server
+- When the socket drops, the client joins again with backoff, HTTP
+  carrying the page meanwhile (see [Transports](#transports)). The server
   keeps the session for `Config.SessionTTL` and sends every tree as it now
   is. The first join takes the page's first render when nothing changed
   since, and leaves the page as it is. Events made while offline are sent after the client rejoins. If the
@@ -3064,11 +3065,24 @@ ask for every tree again if a reply went missing.
 
 | The page has | Transport |
 |---|---|
-| live components | websocket; if it can't open, SSE, retrying the websocket in the background |
+| live components | websocket, with HTTP POST and SSE standing in whenever it isn't up |
 | a `Connected` hook | SSE for what the server sends unasked, HTTP POST for events |
 | neither | HTTP POST: each event's reply carries its diff |
 
-- `Config.Transport` pins one. A proxy that holds back server-sent events
+- **When the websocket isn't up**, events go over HTTP and what the
+  server sends unasked comes over server-sent events. That is so while it
+  first connects (after a second, or at once when the user does
+  something), when it can't open, when it opens and nothing comes
+  through, and when it drops. The page keeps its state and doesn't
+  reload, and a websocket that comes up later takes over between two
+  messages.
+- **When a connection dies without the server hearing of it** (a laptop
+  that slept, another network), the page takes its session back at once.
+  Only that load of the page can: a copy of it in another tab gets a
+  session of its own.
+- **With no network at all**, what the user does waits and is sent when
+  the network is back. Nothing reloads meanwhile.
+- `Config.Transport` pins the first choice. A proxy that holds back server-sent events
   falls back to long polling.
 - Messages go one at a time. A POST that fails is sent again with its
   ref, and the server answers it from its last reply instead of running

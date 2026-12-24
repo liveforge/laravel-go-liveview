@@ -41,6 +41,7 @@ type clientMsg struct {
 	C    string         `json:"c,omitempty"` // the live component, "" for the page
 	Args map[string]any `json:"args,omitempty"`
 	URL  string         `json:"url,omitempty"` // a patch's new address
+	K    string         `json:"k,omitempty"`   // the loaded page's own key: see reclaim
 }
 
 // serverMsg is what the server answers.
@@ -178,7 +179,8 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 		c.Close(websocket.StatusPolicyViolation, "expected join")
 		return
 	}
-	s := e.take(join.S, r)
+	gone := make(chan struct{})
+	s := e.take(join.S, join.K, r, func() { c.CloseNow() }, gone)
 	if s == nil {
 		_ = wsjson.Write(ctx, c, e.reload(join.S, r, join.Ref))
 		c.Close(websocket.StatusNormalClosure, "session expired")
@@ -190,6 +192,7 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 	var revoked atomic.Bool
 	s.connection(1)
 	defer func() {
+		defer close(gone)
 		s.connection(-1)
 		if revoked.Load() {
 			e.sockets.Delete(s.id)

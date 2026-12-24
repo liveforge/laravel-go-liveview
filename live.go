@@ -437,6 +437,10 @@ type pendingSession struct {
 	s       *Session
 	owner   string
 	expires time.Time
+	// The socket that holds the session: drop closes it, and gone is
+	// closed once it gave the session back.
+	drop func()
+	gone chan struct{}
 }
 
 // New parses the templates and returns an Engine.
@@ -1097,9 +1101,39 @@ func titleOf(page any) string {
 	return ""
 }
 
-// take hands a rendered page's session to the socket of r, once, when r
-// comes from the page's owner.
-func (e *Engine) take(id string, r *http.Request) *Session {
+// reclaimWait is how long a request waits for a socket to give its
+// session back: for the handler it runs to end.
+const reclaimWait = 10 * time.Second
+
+// reclaim takes session id back from the socket that holds it, when r
+// comes from its owner and key is that of the page the socket served,
+// whose connection dropped without the server hearing of it. Another copy
+// of the page (a tab shown from the browser's cache) has another key, and
+// takes nothing. What the socket is running ends first.
+func (e *Engine) reclaim(id, key string, r *http.Request) {
+	v, ok := e.sockets.Load(id)
+	if !ok {
+		return
+	}
+	p := v.(*pendingSession)
+	if k := p.s.key.Load(); p.drop == nil || p.owner != e.owner(r) || key == "" || k == nil || *k != key {
+		return
+	}
+	p.drop()
+	t := time.NewTimer(reclaimWait)
+	defer t.Stop()
+	select {
+	case <-p.gone:
+	case <-r.Context().Done():
+	case <-t.C:
+	}
+}
+
+// take hands a rendered page's session to the socket of r, when r comes
+// from the page's owner; drop closes that socket, and gone is closed when
+// it has given the session back.
+func (e *Engine) take(id, key string, r *http.Request, drop func(), gone chan struct{}) *Session {
+	e.reclaim(id, key, r)
 	e.handoff.Lock()
 	defer e.handoff.Unlock()
 	v, ok := e.pending.Load(id)
@@ -1118,7 +1152,8 @@ func (e *Engine) take(id string, r *http.Request) *Session {
 		return nil
 	}
 	p.s.reached.Store(true)
-	e.sockets.Store(id, p)
+	p.s.key.Store(&key)
+	e.sockets.Store(id, &pendingSession{s: p.s, owner: p.owner, expires: p.expires, drop: drop, gone: gone})
 	return p.s
 }
 

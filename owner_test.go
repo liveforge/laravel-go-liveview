@@ -74,7 +74,7 @@ func TestOwnerCookie(t *testing.T) {
 	if got := e.whyGone(id, other); got != "owner" {
 		t.Errorf("whyGone: %s", got)
 	}
-	if e.take(id, sameBrowser(httptest.NewRequest("GET", "/_live/ws", nil), rec)) == nil {
+	if e.take(id, "", sameBrowser(httptest.NewRequest("GET", "/_live/ws", nil), rec), nil, nil) == nil {
 		t.Fatal("the page's browser couldn't join")
 	}
 

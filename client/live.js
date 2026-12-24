@@ -80,19 +80,30 @@
     let transport = root.getAttribute("data-lv-transport") || "websocket";
     let ws, es, conn = null;
     let ref = 0;
+    // This load of the page: only it takes its session back from a
+    // connection the server doesn't know is dead.
+    const key = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
     const queue = [];
     let joined = false;
     let retry = 0;
     let dropped = false;
     let stopped = false;
-    let failures = 0; // websockets that closed before the join's reply
+    let attempts = 0; // websockets tried in the background since one last worked
+    let switching = false; // messages wait while a websocket takes over from HTTP
+    let standIn = null; // starts that timer
+    let connecting = null; // the websocket being tried
+    let waiting = 0; // the timer until HTTP stands in for a websocket that isn't up
     let joinedOnce = false; // a join's reply came before: the next is a rejoin
     root.lvV = 0; // the version of the trees this page holds
 
     const send = (msg) => {
       msg.ref = ++ref;
-      if (joined && conn) conn(msg);
+      if (joined && conn && !switching) conn(msg);
       else queue.push(msg);
+      // Something to say and no websocket to say it on: HTTP takes it.
+      if (!conn && transport === "websocket" && standIn) standIn(150);
+      // A websocket slow to take over doesn't hold it up.
+      if (switching && connecting) setTimeout(connecting.leave, 250);
       return msg.ref;
     };
     root.lvSend = send;
@@ -267,7 +278,8 @@
         }
         joined = true;
         retry = 0;
-        failures = 0;
+        clearTimeout(waiting);
+        waiting = 0;
         root.classList.add("lv-connected");
         offline(root, false);
         if (dropped) setupCalls(root, "reconnect");
@@ -406,10 +418,10 @@
             const res = await fetch(PREFIX + "/s/" + encodeURIComponent(sid), {
               method: "POST",
               headers: csrfHeaders({ "Content-Type": "application/json" }),
-              body: JSON.stringify(msg),
+              body: JSON.stringify({ ...msg, k: key }),
               credentials: "same-origin",
             });
-            if (!res.ok) throw new Error("live: " + res.status);
+            if (!res.ok) throw Object.assign(new Error("live: " + res.status), { status: res.status });
             const msgs = await res.json();
             if (joined) root.classList.add("lv-connected");
             offline(root, false);
@@ -418,23 +430,39 @@
           } catch (e) {
             root.classList.remove("lv-connected");
             offline(root, true);
-            if (attempt >= 5) return location.reload();
-            await sleep(Math.min(10000, 250 * 2 ** attempt));
+            // An answer that stays wrong loads the page again. No answer is
+            // no network, or a server starting: a reload would only lose
+            // the page, so it waits for them.
+            if (e.status && attempt >= 5) return location.reload();
+            await back(Math.min(10000, 250 * 2 ** attempt));
           }
         }
       });
     };
 
+    // back waits ms, or until the browser is online again.
+    const back = (ms) => new Promise((done) => {
+      const go = () => { clearTimeout(t); window.removeEventListener("online", go); done(); };
+      const t = setTimeout(go, ms);
+      window.addEventListener("online", go);
+    });
+
     // events carries what the server sends outside a reply: server-sent
     // events, else long polling when a proxy holds them back.
     const events = () => {
       let opened = false;
-      es = new EventSource(PREFIX + "/s/" + encodeURIComponent(sid) + "/events");
-      es.onopen = () => (opened = true);
-      es.onmessage = (ev) => { if (conn === post) receive(JSON.parse(ev.data)); };
+      const stream = (es = new EventSource(PREFIX + "/s/" + encodeURIComponent(sid) + "/events"));
+      stream.onopen = () => (opened = true);
+      stream.onmessage = (ev) => { if (conn === post && es === stream) receive(JSON.parse(ev.data)); };
+      // The browser opens a dropped stream again, but not a refused one.
+      stream.onerror = () => {
+        if (stream.readyState !== 2 || es !== stream) return;
+        es = null;
+        setTimeout(() => { if (!stopped && !es && conn === post && transport === "sse") events(); }, 3000);
+      };
       setTimeout(() => {
-        if (!opened && !stopped && es) {
-          es.close();
+        if (!opened && !stopped && es === stream) {
+          stream.close();
           es = null;
           poll();
         }
@@ -452,50 +480,97 @@
       }
     };
 
+    // The stream opens once the join is answered: the session is this
+    // page's again by then, whatever held it.
     const useHTTP = (kind) => {
       transport = kind;
       conn = post;
       post({ t: "join", s: sid, ref: 0 });
-      if (kind === "sse") events();
+      if (kind === "sse") chain.then(() => { if (!stopped && conn === post && !es) events(); });
     };
 
-    // socket joins the page's session over a websocket; after a dropped
+    // standIn has HTTP and server-sent events carry the page if no
+    // websocket is up in ms: while the first connects, when one can't
+    // open or doesn't answer, and when one drops. A websocket that comes
+    // up later takes over.
+    let standBy = 0; // when waiting ends
+    standIn = (ms) => {
+      const at = Date.now() + ms;
+      if (stopped || conn || (waiting && standBy <= at)) return;
+      clearTimeout(waiting);
+      standBy = at;
+      waiting = setTimeout(() => {
+        waiting = 0;
+        if (stopped || conn) return;
+        if (connecting) connecting.leave();
+        useHTTP("sse");
+      }, ms);
+    };
+
+    // socket joins the page's session over a websocket. After a dropped
     // connection it joins again (the server keeps the session for a
-    // while) and asks for the page as the server now has it. One that
-    // can't open falls back to SSE, and tries again in the background.
-    const socket = (upgrade) => {
+    // while) and asks for the page as the server now has it.
+    const socket = () => {
       const w = new WebSocket(proto + "//" + location.host + PREFIX + "/ws");
-      let open = false;
-      const timer = setTimeout(() => { if (!open) w.close(); }, 3000);
-      w.onopen = () => {
-        open = true;
+      let asked = false, up = false, done = false;
+      let timer = setTimeout(() => w.close(), 10000);
+      const me = (connecting = {
+        // HTTP takes the session: one already asked for is let go, and
+        // one still opening goes on in the background.
+        leave: () => { if (asked && !up) end(true); },
+      });
+      const join = () => {
+        if (done || stopped || w.readyState !== 1) return;
+        asked = true;
         clearTimeout(timer);
-        w.send(JSON.stringify({ t: "join", s: sid, ref: 0 }));
+        timer = setTimeout(() => w.close(), 5000); // it opened, and nothing comes through
+        w.send(JSON.stringify({ t: "join", s: sid, k: key, ref: 0 }));
+      };
+      const end = (again) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (connecting === me) connecting = null;
+        w.close();
+        if (stopped) return;
+        if (up) {
+          lost();
+          conn = null;
+        } else if (switching) {
+          switching = false; // HTTP goes on with what waited
+          if (joined) queue.splice(0).forEach((m) => conn(m));
+        }
+        if (conn || again) setTimeout(() => { if (!stopped && !connecting) socket(); }, Math.min(60000, 5000 * 3 ** attempts++));
+        else {
+          setTimeout(() => { if (!stopped && !connecting) socket(); }, Math.min(10000, 250 * 2 ** retry++));
+          standIn(!up ? 0 : queue.length ? 150 : 1000); // one that can't open is likely blocked
+        }
+      };
+      w.onopen = () => {
+        if (conn !== post) return join();
+        // It takes over from HTTP between two messages: the last one's
+        // reply comes first, and new ones wait for the websocket.
+        switching = true;
+        chain.then(join);
       };
       w.onmessage = (ev) => {
-        const msg = JSON.parse(ev.data);
-        if (upgrade && conn !== wsSend) {
-          // The socket took the session over from SSE.
+        if (done) return;
+        if (!up) {
+          up = true;
+          attempts = 0;
+          clearTimeout(timer);
+          if (connecting === me) connecting = null;
           if (es) es.close();
           es = null;
           transport = "websocket";
           joined = false;
+          switching = false;
+          ws = w;
+          conn = wsSend;
         }
-        ws = w;
-        conn = wsSend;
-        receive(msg);
+        receive(JSON.parse(ev.data));
       };
-      w.onclose = () => {
-        clearTimeout(timer);
-        if (stopped) return;
-        if (upgrade && conn !== wsSend) return setTimeout(() => socket(true), Math.min(60000, 5000 * 3 ** retry++));
-        lost();
-        if (!open && ++failures >= 2) {
-          useHTTP("sse");
-          return setTimeout(() => socket(true), 5000);
-        }
-        setTimeout(() => socket(false), Math.min(10000, 250 * 2 ** retry++));
-      };
+      w.onclose = () => end(false);
     };
     const wsSend = (msg) => ws.send(JSON.stringify(msg));
 
@@ -512,8 +587,10 @@
       if (i >= 0) roots.splice(i, 1);
     };
 
-    if (transport === "websocket" && "WebSocket" in window) socket(false);
-    else useHTTP(transport === "http" ? "http" : "sse");
+    if (transport === "websocket" && "WebSocket" in window) {
+      socket();
+      standIn(queue.length ? 150 : 1000);
+    } else useHTTP(transport === "http" ? "http" : "sse");
 
     // bind:value / bind:checked: write the field back as the user types.
     for (const domType of ["input", "change"]) {
