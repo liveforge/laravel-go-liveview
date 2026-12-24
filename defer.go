@@ -83,6 +83,7 @@ func (s *Session) dropLoaded() {
 		delete(s.deferred, key)
 	}
 	clear(s.fromRequest)
+	clear(s.aheadDone) // drawn from the page's data
 }
 
 // markLoaded records that key's value came from the request; deferMu is held.
@@ -275,6 +276,13 @@ func (s *templateSet) lvDefer(root, dot any, name string) (any, error) {
 	if err != nil {
 		// Outside a render: no cache.
 		return callDeferred(context.Background(), recv, name)
+	}
+	if f.r.ahead != nil {
+		// What the page loaded already, never a load of its own.
+		if val, ok := f.r.ahead.deferGet(f.key + "\x00" + name); ok && f.owns(dot) {
+			return val, nil
+		}
+		return nil, errAhead
 	}
 	ctx := withSession(f.r.ctx, f.r.s)
 	if f.r.s == nil || !f.owns(dot) {

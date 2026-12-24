@@ -939,6 +939,9 @@ func (r refProp) stateValue() any { return r.v }
 // lvRef reads a ref of the page's script from the session's mirror.
 func lvRef(root any, name string) (any, error) {
 	f, err := frameOf(root)
+	if err == nil && f.r.ahead != nil {
+		return f.r.ahead.initialRef(name), nil
+	}
 	if err != nil || f.r.s == nil {
 		return nil, err
 	}
@@ -955,6 +958,7 @@ func lvRefs(root any, tag string) (string, error) {
 	s := f.r.s
 	s.refsMu.Lock()
 	defer s.refsMu.Unlock()
+	s.refsTag = tag
 	if s.refsPage != s.page || s.refs == nil {
 		s.refs, s.refsPage = map[string]any{}, s.page
 		if init, ok := pageInits.Load(tag); ok {
@@ -989,6 +993,16 @@ func lvFields(root any, names ...string) (string, error) {
 	}
 	b, err := json.Marshal(out)
 	return string(b), err
+}
+
+// initialRef is the value a ref of the page's script starts with.
+func (s *Session) initialRef(name string) any {
+	s.refsMu.Lock()
+	defer s.refsMu.Unlock()
+	if init, ok := pageInits.Load(s.refsTag); ok {
+		return init.(map[string]any)[name]
+	}
+	return nil
 }
 
 func (s *Session) refValue(name string) any {
@@ -1125,7 +1139,7 @@ func hasPageScript(src string) bool {
 }
 
 var (
-	reSetupTag   = regexp.MustCompile(`(?i)<script\b[^>]*\bsetup\b[^>]*>`)
+	reSetupTag = regexp.MustCompile(`(?i)<script\b[^>]*\bsetup\b[^>]*>`)
 	// reImportLine is an import statement, over several lines too:
 	// import {\n Button,\n Card\n} from "…".
 	reImportLine = regexp.MustCompile(`(?m)^[ \t]*import\b[^;"']*?["'][^"']*["'][ \t]*;?`)

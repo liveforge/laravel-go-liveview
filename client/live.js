@@ -102,6 +102,7 @@
     const eager = () => !joined && !joinedOnce && conn === post;
     const send = (msg) => {
       msg.ref = ++ref;
+      if (msg.c === "ahead") return msg.ref; // of a component the server hasn't drawn
       if ((joined || eager()) && conn && !switching) conn(msg);
       else queue.push(msg);
       // Something to say and no websocket to say it on: HTTP takes it.
@@ -126,6 +127,8 @@
     root.lvJoined = () => joined;
     root.lvIslands = new Map();
     root.lvSetups = new Map();
+    root.lvAhead = new Map(); // place -> how a closed component looks open
+    root.lvLater = []; // what the user did in one the server hasn't drawn yet
     root.lvPatches = new Map(); // ref -> how the address changes once its reply is applied
     root.lvWaiters = new Map(); // ref -> the resolve of a live.call
     root.lvSubmits = new Map(); // ref -> form, its lifetime and whether to focus
@@ -309,6 +312,7 @@
         send({ t: "resync" });
         return;
       }
+      if (msg.ahead) takeAhead(root, msg.ahead);
       root.lvObs.takeRecords(); // the scripts' own changes: not a patch
       // What changed around the page, in a live layout.
       let around = [];
@@ -388,6 +392,7 @@
       if (msg.t === "render" && root.lvPage && root.lvPage.ready && joinedOnce) root.lvPage.resync();
       if (msg.t === "render") joinedOnce = true;
       watchViewports(root);
+      if (root.lvLater.length && !one(root, "[data-lv-early]")) root.lvLater.splice(0).forEach((go) => go());
       if (msg.t === "render") {
         early.splice(0).forEach(receive);
         restoreInput();
@@ -787,6 +792,12 @@
         if (js) JSON.parse(js).forEach((cmd) => run(root, cmd));
         const name = el.getAttribute("lv-" + type);
         if (!name) return;
+        if (!name.startsWith("$") && el.closest("[data-lv-early]")) {
+          // The server hasn't drawn it yet: it gets this once it has.
+          if (type === "submit") root.lvLater.push(() => el.isConnected && el.requestSubmit(ev && ev.submitter && ev.submitter.isConnected ? ev.submitter : undefined));
+          else if (type === "click") root.lvLater.push(() => el.isConnected && el.click());
+          return;
+        }
         if (name.startsWith("$s:") || name.startsWith("$h:")) return scriptHandler(root, el, type, name, ev);
         if (type === "submit" && el.hasAttribute("data-lv-http")) return submitHTTP(el, name, ev);
         const pos = el.getAttribute("lv-" + type + "-args");
@@ -1683,7 +1694,7 @@
     for (const el of all(root, "[data-lv-island]")) {
       const name = el.getAttribute("data-lv-island");
       count[name] = (count[name] || 0) + 1;
-      if (root.lvIslands.has(el)) continue;
+      if (root.lvIslands.has(el) || inEarly(el)) continue;
       // The same island moved, or came with a navigation: keep it.
       if (adopt(root, el, gone) || adopt(root, el, parked)) continue;
       const entry = registry.get(name);
@@ -1730,7 +1741,7 @@
       call(inst, "destroy");
     }
     for (const el of all(root, "[data-lv-setup]")) {
-      if (root.lvSetups.has(el)) continue;
+      if (root.lvSetups.has(el) || inEarly(el)) continue;
       const tag = el.getAttribute("data-lv-setup");
       const load = loaders.get(tag);
       if (!load) continue;
@@ -2118,6 +2129,7 @@
         if (el.textContent !== s) el.textContent = s;
       });
     }
+    for (const el of all(root, "template[data-lv-ahead],[data-lv-early]")) add(() => showAhead(root, page, el));
     for (const el of all(root, "[data-lv-show]")) {
       add(() => {
         const on = !!run(el.getAttribute("data-lv-show"));
@@ -2145,6 +2157,74 @@
       });
     }
   }
+
+  // Components a ref shows (<Dialog :open="open">) open here first: the
+  // server sent how each looks open, and draws it once it hears of the
+  // ref, which takes the early one's place (ahead.go).
+  function takeAhead(root, ahead) {
+    for (const [place, html] of Object.entries(ahead)) {
+      root.lvAhead.set(place, html);
+      for (const m of html.matchAll(/ data-lv-setup="([^"]+)"/g)) {
+        const load = loaders.get(m[1]);
+        if (load && !modules.has(m[1])) modules.set(m[1], load().then((mod) => mod.default));
+      }
+    }
+  }
+  const refOf = (page, place) => page.scope[place.slice(0, place.lastIndexOf(":"))];
+  // inEarly reports whether el is inside an early component, not its root.
+  const inEarly = (el) => !!(el.parentElement && el.parentElement.closest("[data-lv-early]"));
+
+  function showAhead(root, page, el) {
+    const early = el.getAttribute("data-lv-early");
+    const place = early || el.getAttribute("data-lv-ahead");
+    const r = refOf(page, place);
+    const on = !!(r && r.__lvRef && r.value);
+    if (early) {
+      // Closed before the server drew it, and perhaps opened again.
+      if (el.tagName === "DIALOG" && el.isConnected && !on && el.open) el.close();
+      return;
+    }
+    const html = on && el.isConnected && root.lvAhead.get(place);
+    if (!html) return;
+    const next = frag(html).firstElementChild;
+    if (!next) return;
+    next.setAttribute("data-lv-early", place);
+    fillForms(page, next);
+    el.replaceWith(next);
+    // After the click's own code: it may set other refs yet.
+    queueMicrotask(() => {
+      if (!next.isConnected || page.gone) return;
+      fillForms(page, next);
+      mountSetups(root);
+      bindPage(root);
+    });
+  }
+
+  // fillForms gives an early form's inputs the values of the ref its props
+  // come from (<LevelForm v-bind="editing"/>), as the server will.
+  const plainName = (s) => s.replace(/\[\]$/, "").replace(/[-_]/g, "").toLowerCase();
+  function fillForms(page, early) {
+    for (const el of early.querySelectorAll("[data-lv-from]")) {
+      const r = page.scope[el.getAttribute("data-lv-from")];
+      const from = r && r.__lvRef && plain(r.value);
+      if (!from || typeof from !== "object") continue;
+      const values = new Map(Object.entries(from).map(([k, v]) => [plainName(k), v]));
+      for (const f of el.querySelectorAll("input[name],textarea[name],select[name]")) {
+        const name = plainName(f.name);
+        if (!values.has(name) || f.lvWas !== undefined && f.lvWas !== held(f) || f.type === "password" || f.type === "file") continue;
+        f.lvWas = undefined;
+        const v = values.get(name);
+        if (f.type === "checkbox" && typeof v === "boolean") f.checked = v;
+        else if (f.type === "checkbox") f.checked = [].concat(v).map(String).includes(f.value);
+        else if (f.type === "radio") f.checked = String(v) === f.value;
+        else if (f.multiple) for (const o of f.options) o.selected = [].concat(v).map(String).includes(o.value);
+        else f.value = v == null || v === 0 ? "" : String(v);
+      }
+    }
+    for (const f of early.querySelectorAll(controls)) if (f.lvWas === undefined) f.lvWas = held(f);
+  }
+  // held is what a control holds, to tell what the user changed.
+  const held = (f) => (f.type === "checkbox" || f.type === "radio" ? String(f.checked) : f.multiple ? [...f.selectedOptions].map((o) => o.value).join("\n") : f.value);
 
   // modelInput writes a v-model field's ref as it is typed in.
   function modelInput(root, ev) {
@@ -3145,6 +3225,10 @@
           cur = next;
         }
         match = around;
+      } else if (cur && cur.nodeType === 1 && want.nodeType === 1 && cur.hasAttribute("data-lv-early") && want.getAttribute("data-lv-ahead") === cur.getAttribute("data-lv-early") && staysEarly(root, cur)) {
+        // A reply sent before the server heard of the ref.
+        cur = cur.nextSibling;
+        continue;
       } else if (want.nodeType === 1 && idOf(want) && keyed.has(idOf(want))) match = keyed.get(idOf(want));
       else if (cur && cur !== around && same(cur, want)) match = cur;
       if (match) {
@@ -3166,6 +3250,12 @@
       cur = next;
     }
   }
+
+  const staysEarly = (root, el) => {
+    const page = root.lvPage;
+    const r = page && page.ready && refOf(page, el.getAttribute("data-lv-early"));
+    return !!(r && r.__lvRef && r.value);
+  };
 
   // unchangedRow reports whether a and b are the same markup, with nothing
   // in it that a morph does more for: a control's value, which the user may
@@ -3233,7 +3323,10 @@
     }
     const focused = from === document.activeElement;
     if ((from.tagName === "INPUT" || from.tagName === "TEXTAREA" || from.tagName === "SELECT") && !focused && !root.lvKeepValues && !from.form?.lvPosting) {
-      if (from.type === "checkbox" || from.type === "radio") from.checked = to.hasAttribute("checked");
+      const was = from.lvWas;
+      from.lvWas = undefined;
+      if (was !== undefined && was !== held(from)) ; // changed before the server drew it: kept, once
+      else if (from.type === "checkbox" || from.type === "radio") from.checked = to.hasAttribute("checked");
       else from.value = to.getAttribute("value") ?? to.value ?? "";
     }
     morphChildren(from, to, root);
