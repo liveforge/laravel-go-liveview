@@ -366,6 +366,11 @@ var laravelFuncs = []struct{ name, detail, doc string }{
 	{"min", "min .A .B", "The smallest value."},
 	{"max", "max .A .B", "The largest value."},
 	{"seq", "seq 5", "1 to n."},
+	{"render", "render \"orders\" .", "A {{define}}d block as HTML, to pass to a view or a component as a value."},
+	{"__", "__ \"Hello :name\" \"name\" .Name", "The text in the visitor's language, its :names filled in (Laravel v0.5 and later)."},
+	{"transChoice", "transChoice (len .Items) \"one item\" \":count items\"", "The singular or the plural for a count, in the visitor's language (Laravel v0.5 and later)."},
+	{"htmlLang", "htmlLang", "The locale for <html lang> (Laravel v0.5 and later)."},
+	{"pageLinks", "pageLinks .Posts", "A paginator's links; {{template \"pagination::links\" .Posts}} draws them."},
 	{"merge", "merge .Attrs (dict \"class\" \"btn\")", "Attributes over defaults: class and style append."},
 }
 

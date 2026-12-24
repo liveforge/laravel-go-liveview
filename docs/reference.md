@@ -1836,8 +1836,17 @@ laravel live:dev
   `{{feature "billing_v2"}}`, `{{.Name | upper}}`, `{{date "Jan 2" .At}}`,
   `{{forHumans .At}}` and the list helpers. They read the page's request
   on the first render and each message's own request on events, as do `{{head "Orders"}}`
-  and `{{dump .Order}}` (with `APP_DEBUG`). Live's own `json` and `list`
-  stay. Your `Funcs` win.
+  and `{{dump .Order}}` (with `APP_DEBUG`). They are whatever the installed
+  framework has, so one a later version adds works without an upgrade of
+  live. Live's own `json` and `list` stay. Your `Funcs` win.
+- `{{template "posts.card" .}}` includes a view of the app, or of the
+  framework, when live has no template of that name:
+  `{{template "pagination::links" .Posts}}` draws a paginator's links,
+  with the views you published. Such a view only draws: an event, a
+  component or a `live.` value belongs in a live template.
+- `{{render "orders" .}}` is a `{{define}}`d block as HTML, to pass as a
+  value. A page that extends a layout (`{{template "layout" .}}`) fills its
+  `{{block}}`s for itself: pages may define the same names.
 - `{{request}}` is the framework request, as Laravel's `request()`:
   `{{if request.RouteIs "orders.*"}}`, `{{if request.Is "admin/users*"}}`,
   `{{request.URL.Path}}`. `{{if can "orders.edit"}}` takes a permission

@@ -45,6 +45,9 @@ type templateSet struct {
 	hold map[string][][]int
 	// lazy are the components whose slots are drawn when read.
 	lazy map[string]bool
+	// needs are the templates that find the render through $.
+	needs     map[string]bool
+	ownRender bool // render is live's, not the app's
 }
 
 // componentFile is what the compiler knows of a component's template.
@@ -89,6 +92,10 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		t = t.Funcs(islandFuncs(fo.islandAssets))
 	}
 	pure, ctxNames := fo.names()
+	if fo.funcs["render"] == nil && !ctxNames["render"] {
+		ctxNames["render"], set.ownRender = true, true // see renderBlock
+		t = t.Funcs(template.FuncMap{"render": func(string, any) (template.HTML, error) { return "", nil }})
+	}
 	t = t.Funcs(fo.pure)
 	if fo.context != nil {
 		t = t.Funcs(fo.context(context.Background()))
@@ -411,7 +418,8 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
 
 	named, inside := opened{}, map[string][]string{} // the handlers each template names, and the components it uses
-	var pagesParsed []string                         // page files parsed as their page's template
+	var blocks []fileBlocks
+	var pagesParsed []string // page files parsed as their page's template
 	for _, f := range files {
 		// A page that imports components is live's; another's errors
 		// wait until it is used as a page.
@@ -570,10 +578,17 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			name = pageName(f.name)
 		}
 		if _, err := t.New(name).Parse(body); err != nil {
-			if err := fail(fmt.Errorf("live: %s: %s", f.name, spellTags(err.Error(), f.names))); err != nil {
+			if err := fail(fmt.Errorf("live: %s: %s", f.name, hintFunc(spellTags(err.Error(), f.names)))); err != nil {
 				return nil, nil, nil, nil, err
 			}
 			continue
+		}
+		main := pageName(f.name)
+		if f.tag != "" {
+			main = "x-" + f.tag
+		}
+		if fb, err := parseBlocks(main, body); err == nil {
+			blocks = append(blocks, fb)
 		}
 		if cf := files2[f.tag]; cf != nil && cf.document {
 			implicit, err := documentFields(cf.ct)
@@ -616,6 +631,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		}
 	}
 	named.through(inside, comps, fo.opened)
+	if err := isolateBlocks(t, blocks); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+	}
 	dnames := deferredNames(comps)
 	for n := range fo.deferNames {
 		dnames[n] = true
@@ -650,8 +668,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	if len(slotNames) > 0 {
 		rewriteReads(t, slotNames, "lvSlot", map[string]bool{})
 	}
+	if ctxNames[viewFunc] {
+		if err := borrowViews(t); err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
+		}
+	}
 	passContext(t, ctxNames)
-	passRender(t)
+	set.needs = passRender(t)
 	cx, err := prepare(t, tracking, pure, comps)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("live: %w", err)

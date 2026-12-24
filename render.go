@@ -108,6 +108,9 @@ func (s *templateSet) funcs() template.FuncMap {
 		// lvCtx calls a Config.ContextFuncs function with the render's
 		// context (see passContext).
 		"lvCtx": func(root any, name string, args ...any) (any, error) {
+			if name == "render" && s.ownRender {
+				return s.renderBlock(root, args)
+			}
 			fn, err := s.ctxFunc(root, name)
 			if err != nil {
 				return nil, err
