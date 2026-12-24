@@ -404,6 +404,7 @@ type Engine struct {
 	// templates parsed last have them: what the browser may call under
 	// StrictHandlers.
 	opened     atomic.Pointer[opened]
+	compiled   atomic.Pointer[map[string]string] // in Dev: see placed
 	named      atomic.Pointer[map[string]bool]
 	unnamedLog sync.Map // handler name -> logged, in Dev
 
@@ -533,7 +534,11 @@ func (e *Engine) parse() (*template.Template, error) {
 	var untracked []string
 	documents := map[string]documentSelection{}
 	open := opened{}
-	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{documents: documents, funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), stateNames: e.pageStateNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked, opened: open})
+	var compiled map[string]string
+	if e.cfg.Dev {
+		compiled = map[string]string{}
+	}
+	t, handlers, scripts, broken, err := loadTemplates(fsys, !e.cfg.NoTracking, e.cfg.Vite, funcOptions{documents: documents, funcs: e.cfg.Funcs, pure: e.cfg.PureFuncs, context: withFormFuncs(e.cfg.ContextFuncs), dev: e.cfg.Dev, pkgs: pkgs, deferNames: e.pageDeferNames(), stateNames: e.pageStateNames(), islandAssets: e.cfg.IslandAssets, styles: styles, untracked: &untracked, opened: open, compiled: compiled})
 	if err != nil {
 		return nil, err
 	}
@@ -552,6 +557,9 @@ func (e *Engine) parse() (*template.Template, error) {
 	}
 	e.named.Store(namedHandlers(handlers))
 	e.opened.Store(&open)
+	if compiled != nil {
+		e.compiled.Store(&compiled)
+	}
 	e.forms.Store(formsOf(handlers))
 	if e.cfg.Vite {
 		// The Vite plugin builds the components'; the pages' are served
@@ -1185,6 +1193,7 @@ func (e *Engine) sweep() {
 
 // pageError answers a page whose first render failed.
 func (e *Engine) pageError(w http.ResponseWriter, r *http.Request, err error) {
+	err = e.placed(err)
 	if e.cfg.PageError != nil {
 		e.cfg.PageError(w, r, err)
 		return

@@ -125,7 +125,7 @@ func TestViewsRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const why = `app.html: template: app.html:1: function "viteReactRefresh" not defined`
+	const why = `app.html:1: function "viteReactRefresh" not defined`
 	if _, err := e.render(&appPage{}); err == nil || !strings.Contains(err.Error(), why) {
 		t.Errorf("rendering another package's view: %v", err)
 	}

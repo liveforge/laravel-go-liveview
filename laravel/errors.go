@@ -107,7 +107,7 @@ func framed(err error) error {
 	if stack := appStack(err); stack != nil {
 		return &liveError{err: err, stack: &web.PanicError{Stack: stack}}
 	}
-	if templateAt.MatchString(err.Error()) {
+	if templateAt.MatchString(err.Error()) || fileAt.MatchString(err.Error()) {
 		// The debug page shows the template's line (debugSource), not
 		// livelaravel's call to web.Fail.
 		return &liveError{err: err, stack: &web.PanicError{}}

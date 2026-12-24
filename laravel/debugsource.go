@@ -61,18 +61,26 @@ func (p *Package) debugSource(r *web.Request, res *web.Response, err error) *web
 
 // templateAt matches where a template failed: "template: NAME:LINE:COL:".
 // A live template's NAME is its file, as the app's Templates hold it.
-var templateAt = regexp.MustCompile(`template: ([^\s:"]+\.html):(\d+):(\d+):`)
+var templateAt = regexp.MustCompile(`template: ([^\s:"]+\.html):(\d+):`)
+
+// fileAt matches the file and line live's own checks name.
+var fileAt = regexp.MustCompile(`([^\s:"]+\.html):(\d+):`)
 
 // templatePanel is the source around the deepest template line err
 // names: the template that failed, past the ones that called it.
 func (p *Package) templatePanel(base string, err error) (panel, bool) {
-	all := templateAt.FindAllStringSubmatch(err.Error(), -1)
-	if len(all) == 0 {
+	var m []string
+	if all := templateAt.FindAllStringSubmatch(err.Error(), -1); len(all) > 0 {
+		m = all[len(all)-1]
+	} else if m = fileAt.FindStringSubmatch(err.Error()); m == nil {
 		return panel{}, false
 	}
-	m := all[len(all)-1]
 	line, _ := strconv.Atoi(m[2])
-	src, rerr := fs.ReadFile(p.cfg.Templates, m[1])
+	var src []byte
+	rerr := fs.ErrNotExist
+	if p.engine != nil {
+		src, rerr = p.engine.TemplateSource(m[1])
+	}
 	if rerr != nil {
 		src = readFile(filepath.Join(base, m[1]))
 	}
@@ -80,7 +88,7 @@ func (p *Package) templatePanel(base string, err error) (panel, bool) {
 	if lines == nil {
 		return panel{}, false
 	}
-	return panel{Title: "Template", Location: m[1] + ":" + m[2] + ":" + m[3], Language: "html", Lines: lines}, true
+	return panel{Title: "Template", Location: m[1] + ":" + m[2], Language: "html", Lines: lines}, true
 }
 
 // appFrame is the first frame of pcs in the app's own code, beneath
@@ -210,10 +218,13 @@ func errorType(err error) string {
 		name := fmt.Sprintf("%T", err)
 		next := errors.Unwrap(err)
 		switch name {
-		case "*fmt.wrapError", "*livelaravel.liveError", "*live.callerError":
+		case "*fmt.wrapError", "*livelaravel.liveError", "*live.callerError", "*live.placedError":
 			if next != nil {
 				err = next
 				continue
+			}
+			if name == "*live.placedError" {
+				return "*template.Error"
 			}
 		}
 		return name

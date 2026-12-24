@@ -30,7 +30,8 @@ type funcOptions struct {
 	styles map[string]string
 	// untracked collects the parts change tracking can't skip, and why.
 	untracked *[]string
-	opened    opened // the handlers each template names
+	opened    opened            // the handlers each template names
+	compiled  map[string]string // in Dev, each file's compiled text
 	// islandAssets is Config.IslandAssets.
 	islandAssets func(name string) []string
 }

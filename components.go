@@ -433,7 +433,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if err := checkPascalTags(f.name, maskRawText(maskActions(f.src)), islands, r); err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 		}
-		c := &compiler{file: f.name, comps: files2, pages: pages, islands: islands,
+		c := &compiler{marks: fo.dev, file: f.name, comps: files2, pages: pages, islands: islands,
 			route: ctxNames["route"] || fo.funcs["route"] != nil, csrf: ctxNames["csrfToken"] || fo.funcs["csrfToken"] != nil}
 		var root reflect.Type
 		if f.tag != "" && files2[f.tag] != nil {
@@ -546,14 +546,14 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			// Its body is a template of its own, which lvBody skips when
 			// the browser holds the component as it would render.
 			body = `{{define "x-` + f.tag + `"}}{{lvC $ "` + f.tag + `"}}{{lvBody $ "` + f.tag + `"}}{{lvE}}{{end}}` +
-				`{{define "x-` + f.tag + `:live"}}` + strings.TrimSpace(out) + `{{end}}`
+				`{{define "x-` + f.tag + `:live"}}` + trimBody(out) + `{{end}}`
 		case f.tag != "" && files2[f.tag].ct.base != nil:
 			// Rendered first, then as the Children of the component it
 			// embeds.
 			body = `{{define "x-` + f.tag + `"}}{{template "x-` + files2[f.tag].ct.base.tag + `" (lvBase $ "` + f.tag + `")}}{{end}}` +
-				`{{define "x-` + f.tag + `:own"}}` + strings.TrimSpace(out) + `{{end}}`
+				`{{define "x-` + f.tag + `:own"}}` + trimBody(out) + `{{end}}`
 		case f.tag != "":
-			body = `{{define "x-` + f.tag + `"}}` + strings.TrimSpace(out) + `{{end}}`
+			body = `{{define "x-` + f.tag + `"}}` + trimBody(out) + `{{end}}`
 		case hasDefine(f.src):
 			body = out
 		default:
@@ -578,7 +578,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			name = pageName(f.name)
 		}
 		if _, err := t.New(name).Parse(body); err != nil {
-			if err := fail(fmt.Errorf("live: %s: %s", f.name, hintFunc(spellTags(err.Error(), f.names)))); err != nil {
+			if err := fail(fmt.Errorf("live: %s", parseProblem(f.name, body, hintFunc(spellTags(err.Error(), f.names))))); err != nil {
 				return nil, nil, nil, nil, err
 			}
 			continue
@@ -587,7 +587,10 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		if f.tag != "" {
 			main = "x-" + f.tag
 		}
-		if fb, err := parseBlocks(main, body); err == nil {
+		if fo.compiled != nil {
+			fo.compiled[name], fo.compiled[f.name] = body, body
+		}
+		if fb, err := parseBlocks(main, f.name, body); err == nil {
 			blocks = append(blocks, fb)
 		}
 		if cf := files2[f.tag]; cf != nil && cf.document {
@@ -859,6 +862,10 @@ func injectRoot(file, src string, sole bool, setup string, props string) (string
 	} else {
 		open += ">"
 	}
+	// The lines after it keep their numbers.
+	if n := strings.Count(src[at:tag.end], "\n") - strings.Count(open, "\n"); n > 0 {
+		open += "{{/*" + strings.Repeat("\n", n) + "*/}}"
+	}
 	return src[:at] + open + src[tag.end:], templateRoot{tag: strings.ToLower(tag.name)}, nil
 }
 
@@ -917,6 +924,7 @@ var voidElements = map[string]bool{"area": true, "base": true, "br": true, "col"
 
 // compiler rewrites one file's component tags into template calls.
 type compiler struct {
+	marks    bool // say in the output which line it comes from
 	file     string
 	comps    map[string]*componentFile
 	pages    []string // page templates, for the hint on an unknown tag
@@ -983,7 +991,22 @@ func (c *compiler) compile(src string) (string, error) { return c.compileAt(src,
 
 func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 	var out strings.Builder
-	for i := 0; i < len(src); {
+	at, from := 0, 0 // the file's line at the last mark, and where that is in out
+	mark := func(i int) {
+		if !c.marks {
+			return
+		}
+		if n := line(file, offset+i); at == 0 || n != at+strings.Count(out.String()[from:], "\n") {
+			out.WriteString(markLine(n))
+			at, from = n, out.Len()
+		}
+	}
+	mark(0)
+	for i, seen := 0, 0; i < len(src); {
+		if i > seen+1 {
+			mark(i) // past a tag or an action, which may have changed its lines
+		}
+		seen = i
 		switch {
 		case strings.HasPrefix(src[i:], "{{"):
 			k := actionClose(src[i:])
@@ -1328,6 +1351,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		chain = nil
 	}
 	for i := 0; i < len(children); {
+		// A slot's tag leaves a hole of its size, so what comes after it
+		// keeps its place in the file.
+		def.WriteString(holeFor(children[def.Len():i]))
 		j, err := nextSlotTag(children, i)
 		if err != nil {
 			return "", fmt.Errorf("%s:%d: %v", c.file, line(file, childOffset+i+j), err)
@@ -1471,7 +1497,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			flush()
 		}
 	}
-	if body := def.String(); strings.TrimSpace(body) != "" {
+	if body := def.String(); strings.TrimSpace(hole.ReplaceAllString(body, "")) != "" {
 		if _, ok := ct.slots[""]; !ok {
 			return "", fmt.Errorf("%s:%d: <%s> has children, but %s has no Children live.Node field to put them in", c.file, ln, tag.name, ct.typ.Name())
 		}
