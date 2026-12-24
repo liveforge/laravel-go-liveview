@@ -23,6 +23,12 @@ import (
 //go:embed client/live.js
 var clientJS []byte
 
+// clientMin is live.js minified, for pages outside development.
+//
+//go:generate go run ./internal/minify
+//go:embed client/live.min.js
+var clientMin []byte
+
 //go:embed client/vue.js
 var vueJS []byte
 
@@ -42,6 +48,7 @@ type clientMsg struct {
 	Args map[string]any `json:"args,omitempty"`
 	URL  string         `json:"url,omitempty"` // a patch's new address
 	K    string         `json:"k,omitempty"`   // the loaded page's own key: see reclaim
+	J    bool           `json:"j,omitempty"`   // sent without waiting for the join's reply: it joins, if the join hasn't come
 }
 
 // serverMsg is what the server answers.
@@ -67,7 +74,11 @@ type clientScript struct {
 
 func (e *Engine) client() *clientScript {
 	e.clientOnce.Do(func() {
-		src := strings.Replace(string(clientJS), "__LIVE_PREFIX__", template.JSEscapeString(e.cfg.Prefix), 1)
+		js := clientMin
+		if e.cfg.Dev {
+			js = clientJS // as written, for the browser's debugger
+		}
+		src := strings.Replace(string(js), "__LIVE_PREFIX__", template.JSEscapeString(e.cfg.Prefix), 1)
 		src = strings.Replace(src, "__LIVE_MAX_UPLOAD__", strconv.FormatInt(e.cfg.MaxUpload, 10), 1)
 		sum := sha256.Sum256([]byte(src))
 		var b bytes.Buffer

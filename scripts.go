@@ -636,6 +636,36 @@ func bundleScripts(prefix string, fsys fs.FS, scripts []*componentScript) (*scri
 	return b, nil
 }
 
+// maxPreloads bounds the modules a page asks for with it.
+const maxPreloads = 6
+
+// preloads are the links that fetch the scripts content uses along with
+// the page, instead of once live.js runs and finds them.
+func (b *scriptBundle) preloads(prefix, nonce, content string) template.HTML {
+	if b == nil || len(b.modules) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	seen := map[string]bool{}
+	for _, attr := range []string{`data-lv-page="`, `data-lv-setup="`} {
+		for rest := content; len(seen) < maxPreloads; {
+			i := strings.Index(rest, attr)
+			if i < 0 {
+				break
+			}
+			rest = rest[i+len(attr):]
+			tag, _, _ := strings.Cut(rest, `"`)
+			h, ok := b.hashes[tag]
+			if !ok || seen[tag] {
+				continue
+			}
+			seen[tag] = true
+			out.WriteString(`<link rel="modulepreload" href="` + template.HTMLEscapeString(prefix+"/c/"+tag+".js?v="+h) + `"` + nonce + `>`)
+		}
+	}
+	return template.HTML(out.String())
+}
+
 // rewriteImports points a module's relative imports at prefix/f/, and
 // adds each imported file (and the files it imports) to b.files.
 func (b *scriptBundle) rewriteImports(prefix string, fsys fs.FS, from, src string) (string, error) {

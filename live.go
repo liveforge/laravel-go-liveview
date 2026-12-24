@@ -942,8 +942,10 @@ func (e *Engine) document(ctx context.Context, s *Session, selection documentSel
 	data := LayoutData{
 		Title:   title,
 		Content: template.HTML(content),
-		Script: e.bundle().scriptTag(e.cfg.Prefix, nonce) +
-			template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"`+nonce+`></script>`),
+		// live.js is asked for first: it is what the page waits for, and
+		// the first request has the page's own connection.
+		Script: template.HTML(`<script defer src="`+template.HTMLEscapeString(e.cfg.Prefix)+`/live.js?v=`+e.client().hash+`"`+nonce+`></script>`) +
+			e.bundle().scriptTag(e.cfg.Prefix, nonce) + e.bundle().preloads(e.cfg.Prefix, nonce, content),
 	}
 	// A fallback or a wrapper in the first paint is styled before live.js
 	// runs, which styles the later ones.

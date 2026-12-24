@@ -96,9 +96,13 @@
     let joinedOnce = false; // a join's reply came before: the next is a rejoin
     root.lvV = 0; // the version of the trees this page holds
 
+    // eager says the first join is under way over HTTP: a message needn't
+    // wait for its reply. It says so (j), and the server joins first if
+    // the message is the one to arrive.
+    const eager = () => !joined && !joinedOnce && conn === post;
     const send = (msg) => {
       msg.ref = ++ref;
-      if (joined && conn && !switching) conn(msg);
+      if ((joined || eager()) && conn && !switching) conn(msg);
       else queue.push(msg);
       // Something to say and no websocket to say it on: HTTP takes it.
       if (!conn && transport === "websocket" && standIn) standIn(150);
@@ -273,7 +277,7 @@
       // The join's reply is every tree, as the server now has it.
       if (!joined && !pendingPosts.has(msg.ref)) {
         if (msg.t !== "render") {
-          if (msg.t === "ok" && !msg.ref) early.push(msg);
+          if (msg.t === "ok" && (!msg.ref || eager())) early.push(msg);
           return;
         }
         joined = true;
@@ -411,33 +415,37 @@
     // and a failed one is sent again with its ref, which the server
     // answers from its last reply instead of running it twice.
     let chain = Promise.resolve();
+    let joining = chain; // the join, which the first messages don't wait for
     const post = (msg) => {
-      chain = chain.then(async () => {
-        for (let attempt = 0; !stopped; attempt++) {
-          try {
-            const res = await fetch(PREFIX + "/s/" + encodeURIComponent(sid), {
-              method: "POST",
-              headers: csrfHeaders({ "Content-Type": "application/json" }),
-              body: JSON.stringify({ ...msg, k: key }),
-              credentials: "same-origin",
-            });
-            if (!res.ok) throw Object.assign(new Error("live: " + res.status), { status: res.status });
-            const msgs = await res.json();
-            if (joined) root.classList.add("lv-connected");
-            offline(root, false);
-            if (conn === post) msgs.forEach(receive); // not once a socket took over
-            return;
-          } catch (e) {
-            root.classList.remove("lv-connected");
-            offline(root, true);
-            // An answer that stays wrong loads the page again. No answer is
-            // no network, or a server starting: a reload would only lose
-            // the page, so it waits for them.
-            if (e.status && attempt >= 5) return location.reload();
-            await back(Math.min(10000, 250 * 2 ** attempt));
-          }
+      if (msg.t === "join") return (joining = chain.then(() => exchange(msg)));
+      if (eager()) msg.j = true;
+      return (chain = (msg.j ? chain : Promise.all([joining, chain])).then(() => exchange(msg)));
+    };
+    const exchange = async (msg) => {
+      for (let attempt = 0; !stopped; attempt++) {
+        try {
+          const res = await fetch(PREFIX + "/s/" + encodeURIComponent(sid), {
+            method: "POST",
+            headers: csrfHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ ...msg, k: key }),
+            credentials: "same-origin",
+          });
+          if (!res.ok) throw Object.assign(new Error("live: " + res.status), { status: res.status });
+          const msgs = await res.json();
+          if (joined) root.classList.add("lv-connected");
+          offline(root, false);
+          if (conn === post) msgs.forEach(receive); // not once a socket took over
+          return;
+        } catch (e) {
+          root.classList.remove("lv-connected");
+          offline(root, true);
+          // An answer that stays wrong loads the page again. No answer is
+          // no network, or a server starting: a reload would only lose
+          // the page, so it waits for them.
+          if (e.status && attempt >= 5) return location.reload();
+          await back(Math.min(10000, 250 * 2 ** attempt));
         }
-      });
+      }
     };
 
     // back waits ms, or until the browser is online again.
@@ -486,7 +494,8 @@
       transport = kind;
       conn = post;
       post({ t: "join", s: sid, ref: 0 });
-      if (kind === "sse") chain.then(() => { if (!stopped && conn === post && !es) events(); });
+      if (eager()) queue.splice(0).forEach(post);
+      if (kind === "sse") joining.then(() => { if (!stopped && conn === post && !es) events(); });
     };
 
     // standIn has HTTP and server-sent events carry the page if no
@@ -551,7 +560,7 @@
         // It takes over from HTTP between two messages: the last one's
         // reply comes first, and new ones wait for the websocket.
         switching = true;
-        chain.then(join);
+        Promise.all([joining, chain]).then(join);
       };
       w.onmessage = (ev) => {
         if (done) return;
@@ -1338,14 +1347,8 @@
     // found by their id: the rest of the instance isn't parsed again.
     const inPlace = (id) => {
       const old = prev.get(id);
-      const pairs = old && changedItems(old, st.trees[id]);
-      if (!pairs || !pairs.length || pairs.length > 64) return false;
       const steps = [];
-      for (const [o, n] of pairs) {
-        const step = itemStep(root, st, o, n);
-        if (!step) return false;
-        steps.push(step);
-      }
+      if (!old || !itemSteps(root, st, old, st.trees[id], steps) || !steps.length) return false;
       for (const [el, next] of steps) morph(el, next, root);
       return true;
     };
@@ -1374,31 +1377,33 @@
     return true;
   }
 
-  // changedItems pairs the loop items a diff changed, old with new, when
-  // nothing else changed; null when something did. change() keeps the
-  // frames it didn't touch, so identity tells.
-  function changedItems(o, n) {
-    if (o === n) return [];
-    if (!o || !n || !o.d || !n.d || o.t !== n.t || o.d.length !== n.d.length) return null;
-    const out = [];
+  // itemSteps finds the elements of the loop items a diff changed, when
+  // nothing else changed; false when something did, or when there are too
+  // many for it to pay. change() keeps the frames it didn't touch, so
+  // identity tells. A change in a loop or a condition within an item is
+  // the inner item's when that is an element with an id, else the outer's.
+  const maxSteps = 250;
+  function itemSteps(root, st, o, n, out) {
+    if (o === n) return true;
+    if (!o || !n || !o.d || !n.d || o.t !== n.t || o.d.length !== n.d.length) return false;
     for (let i = 0; i < n.d.length; i++) {
       const a = o.d[i], b = n.d[i];
       if (a === b) continue;
       if (a && b && a.c && b.c) {
-        if (a.c.length !== b.c.length) return null;
+        if (a.c.length !== b.c.length) return false;
         for (let j = 0; j < b.c.length; j++) {
           if (a.c[j] === b.c[j]) continue;
-          const sub = changedItems(a.c[j], b.c[j]);
-          if (sub) out.push(...sub);
-          else out.push([a.c[j], b.c[j]]);
+          const at = out.length;
+          if (itemSteps(root, st, a.c[j], b.c[j], out)) continue;
+          if (at >= maxSteps) return false;
+          out.length = at;
+          const step = itemStep(root, st, a.c[j], b.c[j]);
+          if (!step) return false;
+          out.push(step);
         }
-      } else if (a && b && a.d && b.d) {
-        const sub = changedItems(a, b);
-        if (!sub) return null;
-        out.push(...sub);
-      } else return null;
+      } else if (!(a && b && a.d && b.d && itemSteps(root, st, a, b, out))) return false;
     }
-    return out;
+    return true;
   }
 
   // itemStep is the element an item drew and the one it draws now, when
@@ -3124,7 +3129,11 @@
     // The child around the live root a layout keeps, which is only ever
     // that: what comes and goes before it (a dialog) is not in its place.
     const around = root.lvKeep && from !== root.lvKeep && from.contains(root.lvKeep) ? [...from.children].find((c) => c.contains(root.lvKeep)) : null;
-    for (const want of Array.from(to.childNodes)) {
+    const wants = Array.from(to.childNodes);
+    // In a long list most rows are as they were: telling so at once saves
+    // walking each. Not everywhere, as each level would compare again.
+    const long = wants.length > 16;
+    for (const want of wants) {
       live();
       let match = null;
       if (around && want.nodeType === 1 && (want.matches("[data-lv-root]") || want.querySelector("[data-lv-root]")) && same(around, want)) {
@@ -3140,7 +3149,7 @@
       else if (cur && cur !== around && same(cur, want)) match = cur;
       if (match) {
         if (match !== cur) from.insertBefore(match, cur);
-        morph(match, want, root);
+        if (!(long && unchangedRow(match, want))) morph(match, want, root);
         cur = match.nextSibling;
       } else {
         from.insertBefore(want, cur);
@@ -3157,6 +3166,12 @@
       cur = next;
     }
   }
+
+  // unchangedRow reports whether a and b are the same markup, with nothing
+  // in it that a morph does more for: a control's value, which the user may
+  // have changed, children teleported elsewhere, or a transition playing.
+  const controls = "input,textarea,select,lv-teleport";
+  const unchangedRow = (a, b) => a.nodeType === 1 && !a.lvTx && a.isEqualNode(b) && !a.matches(controls) && !a.querySelector(controls);
 
   // idOf is an element's id. A form's own property isn't: a field named
   // "id" (a record's hidden one) stands in its place, as it does for

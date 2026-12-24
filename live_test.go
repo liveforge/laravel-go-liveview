@@ -347,8 +347,8 @@ func TestClientScriptCaching(t *testing.T) {
 	req.Header.Set("Accept-Encoding", "gzip, br")
 	rec = httptest.NewRecorder()
 	e.Runtime().ServeHTTP(rec, req)
-	if rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Body.Len() > len(clientJS)/2 {
-		t.Fatalf("%v, %d bytes of %d", rec.Header(), rec.Body.Len(), len(clientJS))
+	if rec.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") || rec.Body.Len() > len(clientMin)/2 {
+		t.Fatalf("%v, %d bytes of %d", rec.Header(), rec.Body.Len(), len(clientMin))
 	}
 	rec = httptest.NewRecorder()
 	e.Runtime().ServeHTTP(rec, httptest.NewRequest("GET", "/_live/live.js", nil))
