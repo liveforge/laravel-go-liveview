@@ -84,6 +84,11 @@ npm version to install or bump:
 command (CI, a Dockerfile) runs `laravel live:sync` first, which writes
 the copy.
 
+> **The version numbers started again at v0.1.1.** It comes after
+> v0.30.2, which retracts every version before it, so `@latest` and
+> `laravel live:upgrade` bring an app from any older one to the new line.
+> The `v0.22.0` and other old numbers below are of the first line.
+
 > **One module from v0.22.0.** Earlier versions split liveview into three
 > Go modules (the library, `.../laravel` and `.../liveotel`) and the kit
 > into its own repository, `github.com/liveforge/liveui`, with its own npm
@@ -436,7 +441,7 @@ templates for you, with Vite (`npm run dev`) beside it. `laravel live:build` bui
 registration files. `laravel live:upgrade` upgrades everything at once
 (the Go module, the npm package's copy, component kits, the `live`
 command): add a
-version, like `laravel live:upgrade v0.19.0`, or leave it out for the
+version, like `laravel live:upgrade v0.1.1`, or leave it out for the
 latest. It then runs
 `live:init`, so setup a new version needs is added.
 

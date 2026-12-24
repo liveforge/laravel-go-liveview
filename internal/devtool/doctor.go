@@ -43,11 +43,11 @@ func doctor(root string, w io.Writer) error {
 	case v.lib == "":
 		bad("go.mod doesn't require %s → live install", modPath)
 		return finish()
-	case semverLess(v.lib, oneModule) && v.laravel == "":
+	case libLess(v.lib, oneModule) && v.laravel == "":
 		bad("go.mod requires %s %s but not %s/laravel → laravel live:upgrade %s", modPath, v.lib, modPath, v.lib)
-	case semverLess(v.lib, oneModule) && v.laravel != v.lib:
+	case libLess(v.lib, oneModule) && v.laravel != v.lib:
 		bad("go.mod requires %s %s but %s/laravel %s → laravel live:upgrade %s", modPath, v.lib, modPath, v.laravel, v.lib)
-	case semverLess(v.lib, oneModule):
+	case libLess(v.lib, oneModule):
 		ok("go.mod: %s and %s/laravel %s", modPath, modPath, want)
 	case needsFold(root):
 		var still []string

@@ -19,6 +19,26 @@ import (
 // liveui's components are its ui package. oneModule is that version.
 const oneModule = "v0.22.0"
 
+// The library's numbers started again at v0.1.1 after v0.30.2, which
+// retracts those before. lastOld is the last of them; the new ones are
+// v0.1.1 and up, below v0.2.0, until v1.0.0.
+const lastOld = "v0.30.2"
+
+func renumbered(v string) bool { return !semverLess(v, "v0.1.1-0") && semverLess(v, "v0.2.0-0") }
+
+// libLess orders the library's versions by when they came: a renumbered
+// one comes after the old ones, whatever its number.
+func libLess(a, b string) bool {
+	old := func(v string) bool { return !renumbered(v) && !semverLess(lastOld, v) }
+	switch {
+	case renumbered(a) && old(b):
+		return false
+	case old(a) && renumbered(b):
+		return true
+	}
+	return semverLess(a, b)
+}
+
 // oldKitModule is liveui's module, folded into the library as ui.
 const oldKitModule = "github.com/liveforge/liveui"
 
@@ -29,7 +49,7 @@ var foldedModules = []string{modPath + "/laravel", modPath + "/liveotel", oldKit
 // foldsInto reports whether moving to version brings the app onto the one
 // module: latest, or v0.22.0 and later.
 func foldsInto(version string) bool {
-	return version == "latest" || !semverLess(version, oneModule)
+	return version == "latest" || !libLess(version, oneModule)
 }
 
 // needsFold reports whether the app still uses a module the library

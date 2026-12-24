@@ -287,7 +287,7 @@ func kitRelease(root string, env []string, kit, version string) (string, error) 
 			b, _ := os.ReadFile(m.GoMod)
 			need = requireIn(string(b), modPath)
 		}
-		if need == "" || !semverLess(version, need) {
+		if need == "" || !libLess(version, need) {
 			return v, nil
 		}
 	}
