@@ -1544,7 +1544,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	seen := map[string]bool{}
 	var args []string
 	hasKey := false
-	showExpr := ""
+	showExpr, showRef := "", ""
 	if c.inSlot > 0 && hasEventAttr(tag) {
 		args = append(args, strconv.Quote("$extra:lv-scope"), "(liveScope $)")
 	}
@@ -1557,6 +1557,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			}
 			bound = true
 			args = append(args, strconv.Quote("$bind"), "("+a.value+")")
+			if m := refReadRe.FindStringSubmatch(strings.TrimSpace(a.value)); m != nil && ct.live {
+				args = append(args, strconv.Quote("$from"), strconv.Quote(m[1]))
+			}
 			continue
 		}
 		dynamic := strings.HasPrefix(key, ":")
@@ -1579,6 +1582,9 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 				// A page script's ref for a State prop: shared, so the
 				// component's set(prop, v) writes the ref.
 				expr = "(lvRefProp $ `" + m[1] + "`)"
+				if key == ct.show {
+					showRef = m[1]
+				}
 			}
 			if key == ct.show {
 				showExpr = expr
@@ -1648,7 +1654,12 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 	call := `{{template "x-` + name + `" (xnew $ . "` + name + `" ` + strconv.Quote(site) + ` ` + strings.Join(args, " ") + `)}}`
 	if showExpr != "" {
 		// Its show State: drawn, and mounted, only while true.
-		call = `{{if lvShown ` + showExpr + `}}` + call + `{{end}}`
+		closed := ""
+		if ct.ahead && showRef != "" {
+			// Shown by the browser's ref: open there first.
+			closed = `{{else}}{{lvAhead $ . ` + strconv.Quote(showRef) + ` "` + name + `" ` + strconv.Quote(site) + ` ` + strings.Join(args, " ") + `}}`
+		}
+		call = `{{if lvShown ` + showExpr + `}}` + call + closed + `{{end}}`
 	}
 	return preamble.String() + call, nil
 }

@@ -139,6 +139,7 @@ type componentType struct {
 	attrs    int                 // Attrs field index, or -1
 	defaults []func(v reflect.Value) error
 	show     string // the State prop tagged show: drawn only while true
+	ahead    bool   // and tagged ahead: a page script's ref shows it before the server does
 }
 
 type propField struct {
@@ -279,6 +280,7 @@ func describe(t reflect.Type) (*componentType, error) {
 				return nil, fmt.Errorf("live: %s: one State is tagged show; %s is the second", t.Name(), f.Name)
 			}
 			ct.show = name
+			ct.ahead = hasTagOption(opts, "ahead")
 		}
 		if ifDirectiveNames[name] {
 			return nil, fmt.Errorf("live: %s.%s: the prop %q would be written :%s, which is a directive (:if, :else-if, :else); rename it, or name it with a live tag", t.Name(), f.Name, name, name)

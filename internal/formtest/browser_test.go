@@ -2,6 +2,7 @@ package formtest
 
 import (
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -91,17 +92,44 @@ window.addEventListener("load", async () => {
 });
 </script>`
 
-func TestAPageOfFormsInTheBrowser(t *testing.T) {
-	chrome := ""
+func findChrome(t *testing.T) string {
+	t.Helper()
 	for _, p := range []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "google-chrome", "chromium", "chromium-browser"} {
 		if at, err := exec.LookPath(p); err == nil {
-			chrome = at
-			break
+			return at
 		}
 	}
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium")
+	t.Skip("no Chrome or Chromium")
+	return ""
+}
+
+// inChrome opens the app's page, which says how it went.
+func inChrome(t *testing.T, chrome string, h http.Handler, said <-chan string) {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	profile, err := os.MkdirTemp("", "live-form-")
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer os.RemoveAll(profile)
+	cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--user-data-dir="+profile, "--remote-debugging-port=0", srv.URL)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	select {
+	case m := <-said:
+		if m != "passed" {
+			t.Fatal(m)
+		}
+	case <-time.After(40 * time.Second):
+		t.Fatal("the page said nothing")
+	}
+}
+
+func TestAPageOfFormsInTheBrowser(t *testing.T) {
+	chrome := findChrome(t)
 	for _, transport := range []string{"websocket", "http"} {
 		t.Run(transport, func(t *testing.T) {
 			saved, locked = nil, false
@@ -122,26 +150,7 @@ func TestAPageOfFormsInTheBrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer app.Close()
-			srv := httptest.NewServer(app)
-			defer srv.Close()
-			profile, err := os.MkdirTemp("", "live-form-")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer os.RemoveAll(profile)
-			cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--user-data-dir="+profile, "--remote-debugging-port=0", srv.URL)
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer func() { cmd.Process.Kill(); cmd.Wait() }()
-			select {
-			case m := <-said:
-				if m != "passed" {
-					t.Fatal(m)
-				}
-			case <-time.After(40 * time.Second):
-				t.Fatal("the page said nothing")
-			}
+			inChrome(t, chrome, app, said)
 			if last := saved[len(saved)-1]; last.ID != 1 || last.Level != 9 || last.Name != "Level 01" {
 				t.Errorf("edited %+v", last)
 			}

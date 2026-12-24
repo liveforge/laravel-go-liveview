@@ -30,6 +30,7 @@ type renderPass struct {
 	around   string           // the live component whose slots are being drawn
 	occ      map[occKey]int   // per instance and tracked part, how often it ran
 	ctxFns   template.FuncMap // Config.ContextFuncs for ctx, made on first use
+	ahead    *Session         // an early drawing for this session's browser, with s nil: see ahead.go
 }
 
 // renders maps a template root ($) to its render and live scope.
@@ -51,6 +52,10 @@ type frame struct {
 	// hash is holdHash's, when hashed.
 	hash   uint64
 	hashed bool
+	// from is the ref a form's props come from, in an early drawing, and
+	// skip leaves its place empty.
+	from string
+	skip bool
 }
 
 func (r *renderPass) enter(owner any, path, cid string) {
@@ -182,8 +187,9 @@ func (s *templateSet) funcs() template.FuncMap {
 			}
 			return template.HTMLAttr(`lv-scope="` + f.cid + `"`), nil
 		},
-		"xnew":   s.xnew,
-		"lvSlot": s.lvSlot,
+		"xnew":    s.xnew,
+		"lvAhead": s.lvAhead,
+		"lvSlot":  s.lvSlot,
 		// slotArg is the value a Slot[T] renders its content with.
 		"slotArg": func(root any) (any, error) {
 			f, err := frameOf(root)
@@ -255,9 +261,15 @@ func (s *templateSet) funcs() template.FuncMap {
 			if f.held {
 				return "", nil
 			}
+			if f.skip {
+				return aheadHole, nil
+			}
 			var buf bytes.Buffer
 			if err := executeTo(s.t, &buf, "x-"+tag+":live", root); err != nil {
 				return "", err
+			}
+			if f.from != "" {
+				return template.HTML(fromRef(buf.String(), f.from)), nil
 			}
 			return template.HTML(buf.String()), nil
 		},
@@ -310,10 +322,19 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 	}
 
 	var key any
+	from := ""
 	for i := 0; i+1 < len(kv); i += 2 {
-		if kv[i] == "$key" {
+		switch kv[i] {
+		case "$key":
 			key = kv[i+1]
+		case "$from":
+			from, _ = kv[i+1].(string)
 		}
+	}
+	if r.ahead != nil && ct.live && aheadSkips(ct) {
+		v := reflect.New(ct.typ)
+		r.enterAs(v.Interface(), &frame{r: r, path: f.path, cid: aheadCID, owner: v.Interface(), skip: true})
+		return v.Interface(), nil
 	}
 
 	var v reflect.Value
@@ -353,6 +374,9 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				r.s.byCID[entry.cid] = id
 			} else {
 				entry.cid = "c0"
+				if r.ahead != nil {
+					entry.cid = aheadCID
+				}
 			}
 		}
 		v = entry.inst
@@ -407,7 +431,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		k := kv[i].(string)
 		val := kv[i+1]
 		switch {
-		case k == "$key":
+		case k == "$key", k == "$from":
 		case strings.HasPrefix(k, "$on:"):
 			if entry != nil {
 				on[strings.TrimPrefix(k, "$on:")] = val.(string)
@@ -561,6 +585,9 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		dkey = fmt.Sprintf("%s@%d?%s", at, r.count["s:"+at], propsKey(sv, ct, passed))
 	}
 	fr := &frame{r: r, path: path, cid: cid, owner: v.Interface(), key: dkey, slots: lazy}
+	if r.ahead != nil {
+		fr.from = from
+	}
 	if entry != nil && r.s != nil {
 		if fields, ok := s.hold[tag]; ok {
 			fr.hash, fr.hashed = holdHash(sv, comp, fields)

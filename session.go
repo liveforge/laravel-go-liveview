@@ -49,6 +49,14 @@ type Session struct {
 	refs     map[string]any
 	refsPage any
 	refsOut  map[string]any
+	refsTag  string // the page script's module, for its refs' initial values
+
+	// What the browser shows before the server does (ahead.go), by place:
+	// drawn since the page loaded, the hash the browser has, and those not
+	// sent yet.
+	aheadDone map[string]bool
+	aheadHash map[string]uint64
+	aheadOut  map[string]string
 
 	mu sync.Mutex
 	sh *shadow // what the browser holds
@@ -215,6 +223,9 @@ type Patch struct {
 	// Refs are the page script's refs the server set while handling the
 	// event (live.SetRef, a component's set), for the browser's refs.
 	Refs map[string]any `json:"refs,omitempty"`
+	// Ahead are closed components as they look open, by their place, for
+	// the browser to show at once (ahead.go).
+	Ahead map[string]string `json:"ahead,omitempty"`
 	// Layout is what changed around the page, in a live layout.
 	Layout *layoutChange `json:"layout,omitempty"`
 }
@@ -522,6 +533,7 @@ func (s *Session) upgrade() bool {
 func (s *Session) stamp(p Patch) Patch {
 	p.ActiveFailures = s.activeFailures()
 	p.Layout = s.takeLayout()
+	p.Ahead = s.takeAhead()
 	s.first = ""
 	s.failMu.Lock()
 	if s.caught != "" && p.Page == "" {
@@ -802,7 +814,7 @@ func (s *Session) renderLocked(ctx context.Context) Patch {
 		trees := s.sh.entries(insts, order)
 		s.streamsSent()
 		s.v++
-		return Patch{Trees: trees, V: s.v, Held: true}
+		return Patch{Trees: trees, V: s.v, Held: true, Ahead: s.takeAhead()}
 	}
 	clear(s.streams)
 	defer s.finishFields()
@@ -823,7 +835,7 @@ func (s *Session) renderLocked(ctx context.Context) Patch {
 	if err := s.drawLayout(ctx); err != nil {
 		return s.fail(ctx, err, nil)
 	}
-	return Patch{Trees: trees, V: s.v, ActiveFailures: s.activeFailures(), Layout: s.takeLayout()}
+	return Patch{Trees: trees, V: s.v, ActiveFailures: s.activeFailures(), Layout: s.takeLayout(), Ahead: s.takeAhead()}
 }
 
 var (

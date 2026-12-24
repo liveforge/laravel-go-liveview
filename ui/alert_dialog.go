@@ -21,7 +21,7 @@ import (
 //	</AlertDialog>
 type AlertDialog struct {
 	live.LiveComponent
-	Open     live.State[bool] `live:",show"`
+	Open     live.State[bool] `live:",show,ahead"`
 	Tone     AlertTone        `default:"neutral"`
 	Action   string           `default:"Continue"`
 	Cancel   string           `default:"Cancel"`

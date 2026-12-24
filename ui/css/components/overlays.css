@@ -86,6 +86,11 @@
     .lu-dialog-close svg {
         @apply size-4;
     }
+    /* A part the server is still drawing, in a dialog opened ahead of it. */
+    .lu-dialog [data-lv-ahead-hole] {
+        min-height: 6rem;
+    }
+
     .lu-dialog-body {
         @apply min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-1 pb-5;
     }

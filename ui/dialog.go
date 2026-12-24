@@ -23,7 +23,8 @@ import (
 // @close runs the caller's handler when the user closes it that way (not
 // when the caller sets :open false itself): to reset a form, or note that
 // they cancelled. Without @close a dialog bound to a ref closes in the
-// browser, without a round trip.
+// browser, without a round trip; it opens there too, before the server has
+// drawn it.
 //
 //	<Dialog :open="Editing" @close="Discard">
 //	  <slot:title>Edit product</slot:title>
@@ -32,7 +33,7 @@ import (
 //	</Dialog>
 type Dialog struct {
 	live.LiveComponent
-	Open        live.State[bool] `live:",show"`
+	Open        live.State[bool] `live:",show,ahead"`
 	CloseOnSave bool
 	Size        DialogSize `default:"md"`
 	Backdrop    Backdrop   `default:"static"`
