@@ -416,6 +416,10 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 			valid = err == nil && len(shown) == 0
 		case RecoverEvent:
 			err = s.recoverForm(ctx, target, args)
+		case loadEvent:
+			if en := s.entryOf(target); en != nil && en.component().load.failed != "" {
+				s.loadMount(ctx, s.byCID[en.cid], en, en.loadHook)
+			}
 		case ActionEvent:
 			shown, err = s.actionDone(ctx, target, args)
 			valid = err == nil && len(shown) == 0
@@ -442,6 +446,9 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 			}
 		}
 		return err
+	}
+	if entry != nil && entry.held(name) {
+		return s.fail(ctx, errLoading, s.js)
 	}
 	h := run
 	if mw := s.e.cfg.Middleware; len(mw) > 0 {

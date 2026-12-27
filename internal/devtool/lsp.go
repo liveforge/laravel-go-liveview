@@ -271,6 +271,7 @@ func (s *lsp) publish(uri, text string) {
 		ds = append(ds, s.diagnoseSetup(uri, text)...)
 		ds = append(ds, s.diagnoseRanges(uri, text)...)
 		comps := s.components()
+		ds = append(ds, s.diagnoseAsync(text)...)
 		ds = append(ds, diagnoseModels(uriPath(uri), text, comps, s.types)...)
 		errs, warns := s.diagnoseComponentEvents(text)
 		warns = append(warns, s.slotWarnings(text)...)
@@ -498,6 +499,7 @@ func (s *lsp) completion(p docPos) any {
 				"sortText": "2" + pr.Name,
 			})
 		}
+		items = append(items, s.asyncItem(c, set)...)
 		return append(append(items, s.modelItem(p.TextDocument.URI, text, t, set)...), directiveItems(set, true)...)
 	}
 	return append(items, s.plainModelItem(p.TextDocument.URI, text, off)...)
@@ -618,6 +620,13 @@ func (s *lsp) hover(p docPos) any {
 			}
 		}
 	}
+	if m, at, to := s.asyncAt(s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); m != nil {
+		text := s.docs[p.TextDocument.URI]
+		return map[string]any{
+			"contents": map[string]any{"kind": "markdown", "value": "```go\n" + m.Signature + "\n```\n\n" + asyncDoc},
+			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+		}
+	}
 	c, pr, at, to := s.at(p)
 	if c == nil {
 		return nil
@@ -689,6 +698,9 @@ func (s *lsp) definition(p docPos) any {
 		} else {
 			file, line, col = m.File, m.Line, m.Col
 		}
+		if file == "" {
+			return nil // the library's
+		}
 		pos := position{line - 1, col - 1}
 		return map[string]any{"uri": pathURI(file), "range": rng{pos, pos}}
 	}
@@ -705,6 +717,10 @@ func (s *lsp) definition(p docPos) any {
 			pos := position{attr.Line - 1, attr.Col - 1}
 			return map[string]any{"uri": pathURI(attr.File), "range": rng{pos, pos}}
 		}
+	}
+	if m, _, _ := s.asyncAt(s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); m != nil {
+		pos := position{m.Line - 1, m.Col - 1}
+		return map[string]any{"uri": pathURI(m.File), "range": rng{pos, pos}}
 	}
 	c, pr, _, _ := s.at(p)
 	if c == nil {

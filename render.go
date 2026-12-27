@@ -273,6 +273,9 @@ func (s *templateSet) funcs() template.FuncMap {
 			if f.from != "" {
 				return template.HTML(fromRef(buf.String(), f.from, s.comps[tag].shown)), nil
 			}
+			if f.r.s != nil {
+				return template.HTML(f.r.s.comps[f.path].loadedBody(buf.String())), nil
+			}
 			return template.HTML(buf.String()), nil
 		},
 		"lvE": func() template.HTML { return template.HTML(mInstEnd) },
@@ -324,16 +327,18 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 	}
 
 	var key any
-	from := ""
+	from, async := "", false
 	for i := 0; i+1 < len(kv); i += 2 {
 		switch kv[i] {
+		case "$async":
+			async, _ = template.IsTrue(unState(kv[i+1]))
 		case "$key":
 			key = kv[i+1]
 		case "$from":
 			from, _ = kv[i+1].(string)
 		}
 	}
-	if r.ahead != nil && ct.live && aheadSkips(ct) {
+	if r.ahead != nil && ct.live && aheadSkips(ct, async) {
 		v := reflect.New(ct.typ)
 		r.enterAs(v.Interface(), &frame{r: r, path: f.path, cid: aheadCID, owner: v.Interface(), skip: true})
 		return v.Interface(), nil
@@ -433,7 +438,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		k := kv[i].(string)
 		val := kv[i+1]
 		switch {
-		case k == "$key", k == "$from":
+		case k == "$key", k == "$from", k == "$async":
 		case strings.HasPrefix(k, "$on:"):
 			if entry != nil {
 				on[strings.TrimPrefix(k, "$on:")] = val.(string)
@@ -549,17 +554,26 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			if r.s != nil && r.s.req != nil {
 				fillURL(v, r.s.req.URL.Query())
 			}
-			if err := callHook(v, "Mount", withSession(r.ctx, r.s), nil); err != nil {
+			if async && r.s != nil {
+				comp.load.record++
+				r.s.loadMount(r.ctx, path, entry, "Mount")
+			} else if async && r.ahead != nil {
+				comp.load.on = true // drawn for the browser alone: its Mount is the server's
+			} else if err := callHook(v, "Mount", withSession(r.ctx, r.s), nil); err != nil {
 				return nil, err
 			}
 		case !reflect.DeepEqual(props, entry.props):
 			// New props: Update, or Mount again when there is no Update.
 			r.s.forgetInput(v.Interface())
+			entry.stopLoad()
 			hook := "Update"
 			if !v.MethodByName("Update").IsValid() {
 				hook = "Mount"
 			}
-			if err := callHook(v, hook, withSession(r.ctx, r.s), nil); err != nil {
+			if async && r.s != nil && v.MethodByName(hook).IsValid() {
+				comp.load.record++
+				r.s.loadMount(r.ctx, path, entry, hook)
+			} else if err := callHook(v, hook, withSession(r.ctx, r.s), nil); err != nil {
 				return nil, err
 			}
 		default:
@@ -608,6 +622,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 func holdHash(sv reflect.Value, comp *Component, fields [][]int) (uint64, bool) {
 	var h maphash.Hash
 	h.SetSeed(seed)
+	hashValue(&h, reflect.ValueOf(comp.load.changes), 0, nil)
 	for _, ix := range fields {
 		f, err := sv.FieldByIndexErr(ix)
 		if err != nil || !hashValue(&h, f, 0, nil) {
@@ -634,6 +649,10 @@ type liveEntry struct {
 	on     map[string]string // emitted event -> the parent's handler
 	parent string            // the parent's identity path; "" for the page
 	within string            // the path of the live component whose slot it is in
+
+	// An async Mount (asyncmount.go): its run, and the hook it runs.
+	load     Async[reflect.Value]
+	loadHook string
 }
 
 // propValues is what the parent passed: a live component's other

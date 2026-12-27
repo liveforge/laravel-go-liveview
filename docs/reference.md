@@ -2018,7 +2018,8 @@ func TestLevels(t *testing.T) {
   `AssertDontSee`, `AssertInvalid`, `AssertValid`, `AssertOK`,
   `AssertError`, `AssertStatus`, `AssertRedirect`, `AssertPushed` and
   `AssertSent(ChartPoints{…})` (a zero value matches any message of
-  its type). `Receive()` also applies a `live.Async`'s result.
+  its type). `Receive()` also applies the result of a `live.Async` or of
+  an `async` component's `Mount`.
   `HTML()` is the page itself; `ErrorPage()` loads the page a failure
   opens over it.
 - `Find(selector)` acts through the element's own wiring, so the test
@@ -2168,6 +2169,8 @@ In VS Code, run **Developer: Install Extension from Location…** and pick
 - the `:if`, `:else-if`, `:else` and `:for` directives on component and
   slot tags, and a `:for`'s variables in completion, hover and
   go-to-definition on its tag and inside it;
+- `async` on the tag of a component with a `Mount`, which go-to-definition
+  opens, an error where it can't be, and `Loading` in its template;
 - hover and go-to-definition, from the template (a `:prop` and an
   `@event` handler included) to the Go code;
 - in `<script setup>`: the keys of `props` with their types, handler names
@@ -2671,6 +2674,44 @@ func (p *Report) Refresh(ctx context.Context) error {
 - The field belongs to a page or a live component (a stateless
   component renders anew each time). A page on the HTTP transport opens
   the event stream for the result.
+
+### A Mount in the background
+
+The page waits for a component's `Mount`, so it is drawn with what `Mount`
+found. Where that is slow, `async` on the tag draws the component at once,
+from its props, and runs the same `Mount` in the background:
+
+```html
+<FacilityForm v-bind="editing" />        <!-- waits, the default -->
+<FacilityForm v-bind="editing" async />  <!-- shows at once -->
+```
+
+```html
+<p :if="Loading">Refreshing…</p>
+```
+
+- **What the user types stays.** The values `Mount` found fill only the
+  inputs the user hasn't changed.
+- **Events wait.** A click or a submit in the component, Save among them,
+  goes to the server once it has loaded.
+- **A failure shows in the component**, with a **Try again** button
+  (`.lv-load-error`, to style); until it loads, its events don't run. The
+  message is a `live.PublicError`'s, or the general one, as for a handler.
+- New props run `Update`, or `Mount` when there is none, in the background
+  too, and cancel the run before. So does closing the component. `Mount`
+  gets a `ctx` that is cancelled: pass it to the queries.
+- `Mount` runs on a copy, put in place in one step once it is done. As in
+  `live.Async`'s work, its `ctx` has the request's values but not the
+  session: `live.Send` and the like don't work in it.
+- `Loading` in the template is true while it runs. A field or a method of
+  that name on the component wins. The root has `data-lv-loading`
+  meanwhile, for CSS.
+- `:async="expr"` decides as it draws; a prop named `async` wins over it.
+- On a page's first paint, `Mount` runs once the browser joins. A test
+  waits for it with `Receive()`.
+- It needs a live component with a `Mount` or an `Update`, and without
+  `live.Async`, `live.Stream` or `live.Upload` fields. `Init` isn't run in
+  the background.
 
 ## Component rules
 

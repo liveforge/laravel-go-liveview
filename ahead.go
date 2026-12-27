@@ -109,7 +109,7 @@ func (s *templateSet) drawAhead(f *frame, root, dot any, ref, tag, site string, 
 // aheadSkips reports whether live component ct is left to the server in
 // an early drawing: one that isn't a form, or that has a hook or loads
 // something, which mustn't run before it is on the page.
-func aheadSkips(ct *componentType) bool {
+func aheadSkips(ct *componentType, async bool) bool {
 	if ct.ahead {
 		return false
 	}
@@ -118,6 +118,9 @@ func aheadSkips(ct *componentType) bool {
 	}
 	pt := reflect.PointerTo(ct.typ)
 	for _, hook := range []string{"Init", "Mount", "Update", "Connected"} {
+		if async && (hook == "Mount" || hook == "Update") {
+			continue // drawn without it by the server too, at first
+		}
 		if _, ok := pt.MethodByName(hook); ok {
 			return true
 		}
