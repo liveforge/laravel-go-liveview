@@ -460,6 +460,10 @@ func New(cfg Config) (*Engine, error) {
 		setBus(cfg.Bus)
 	}
 	e := &Engine{cfg: cfg, colocated: appColocated(colocatedPackages()), formKey: formKeyOf(cfg)}
+	// The registered types' names, which the first parse takes in: a page
+	// among them doesn't make it parse again (addDeferred, addStates).
+	comps := registered()
+	e.deferNames, e.stateNames = deferredNames(comps), stateNamesOf(comps)
 	t, err := e.parse()
 	if err != nil {
 		if !cfg.Dev {
