@@ -16,6 +16,7 @@ import (
 func vetTemplates(root string, out io.Writer) error {
 	comps := index(root)
 	types := typesIndex(root)
+	tags := &lsp{root: root}
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -42,6 +43,9 @@ func vetTemplates(root string, out io.Writer) error {
 		formHints(path, string(src), out)
 		for _, d := range blankInputs(path, string(src), comps, types) {
 			fmt.Fprintf(out, "%s:%d: live vet: %s\n", path, 1+strings.Count(string(src[:d.at]), "\n"), d.msg)
+		}
+		for _, d := range tags.diagnoseAsync(string(src)) {
+			return fmt.Errorf("%s:%d: %s", path, 1+strings.Count(string(src[:d.at]), "\n"), d.msg)
 		}
 		for _, d := range layoutDiagnostics(string(src), comps) {
 			return fmt.Errorf("%s:%d: %s", path, 1+strings.Count(string(src[:d.at]), "\n"), d.msg)

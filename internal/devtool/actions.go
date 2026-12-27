@@ -75,7 +75,7 @@ func (s *lsp) codeActions(p codeActionParams) []map[string]any {
 
 // plainAttr are attributes that fall through to a component's root
 // element; they don't want a field.
-var plainAttr = map[string]bool{"class": true, "id": true, "style": true, "key": true, "hidden": true, "role": true, "tabindex": true}
+var plainAttr = map[string]bool{"class": true, "id": true, "style": true, "key": true, "hidden": true, "role": true, "tabindex": true, "async": true}
 
 // callArgs is the "(…)" after a handler name, or "".
 func callArgs(text string, at int) string {

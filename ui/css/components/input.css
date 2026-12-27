@@ -39,6 +39,12 @@
     .lu-field-help {
         @apply text-[0.8125rem] text-muted-foreground;
     }
+    .lv-load-error {
+        @apply mb-4 flex items-center justify-between gap-3 text-sm text-destructive;
+    }
+    .lv-load-error button {
+        @apply shrink-0 underline underline-offset-4;
+    }
     .lu-field-error {
         @apply text-[0.8125rem] font-medium text-destructive;
     }

@@ -128,7 +128,8 @@
     root.lvIslands = new Map();
     root.lvSetups = new Map();
     root.lvAhead = new Map(); // place -> how a closed component looks open
-    root.lvLater = []; // what the user did in one the server hasn't drawn yet
+    root.lvLater = []; // what the user did in one the server hasn't drawn or loaded yet
+    root.lvFilled = new Set(); // the controls of those loading: see baseline
     root.lvPatches = new Map(); // ref -> how the address changes once its reply is applied
     root.lvWaiters = new Map(); // ref -> the resolve of a live.call
     root.lvSubmits = new Map(); // ref -> form, its lifetime and whether to focus
@@ -236,22 +237,28 @@
         sessionStorage.removeItem(recoverKey());
       } catch (e) {}
       if (!saved || Date.now() - saved.at > 10 * 60 * 1000) return;
-      for (const b of saved.binds) send({ t: "event", c: b.c, name: "$set", args: { field: b.field, value: b.value } });
+      for (const b of saved.binds) {
+        const set = () => send({ t: "event", c: b.c, name: "$set", args: { field: b.field, value: b.value } });
+        loadingIn(root, b.c) ? later(root, b.c, b.field, set, true) : set();
+      }
       const forms = all(root, "form[lv-submit]");
       for (const f of saved.forms) {
         const form = forms[f.i];
         if (!form || form.getAttribute("lv-submit") !== f.handler) continue;
-        const r = send({ t: "event", c: f.c, name: "$recover", args: { handler: f.handler, data: f.data } });
-        root.lvWaiters.set(r, () => {
-          for (const el of form.elements) {
-            if (!el.name || !(el.name in f.data) || secret(el) || el.hasAttribute("lv-bind")) continue;
-            const v = [].concat(f.data[el.name]).map(String);
-            if (el.type === "checkbox" || el.type === "radio") el.checked = v.includes(el.value);
-            else if (el.tagName === "SELECT" && el.multiple) for (const o of el.options) o.selected = v.includes(o.value);
-            else el.value = v[0];
-          }
-          if (form.getAttribute("validate")) root.lvTrackForm(send({ t: "event", c: f.c, name: "$validate", args: { handler: f.handler, fields: Object.keys(f.data), data: formArgs(form) } }), form, false);
-        });
+        const recover = () => {
+          const r = send({ t: "event", c: f.c, name: "$recover", args: { handler: f.handler, data: f.data } });
+          root.lvWaiters.set(r, () => {
+            for (const el of form.elements) {
+              if (!el.name || !(el.name in f.data) || secret(el) || el.hasAttribute("lv-bind")) continue;
+              const v = [].concat(f.data[el.name]).map(String);
+              if (el.type === "checkbox" || el.type === "radio") el.checked = v.includes(el.value);
+              else if (el.tagName === "SELECT" && el.multiple) for (const o of el.options) o.selected = v.includes(o.value);
+              else el.value = v[0];
+            }
+            if (form.getAttribute("validate")) root.lvTrackForm(send({ t: "event", c: f.c, name: "$validate", args: { handler: f.handler, fields: Object.keys(f.data), data: formArgs(form) } }), form, false);
+          });
+        };
+        loadingIn(root, f.c) ? later(root, f.c, form, () => form.isConnected && recover(), true) : recover();
       }
     };
 
@@ -392,7 +399,8 @@
       if (msg.t === "render" && root.lvPage && root.lvPage.ready && joinedOnce) root.lvPage.resync();
       if (msg.t === "render") joinedOnce = true;
       watchViewports(root);
-      if (root.lvLater.length && !one(root, "[data-lv-early]")) root.lvLater.splice(0).forEach((go) => go());
+      baseline(root);
+      flushLater(root);
       if (msg.t === "render") {
         early.splice(0).forEach(receive);
         restoreInput();
@@ -619,7 +627,9 @@
           let value = el.value;
           if (el.type === "checkbox") value = el.checked;
           else if (el.tagName === "SELECT" && el.multiple) value = [...el.selectedOptions].map((o) => o.value);
-          send({ t: "event", c: scope(root, el), name: "$set", args: { field: el.getAttribute("lv-bind"), value } });
+          const c = scope(root, el);
+          const set = () => send({ t: "event", c, name: "$set", args: { field: el.getAttribute("lv-bind"), value } });
+          loadingIn(root, c) ? later(root, c, el, set, true) : set();
         };
         const timed = mods.find((m) => m.startsWith("debounce:") || m.startsWith("throttle:"));
         if (!timed) return fire();
@@ -701,6 +711,7 @@
       (form.lvTouched = form.lvTouched || new Set()).add(ev.target.name);
       const go = () => {
         if (!form.lvTouched || !owns(root, form) || form.closest("[hidden],dialog:not([open])")) return;
+        if (loadingIn(root, scope(root, form))) return;
         root.lvTrackForm(send({ t: "event", c: scope(root, form), name: "$validate", args: { handler, fields: [...form.lvTouched], data: formArgs(form) } }), form, false);
       };
       clearTimeout(validateTimers.get(form));
@@ -788,14 +799,26 @@
         (el.lvOnce = el.lvOnce || {})[type] = true;
       }
       let fire = () => {
+        const calls = el.getAttribute("lv-" + type);
+        if (calls && !/^\$(s:|h:|load$)/.test(calls) && !el.closest("[data-lv-early]")) {
+          // Its component's Mount still runs: it gets this once loaded.
+          const c = scope(root, el);
+          if (loadingIn(root, c)) {
+            if (type === "submit" || type === "click") later(root, c, el, () => el.isConnected && fired());
+            return;
+          }
+        }
+        fired();
+      };
+      const fired = () => {
         const js = el.getAttribute("lv-" + type + "-js");
         if (js) JSON.parse(js).forEach((cmd) => run(root, cmd));
         const name = el.getAttribute("lv-" + type);
         if (!name) return;
         if (!name.startsWith("$") && el.closest("[data-lv-early]")) {
           // The server hasn't drawn it yet: it gets this once it has.
-          if (type === "submit") root.lvLater.push(() => el.isConnected && el.requestSubmit(ev && ev.submitter && ev.submitter.isConnected ? ev.submitter : undefined));
-          else if (type === "click") root.lvLater.push(() => el.isConnected && el.click());
+          if (type === "submit") root.lvLater.push({ go: () => el.isConnected && el.requestSubmit(ev && ev.submitter && ev.submitter.isConnected ? ev.submitter : undefined) });
+          else if (type === "click") root.lvLater.push({ go: () => el.isConnected && el.click() });
           return;
         }
         if (name.startsWith("$s:") || name.startsWith("$h:")) return scriptHandler(root, el, type, name, ev);
@@ -2228,6 +2251,40 @@
     }
     for (const f of early.querySelectorAll(controls)) if (f.lvWas === undefined) f.lvWas = held(f);
   }
+  // loadingIn is component c's root while its Mount runs in the background
+  // (async on its tag), or after it failed.
+  const loadingIn = (root, c) => c ? one(root, `[data-lv-loading][data-lv-c="${c}"]`) : null;
+  // later runs go once c has loaded; again from el, it replaces the first.
+  // One that failed drops it, but what keep says (typing).
+  function later(root, c, el, go, keep) {
+    const box = loadingIn(root, c);
+    if (!keep && box.hasAttribute("data-lv-failed")) return;
+    root.lvLater = root.lvLater.filter((l) => l.el !== el || l.c !== c);
+    root.lvLater.push({ c, el, go, keep });
+  }
+  function flushLater(root) {
+    if (!root.lvLater.length) return;
+    const early = one(root, "[data-lv-early]"), wait = [], run = [];
+    for (const l of root.lvLater) {
+      const box = loadingIn(root, l.c);
+      if (l.c ? !box : !early) run.push(l);
+      else if (!box || l.keep || !box.hasAttribute("data-lv-failed")) wait.push(l);
+    }
+    root.lvLater = wait;
+    for (const l of run) l.go();
+  }
+  // baseline notes what the controls of a loading component hold, so the
+  // values its Mount found leave those the user changed (see morph).
+  function baseline(root) {
+    for (const f of root.lvFilled) if (!f.isConnected || !f.closest("[data-lv-loading]")) {
+      f.lvWas = undefined;
+      root.lvFilled.delete(f);
+    }
+    for (const box of all(root, "[data-lv-loading]")) for (const f of box.querySelectorAll("input,textarea,select")) {
+      if (f.lvWas === undefined) f.lvWas = held(f);
+      root.lvFilled.add(f);
+    }
+  }
   // held is what a control holds, to tell what the user changed.
   const held = (f) => (f.type === "checkbox" || f.type === "radio" ? String(f.checked) : f.multiple ? [...f.selectedOptions].map((o) => o.value).join("\n") : f.value);
 
@@ -3236,6 +3293,19 @@
         continue;
       } else if (want.nodeType === 1 && idOf(want) && keyed.has(idOf(want))) match = keyed.get(idOf(want));
       else if (cur && cur !== around && same(cur, want)) match = cur;
+      else if (cur && !around && want.nodeType === 1 && cur.nodeType === 1 && !(idOf(cur) && wants.some((w) => w.nodeType === 1 && idOf(w) === idOf(cur))) && !cur.matches(controls) && !cur.querySelector(controls)) {
+        // What stood here is gone (a "Loading…" line): the next one is
+        // this one, not to be drawn anew with what was typed in it.
+        const next = cur.nextElementSibling;
+        if (next && !next.lvLeaving && same(next, want) && (next.matches(controls) || next.querySelector(controls))) {
+          while (cur !== next) {
+            const after = cur.nextSibling;
+            if (!cur.lvLeaving) drop(cur);
+            cur = after;
+          }
+          match = next;
+        }
+      }
       if (match) {
         if (match !== cur) from.insertBefore(match, cur);
         if (!(long && unchangedRow(match, want))) morph(match, want, root);
@@ -3301,7 +3371,7 @@
     const island = root.lvIslands.get(from);
     const server = from.lvServerAttrs; // a script's or island's root: what the server last sent
     if (from.hasAttribute("lv-ignore") && !island && !server) return;
-    const props = from.getAttribute("data-lv-props");
+    const props = from.getAttribute("data-lv-props"), loadingAs = from.getAttribute("data-lv-loading");
     if (unchanged && unchanged.attrs.has(to)) {
       // Only its children changed.
     } else if (server) {
@@ -3326,15 +3396,25 @@
       if (island && island.update && from.getAttribute("data-lv-props") !== props) island.update(islandProps(root, from));
       return;
     }
-    const focused = from === document.activeElement;
+    const gen = to.getAttribute("data-lv-loading");
+    if (gen !== null && loadingAs !== null && gen !== loadingAs) {
+      // Another record: what was typed was the last one's.
+      for (const f of from.querySelectorAll("input,textarea,select")) f.lvWas = undefined;
+    }
+    let focused = from === document.activeElement, picked;
+    if (focused && root.lvFilled && root.lvFilled.has(from) && from.lvWas === held(from)) focused = false; // not typed in yet: takes what was loaded
     if ((from.tagName === "INPUT" || from.tagName === "TEXTAREA" || from.tagName === "SELECT") && !focused && !root.lvKeepValues && !from.form?.lvPosting) {
       const was = from.lvWas;
       from.lvWas = undefined;
-      if (was !== undefined && was !== held(from)) ; // changed before the server drew it: kept, once
+      if (was !== undefined && was !== held(from)) { // changed before the server drew or loaded it: kept, once
+        if (to.closest("[data-lv-loading]")) from.lvWas = was;
+        if (from.tagName === "SELECT" && !from.multiple) picked = from.value;
+      }
       else if (from.type === "checkbox" || from.type === "radio") from.checked = to.hasAttribute("checked");
       else from.value = to.getAttribute("value") ?? to.value ?? "";
     }
     morphChildren(from, to, root);
+    if (picked !== undefined && from.value !== picked && [...from.options].some((o) => o.value === picked)) from.value = picked;
   }
 
   const boot = () => {

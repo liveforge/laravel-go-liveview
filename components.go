@@ -1603,6 +1603,14 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 		if key == "v-slot" || strings.HasPrefix(key, "#") {
 			return "", fmt.Errorf("%s:%d: <%s %s>: %s's children are a live.Node, which passes no value; v-slot goes on a <slot:…> tag of a live.Slot[T]", c.file, ln, tag.name, a.name, ct.typ.Name())
 		}
+		if key == "async" {
+			// Its Mount runs in the background: see asyncmount.go.
+			if why := asyncMounts(ct); why != "" {
+				return "", fmt.Errorf("%s:%d: <%s async>: %s %s", c.file, ln, tag.name, ct.typ.Name(), why)
+			}
+			args = append(args, strconv.Quote("$async"), expr)
+			continue
+		}
 		if key == "key" {
 			hasKey = true
 			args = append(args, strconv.Quote("$key"), expr)

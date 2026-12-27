@@ -29,6 +29,7 @@ import (
 type Component struct {
 	extra []attrKV
 	cid   string // a live component's DOM id
+	load  loadState
 }
 
 // LiveComponent is embedded by a component that is live whatever its
@@ -74,7 +75,7 @@ func (c *Component) LiveAttrs(own ...any) (template.HTMLAttr, error) {
 		}
 	}
 	if c != nil && c.cid != "" {
-		own = append([]any{"data-lv-c", c.cid}, own...)
+		own = append(append([]any{"data-lv-c", c.cid}, c.load.attrs(c.cid)...), own...)
 	}
 	a, err := renderAttrs(map[string]any{"$attrs": caller, "$order": callerOrder}, own)
 	if a != "" {
@@ -90,7 +91,7 @@ func (c *Component) LiveMark(own ...any) (template.HTMLAttr, error) {
 	if c == nil {
 		return (*Component)(nil).LiveAttrs(own...)
 	}
-	return (&Component{cid: c.cid}).LiveAttrs(own...)
+	return (&Component{cid: c.cid, load: c.load}).LiveAttrs(own...)
 }
 
 // LiveFall is the caller's extra attributes, handed on to the component

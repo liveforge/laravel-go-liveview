@@ -39,6 +39,7 @@ type Async[T any] struct {
 	gen     uint64
 	pending func(context.Context) (T, error) // started before the join
 	run     *asyncRun
+	then    func(ctx context.Context, v T, err error) // runs with the result, under s.mu (asyncmount.go)
 }
 
 // Loading reports whether the work runs (or waits for the browser).
@@ -116,6 +117,9 @@ func (a *Async[T]) start(ctx context.Context, s *Session, path string, fn func(c
 				// The template shows its error state; the app's log and,
 				// in development, the error's page get it too.
 				s.caughtError(ctx, err)
+			}
+			if a.then != nil {
+				a.then(ctx, v, err)
 			}
 			return nil
 		}
@@ -226,6 +230,7 @@ func (s *Session) pendingWork() bool {
 	asyncFields(reflect.ValueOf(s.page), check)
 	for _, en := range s.comps {
 		asyncFields(en.inst, check)
+		check(&en.load)
 	}
 	return found
 }
@@ -237,8 +242,8 @@ func (s *Session) startPendingWork(ctx context.Context) {
 		p.startPending(context.WithValue(ctx, componentKey{}, ""), s, "")
 	})
 	for path, en := range s.comps {
-		asyncFields(en.inst, func(p pendingAsync) {
-			p.startPending(context.WithValue(ctx, componentKey{}, path), s, path)
-		})
+		start := func(p pendingAsync) { p.startPending(context.WithValue(ctx, componentKey{}, path), s, path) }
+		asyncFields(en.inst, start)
+		start(&en.load)
 	}
 }

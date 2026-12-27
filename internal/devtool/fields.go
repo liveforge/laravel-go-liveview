@@ -791,7 +791,10 @@ func (s *lsp) fieldAt(uri string, off int) (*fieldInfo, *methodInfo, int, int) {
 				if !known || t == nil {
 					break
 				}
-				f, m, _ := member(t, seg, s.types)
+				f, m, open := member(t, seg, s.types)
+				if f == nil && m == nil && open && i == 0 && seg == "Loading" && t == root {
+					m = loadingMethod
+				}
 				if off >= c.starts[i] && off <= c.starts[i]+len(seg) {
 					return f, m, c.starts[i], c.starts[i] + len(seg)
 				}
@@ -831,6 +834,7 @@ func (s *lsp) fieldCompletion(uri, text string, off int) ([]map[string]any, bool
 			if before := text[a.at : off-len(expr)]; !a.inDef && !inTemplateSyntax(before) && !strings.HasSuffix(strings.TrimSpace(before), "range") {
 				r := rng{offsetPos(text, off-len(expr)), offsetPos(text, off)}
 				items = append(items, memberItems(root, s.types, r, "4")...)
+				items = append(items, s.loadingItem(uri, r, "4")...)
 			}
 			return items, true
 		}
@@ -852,7 +856,11 @@ func (s *lsp) fieldCompletion(uri, text string, off int) ([]map[string]any, bool
 		}
 		partial := expr[k+1:]
 		r := rng{offsetPos(text, off-len(partial)), offsetPos(text, off)}
-		return memberItems(t, s.types, r, ""), true
+		items := memberItems(t, s.types, r, "")
+		if t == root {
+			items = append(items, s.loadingItem(uri, r, "")...)
+		}
+		return items, true
 	}
 	return nil, false
 }
