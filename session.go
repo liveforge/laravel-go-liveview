@@ -431,6 +431,7 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 			err = s.call(ctx, target, name, args)
 			if fe := s.e.fieldErrors(err); fe != nil {
 				s.setErrors(name, fe)
+				s.keepInput(name, target, args)
 				shown, err = fe, nil
 			} else if err == nil && s.errs[name] != nil {
 				s.setErrors(name, nil)
@@ -1075,6 +1076,23 @@ func convert(t reflect.Type, raw any) (reflect.Value, error) {
 }
 
 func convertValue(t reflect.Type, raw any) (reflect.Value, error) {
+	if str, ok := raw.(string); ok && t.Kind() == reflect.Pointer && !reflect.PointerTo(t.Elem()).Implements(reflect.TypeFor[json.Unmarshaler]()) {
+		switch t.Elem().Kind() {
+		case reflect.String, reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
+			// A pointer to one: what the text says, nil for none.
+			if strings.TrimSpace(str) == "" {
+				return reflect.Zero(t), nil
+			}
+			v, err := convertValue(t.Elem(), str)
+			if err != nil {
+				return v, err
+			}
+			p := reflect.New(t.Elem())
+			p.Elem().Set(v)
+			return p, nil
+		}
+	}
 	if str, ok := raw.(string); ok {
 		switch t.Kind() {
 		case reflect.String:

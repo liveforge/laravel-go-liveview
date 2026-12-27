@@ -77,7 +77,7 @@ func quickApp(t *testing.T, script string, said chan string) *laravel.App {
 	t.Helper()
 	files := fstest.MapFS{
 		"quick.html":                 {Data: []byte(strings.Replace(quick, "SCRIPT", script, 1))},
-		"components/quick_form.html": {Data: []byte(`<script setup>import { Input, Checkbox } from "live/ui"</script><form id="quick" @submit="Save"><Input name="name" label="Name" /><Checkbox name="active" label="Active" /><i>{{ ID }}</i></form>`)},
+		"components/quick_form.html": {Data: []byte(`<script setup>import { Input, Checkbox } from "live/ui"</script><form id="quick" @submit="Save"><Input v-model="Name" label="Name" /><Checkbox name="active" label="Active" :checked="Active" /><i>{{ ID }}</i></form>`)},
 		"components/slow_part.html":  {Data: []byte(`<p class="slow"><b @click="Click">{{ Loaded }}</b></p>`)},
 	}
 	app, err := laravel.New(laravel.Options{

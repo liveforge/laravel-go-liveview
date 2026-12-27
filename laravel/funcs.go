@@ -87,6 +87,10 @@ func contextFuncs(ctx context.Context) template.FuncMap {
 		return s.Token(), nil
 	}
 	oldInput := func(field string) (any, bool, error) {
+		// What a live form that failed sent comes first.
+		if v, ok := live.OldInput(ctx, field); ok {
+			return v, true, nil
+		}
 		s, err := sess("old")
 		if s == nil {
 			return nil, false, err

@@ -15,6 +15,7 @@ import (
 // Form hints are advisory. Invalid document composition stops the build.
 func vetTemplates(root string, out io.Writer) error {
 	comps := index(root)
+	types := typesIndex(root)
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -39,6 +40,9 @@ func vetTemplates(root string, out io.Writer) error {
 			return err
 		}
 		formHints(path, string(src), out)
+		for _, d := range blankInputs(path, string(src), comps, types) {
+			fmt.Fprintf(out, "%s:%d: live vet: %s\n", path, 1+strings.Count(string(src[:d.at]), "\n"), d.msg)
+		}
 		for _, d := range layoutDiagnostics(string(src), comps) {
 			return fmt.Errorf("%s:%d: %s", path, 1+strings.Count(string(src[:d.at]), "\n"), d.msg)
 		}

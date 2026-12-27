@@ -76,7 +76,7 @@ window.addEventListener("load", async () => {
 
     q("#add").click();
     await wait("the dialog again", () => q("dialog[open] #form"));
-    if (q("#form [name=name]").value || q("#form [name=level]").value) throw Error("a new form isn't empty");
+    if (q("#form [name=name]").value || q("#form [name=level]").value !== "0") throw Error("a new form isn't its fields' zero values");
     q(".lu-dialog-close").click();
     await wait("the dialog closed", () => !q("dialog"));
 

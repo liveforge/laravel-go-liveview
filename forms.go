@@ -244,6 +244,7 @@ func (s *Session) validateField(ctx context.Context, target any, args map[string
 		return nil, err
 	}
 	s.setErrors(handler, shown)
+	s.keepInput(handler, target, data)
 	return shown, nil
 }
 
@@ -254,6 +255,17 @@ func formFuncs(ctx context.Context) template.FuncMap {
 		"error": func(field string, bag ...string) string {
 			if m := Errors(ctx, bag...).Messages(field); len(m) > 0 {
 				return m[0]
+			}
+			return ""
+		},
+		// old is what was typed in field when the form failed, else the
+		// value given, as a Laravel form's is.
+		"old": func(field string, value ...any) string {
+			if v, ok := OldInput(ctx, field); ok {
+				return formValue(v)
+			}
+			if len(value) > 0 {
+				return formValue(value[0])
 			}
 			return ""
 		},
