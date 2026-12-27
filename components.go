@@ -317,13 +317,13 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 			}
 		}
 		if !cf.document {
-			filled, forms, err := formOf(cf.ct, comps, f.name, goSrc)
+			filled, forms, form, err := formOf(cf.ct, comps, f.name, goSrc)
 			if err != nil {
 				return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 			}
 			if len(forms) > 0 {
 				own := *cf.ct
-				own.forms = forms
+				own.forms, own.shown, own.secret = forms, form.shown, form.secret
 				cf.ct, comps[f.tag], goSrc = &own, &own, filled
 			}
 		}

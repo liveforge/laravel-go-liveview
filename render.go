@@ -187,7 +187,9 @@ func (s *templateSet) funcs() template.FuncMap {
 			}
 			return template.HTMLAttr(`lv-scope="` + f.cid + `"`), nil
 		},
-		"xnew":    s.xnew,
+		"xnew": s.xnew,
+		// What an input with v-model shows (formvalue.go).
+		"lvModel": lvModel, "lvModelPick": lvModelPick, "lvModelOn": lvModelOn, "lvModelIs": lvModelIs,
 		"lvAhead": s.lvAhead,
 		"lvSlot":  s.lvSlot,
 		// slotArg is the value a Slot[T] renders its content with.
@@ -269,7 +271,7 @@ func (s *templateSet) funcs() template.FuncMap {
 				return "", err
 			}
 			if f.from != "" {
-				return template.HTML(fromRef(buf.String(), f.from)), nil
+				return template.HTML(fromRef(buf.String(), f.from, s.comps[tag].shown)), nil
 			}
 			return template.HTML(buf.String()), nil
 		},
@@ -552,6 +554,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			}
 		case !reflect.DeepEqual(props, entry.props):
 			// New props: Update, or Mount again when there is no Update.
+			r.s.forgetInput(v.Interface())
 			hook := "Update"
 			if !v.MethodByName("Update").IsValid() {
 				hook = "Mount"

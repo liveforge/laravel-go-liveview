@@ -126,7 +126,9 @@ type componentType struct {
 	// forms are the handlers its template's forms submit to, each with
 	// the fields its inputs name when the component is the form.
 	forms    map[string]map[string]int
-	tag      string // "cart-item"
+	shown    map[string]string // the field each of its form's inputs shows, by the input's name
+	secret   map[string]bool   // its form's password inputs
+	tag      string            // "cart-item"
 	typ      reflect.Type
 	live     bool
 	layout   bool           // embeds Layout

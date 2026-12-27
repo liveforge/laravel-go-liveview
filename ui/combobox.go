@@ -74,8 +74,8 @@ func (c *Combobox) Note(msg string) string {
 // Choices are the <select>'s options before the script runs: the local
 // list, or for a URL the current value alone.
 func (c *Combobox) Choices() []Option {
-	if c.URL == "" || c.Value == "" {
-		return c.Options
+	if c.URL == "" || c.Value == "" || c.Value == "0" && c.Selected == "" {
+		return c.Options // an id of 0 is none chosen
 	}
 	label := c.Selected
 	if label == "" {

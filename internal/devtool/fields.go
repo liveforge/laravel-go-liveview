@@ -768,6 +768,11 @@ func (s *lsp) fieldAt(uri string, off int) (*fieldInfo, *methodInfo, int, int) {
 	if root == nil {
 		return nil, nil, 0, 0
 	}
+	for _, tag := range ownInputs(text) {
+		if a := modelOf(tag); a != nil && off >= a.valAt && off <= a.valTo {
+			return root.Fields[strings.TrimPrefix(strings.TrimSpace(text[a.valAt:a.valTo]), ".")], nil, a.valAt, a.valTo
+		}
+	}
 	for _, a := range actions(text, root, s.types, s.slotRegions(text)...) {
 		if off < a.at || off > a.to {
 			continue

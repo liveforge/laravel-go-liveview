@@ -99,8 +99,8 @@ const add = () => { open.value = true }
 <u :for="_, l := range Rows">{{ l.Name }}={{ l.Level }}</u></main>`,
 		"components/level_form.html": `<script setup>import { Input, Checkbox } from "live/ui"</script>
 <form id="form" @submit="Save">
-<Input name="name" label="Name" /><Input name="level" type="number" label="Level" /><Input name="pin" type="password" />
-<Checkbox name="active" label="Active" /><textarea name="note"></textarea>
+<Input name="name" label="Name" value="{{old "name" .Name}}" /><Input v-model="Level" type="number" label="Level" /><Input v-model="PIN" type="password" />
+<Checkbox v-model="Active" label="Active" /><textarea v-model="Note"></textarea>
 <b>{{ Mounts }}/{{ Updates }} {{ Owner }}</b></form>`,
 	}
 	for k, v := range change {
@@ -113,10 +113,14 @@ const add = () => { open.value = true }
 	return out
 }
 
-func visit(t *testing.T) *livetest.Page {
+func visit(t *testing.T, change ...map[string]string) *livetest.Page {
 	t.Helper()
+	files := map[string]string{}
+	for _, c := range change {
+		files = c
+	}
 	saved, locked = nil, false
-	lv := livelaravel.New(livelaravel.Config{Templates: templates(nil)})
+	lv := livelaravel.New(livelaravel.Config{Templates: templates(files)})
 	client := laraveltest.New(t, laravel.Options{
 		Config: laraveltest.Config(), Env: config.NewEnv(nil), Packages: []laravel.Package{lv},
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) { livelaravel.Live("/levels", &Levels{}) }},
@@ -130,7 +134,7 @@ func form(page *livetest.Page) *LevelForm {
 
 func TestAComponentIsItsForm(t *testing.T) {
 	page := visit(t).SetRef("open", true)
-	page.Find("#form").Submit().AssertSee("The Name field is required.").AssertSee("The Level field is required.").AssertSee("lu-dialog")
+	page.Find("#form").Submit().AssertSee("The Name field is required.").AssertSee("The Level field must be at least 1.").AssertSee("lu-dialog")
 	page.Find(`input[name="name"]`).Fill("Diploma")
 	page.Find(`input[name="level"]`).Fill("4")
 	page.Find("#form").Submit().AssertOK().AssertSee("Saved Diploma").AssertSee("<u>Diploma=4</u>").AssertDontSee("lu-dialog ")
@@ -149,6 +153,54 @@ func TestItsInputsShowItsFields(t *testing.T) {
 	page.Find("#form").Component().Submit("Save", url.Values{"name": {"Masters"}, "level": {"6"}, "note": {"x"}})
 	if len(saved) != 1 || saved[0] != (level{7, "Masters", 6, false, "x"}) {
 		t.Fatalf("saved %+v", saved)
+	}
+}
+
+// An input shows nothing its template doesn't say.
+func TestAnInputShowsOnlyWhatIsWritten(t *testing.T) {
+	page := visit(t, map[string]string{"components/level_form.html": `<script setup>import { Input } from "live/ui"</script>
+<form id="form" @submit="Save"><Input name="name" label="Name" /><input name="level"></form>`})
+	page.SetRef("editing", map[string]any{"id": 7, "name": "Degree", "level": 5}).SetRef("open", true).
+		AssertDontSee(`value="Degree"`).AssertDontSee(`value="5"`)
+	page.Find("#form").Component().Submit("Save", url.Values{"name": {"Masters"}, "level": {"6"}})
+	if len(saved) != 1 || saved[0].Name != "Masters" || saved[0].Level != 6 {
+		t.Fatalf("a form still sets its fields by the inputs' names: %+v", saved)
+	}
+}
+
+// After a failed save, old and v-model show what was typed, also when
+// something else on the page draws the form again; not a password.
+func TestAFailedFormShowsWhatWasTyped(t *testing.T) {
+	page := visit(t).SetRef("editing", map[string]any{"id": 7, "name": "Degree", "level": 5, "active": true, "note": "n"}).SetRef("open", true)
+	page.Find("#form").Component().Submit("Save", url.Values{"name": {"far too long a name"}, "level": {""}, "note": {"typed"}, "pin": {"1234"}})
+	for range 2 {
+		page.AssertSee(`value="far too long a name"`).AssertDontSee(`value="5"`).AssertSee("typed</textarea>").AssertDontSee("1234").AssertDontSee(" checked")
+		page.SetRef("editing", map[string]any{"id": 7, "name": "Degree", "level": 5, "active": true, "note": "n"})
+	}
+	page.Find("#form").Component().Submit("Save", url.Values{"name": {"Fine"}, "level": {"6"}})
+	page.SetRef("editing", map[string]any{"id": 8, "name": "Other", "level": 0}).SetRef("open", true).
+		AssertSee(`value="Other"`).AssertSee(`value="0"`).AssertDontSee("far too long")
+}
+
+func TestVModelMistakes(t *testing.T) {
+	for input, want := range map[string]string{
+		`<Input v-model="Nmae" />`:                           `v-model="Nmae": LevelForm has no field Nmae a form sets (did you mean Name?)`,
+		`<Input v-model="Mounts" />`:                         `LevelForm has no field Mounts a form sets`,
+		`<Input v-model="Name" value="x" />`:                 `v-model="Name" shows Name already: drop its value`,
+		`<select v-model="Name"></select>`:                   `mark its options with selected`,
+		`<textarea v-model="Note">x</textarea>`:              `leave the <textarea> empty`,
+		`<input type="radio" v-model="Name">`:                `give the radio its value as text`,
+		`<input type="file" v-model="Name">`:                 `use bind:file`,
+		`</form><input v-model="Name"><form @submit="Save">`: `is for the form of a component with Rules or Authorize`,
+	} {
+		setup := ""
+		if strings.Contains(input, "<Input") {
+			setup = `<script setup>import { Input } from "live/ui"</script>`
+		}
+		_, err := live.New(live.Config{Templates: templates(map[string]string{"components/level_form.html": setup + `<form @submit="Save">` + input + `</form>`})})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want %q, got %v", input, want, err)
+		}
 	}
 }
 

@@ -299,8 +299,8 @@ func (f *LevelForm) Save(r *web.Request) *web.Response {
 ```html
 <!-- level_form.html -->
 <form id="level" @submit="Save">
-  <Input name="name" label="Name" />
-  <Input name="level" type="number" label="Level" />
+  <Input v-model="Name" label="Name" />
+  <Input v-model="Level" type="number" label="Level" />
 </form>
 ```
 
@@ -312,12 +312,29 @@ func (f *LevelForm) Save(r *web.Request) *web.Response {
 </Dialog>
 ```
 
-- **An input finds its field by its `name`**, whatever the case, dashes
-  and underscores, and shows it. A number still zero shows nothing, and a
-  password is never written back. An input that gives its own `value` or
-  `:value` keeps it. A plain `<select>`'s options and radio buttons are
-  marked by the template.
-- **A form sets only the fields it has an input for**, and never one
+- **An input shows what you write**, and nothing by itself. Three ways:
+
+  | | Shows |
+  |---|---|
+  | `<Input v-model="Name" />` | the field, or what was typed when the last save failed; the input's `name` is the field's |
+  | `<Input name="name" value="{{old "name" .Name}}" />` | the same, as in any Laravel form; so do `<textarea>{{old …}}</textarea>`, `{{if selected "kind" "a" .Kind}} selected{{end}}` and `{{if checked "active" 1 .Active}} checked{{end}}` |
+  | `<Input name="name" :value="Name" />` | the field |
+
+- **`v-model`** works on inputs, checkboxes (a `bool`, or a list by `value`),
+  radio buttons, textareas and the ui kit's fields. The name it gives is the
+  field's json name, else as `region_id` of `RegionID`; an input's own
+  `name` wins. A field that doesn't exist fails as the templates load, with
+  a did-you-mean. A password shows nothing. Mark a plain `<select>`'s
+  options with `selected`.
+- **A zero shows as `0`**, a nil pointer as nothing: use `*int64` for a
+  number that starts empty (`ref({ level: null })`). In a list of choices
+  (`<Combobox v-model="RegionID">`) an id of 0 is none chosen.
+- What a failed save sent is kept until the next save, the dialog closes or
+  the form gets another record; never a password.
+- **`live vet`** lists the inputs of a record's form that are for a field and
+  don't show it: they'd open empty, and a save would clear the field.
+- **A submit sets fields by the inputs' names**, whatever the case, dashes
+  and underscores: only those the form has an input for, and never one
   tagged `live:"-"`. `ID` above has none, so a submit can't change it. A
   prop that came from a page script's ref is still the browser's word:
   check in `Authorize` which records the user may change.
@@ -1541,7 +1558,7 @@ A page's `<script setup>` may hold browser state and functions, as Vue's: the pa
 
   `ctx` is the browser's, as any event is: the handler checks what it gets.
 - **A ref for a component's `live.State` prop** (`<Dialog :open="open">`) is shared: the component's `set("open", false)` writes the ref.
-- **A dialog a ref opens shows at once.** The browser has how a closed `<Dialog>` or `<AlertDialog>` looks open, from the join's reply on, and puts it up when the ref turns true: its title, text and buttons, and a form whose props come from a ref (`<LevelForm v-bind="editing" />`) with its inputs filled from it. The server draws the same with the next patch, keeping what was typed; a Save pressed before that is sent after it. Nothing in a closed dialog mounts or loads: a form with an `Init`, `Mount`, `Update` or deferred method, and any other live component, appears once the server has drawn it, and so does text only the server can work out. A component of your own does the same with `live:",show,ahead"` on its State; leave `ahead` off when its script acts on its props as it mounts (a confirmation that sends them).
+- **A dialog a ref opens shows at once.** The browser has how a closed `<Dialog>` or `<AlertDialog>` looks open, from the join's reply on, and puts it up when the ref turns true: its title, text and buttons, and a form whose props come from a ref (`<LevelForm v-bind="editing" />`), the inputs that show a field filled from it. The server draws the same with the next patch, keeping what was typed; a Save pressed before that is sent after it. Nothing in a closed dialog mounts or loads: a form with an `Init`, `Mount`, `Update` or deferred method, and any other live component, appears once the server has drawn it, and so does text only the server can work out. A component of your own does the same with `live:",show,ahead"` on its State; leave `ahead` off when its script acts on its props as it mounts (a confirmation that sends them).
 - **Go reads and sets refs**: `live.Ref[bool](ctx, "open")` is the browser's last value, `live.SetRef(ctx, "open", false)` sets it and the browser's ref follows with the reply.
 - **Moving state to Go**: give the page a field (`Open live.State[bool]`), drop the ref and write `Open` in the template; a ref that a field of the page now holds fails at startup, saying so.
 - Refs are deep (`items.value.push(x)` is seen); `v-model` on a number input gives a number. `watch`, `watchEffect`, `onMount` and `nextTick` are in scope.

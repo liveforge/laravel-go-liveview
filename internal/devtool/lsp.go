@@ -270,8 +270,11 @@ func (s *lsp) publish(uri, text string) {
 		ds = append(ds, s.diagnoseHelperImports(uri, text)...)
 		ds = append(ds, s.diagnoseSetup(uri, text)...)
 		ds = append(ds, s.diagnoseRanges(uri, text)...)
+		comps := s.components()
+		ds = append(ds, diagnoseModels(uriPath(uri), text, comps, s.types)...)
 		errs, warns := s.diagnoseComponentEvents(text)
 		warns = append(warns, s.slotWarnings(text)...)
+		warns = append(warns, blankInputs(uriPath(uri), text, comps, s.types)...)
 		ds = append(ds, errs...)
 		for _, d := range append(ds, s.diagnoseFields(uri, text)...) {
 			diags = append(diags, map[string]any{
@@ -386,6 +389,9 @@ func (s *lsp) completion(p docPos) any {
 	if ms, ok := s.helperMemberCompletion(text, off); ok {
 		return ms
 	}
+	if ms, ok := s.modelCompletion(p.TextDocument.URI, text, off); ok {
+		return ms
+	}
 	if fs, ok := s.fieldCompletion(p.TextDocument.URI, text, off); ok {
 		if fs == nil {
 			fs = items
@@ -492,9 +498,9 @@ func (s *lsp) completion(p docPos) any {
 				"sortText": "2" + pr.Name,
 			})
 		}
-		return append(items, directiveItems(set, true)...)
+		return append(append(items, s.modelItem(p.TextDocument.URI, text, t, set)...), directiveItems(set, true)...)
 	}
-	return items
+	return append(items, s.plainModelItem(p.TextDocument.URI, text, off)...)
 }
 
 func kindLabel(c *compInfo) string {

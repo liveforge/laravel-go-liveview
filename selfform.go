@@ -31,11 +31,12 @@ func checksItself(ct *componentType) bool {
 
 // formOf reads the forms of a component's template: the handlers they
 // submit to, and, when the component is their form, the field each input
-// names. It returns the template with those inputs showing their fields.
-func formOf(ct *componentType, comps map[string]*componentType, file, src string) (string, map[string]map[string]int, error) {
+// names. It returns the template with each v-model written out.
+func formOf(ct *componentType, comps map[string]*componentType, file, src string) (string, map[string]map[string]int, *selfForm, error) {
 	if !strings.Contains(src, "<form") {
-		return src, nil, nil
+		return src, nil, nil, nil
 	}
+	own := &selfForm{shown: map[string]string{}, secret: map[string]bool{}}
 	self, pt := checksItself(ct), reflect.PointerTo(ct.typ)
 	forms := map[string]map[string]int{}
 	var out strings.Builder
@@ -60,7 +61,7 @@ func formOf(ct *componentType, comps map[string]*componentType, file, src string
 		}
 		tag, err := readTag(src, i)
 		if err != nil {
-			return "", nil, fmt.Errorf("%s:%d: %v", file, line(src, i), err)
+			return "", nil, nil, fmt.Errorf("%s:%d: %v", file, line(src, i), err)
 		}
 		raw := src[i:tag.end]
 		if tag.name == "form" {
@@ -82,17 +83,38 @@ func formOf(ct *componentType, comps map[string]*componentType, file, src string
 				}
 			}
 		} else if fields != nil {
-			raw = fillInput(ct, comps, tag, raw, fields)
+			if raw, err = inputField(ct, comps, tag, raw, i, fmt.Sprintf("%s:%d", file, line(src, i)), own, fields); err != nil {
+				return "", nil, nil, err
+			}
+		} else if (tag.name == "input" || tag.name == "textarea" || tag.name == "select") && startName.MatchString(strings.TrimPrefix(attrOf(tag, "v-model"), ".")) {
+			return "", nil, nil, fmt.Errorf("%s:%d: v-model=%q is for the form of a component with Rules or Authorize, submitted to a handler that takes no form", file, line(src, i), attrOf(tag, "v-model"))
 		}
 		out.WriteString(raw)
 		i = tag.end
-		if tag.name == "textarea" && fields != nil && strings.HasPrefix(src[i:], "</textarea") {
-			if f, ok := named(ct, tag); ok && !has(tag, "value") {
-				out.WriteString("{{lvFormValue $." + f.Name + "}}")
+		if tag.name != "textarea" || fields == nil {
+			continue
+		}
+		end := strings.Index(src[i:], "</textarea")
+		if end < 0 {
+			continue
+		}
+		body := strings.TrimSpace(src[i : i+end])
+		if model := strings.TrimPrefix(attrOf(tag, "v-model"), "."); model != "" {
+			if body != "" {
+				return "", nil, nil, fmt.Errorf("%s:%d: v-model=%q shows %s already: leave the <textarea> empty", file, line(src, i), model, model)
 			}
+			f, _ := ct.typ.FieldByName(model)
+			name := attrOf(tag, "name")
+			if name == "" {
+				name = fieldInputName(f)
+			}
+			out.WriteString("{{lvModel $ `" + name + "` $." + model + "}}")
+			i += end
+		} else if m := shownField.FindStringSubmatch(body); m != nil && strings.HasPrefix(body, "{{") {
+			own.shown[attrOf(tag, "name")] = m[1]
 		}
 	}
-	return out.String(), forms, nil
+	return out.String(), forms, own, nil
 }
 
 func has(tag *tagToken, name string) bool {
@@ -123,7 +145,7 @@ func named(ct *componentType, tag *tagToken) (reflect.StructField, bool) {
 	want := plainName(name)
 	for i := 0; i < ct.typ.NumField(); i++ {
 		f := ct.typ.Field(i)
-		if f.Anonymous || !f.IsExported() || keptFromBrowser(f.Tag) || injectedField(f) || isState(f.Type) || f.Type == slotT || f.Type == attrsT || f.Type == uploadType {
+		if !takesInput(f) {
 			continue
 		}
 		if plainName(ruleName(f)) == want || plainName(f.Name) == want {
@@ -131,6 +153,11 @@ func named(ct *componentType, tag *tagToken) (reflect.StructField, bool) {
 		}
 	}
 	return reflect.StructField{}, false
+}
+
+// takesInput reports whether a form may set field f.
+func takesInput(f reflect.StructField) bool {
+	return !(f.Anonymous || !f.IsExported() || keptFromBrowser(f.Tag) || injectedField(f) || isState(f.Type) || f.Type == slotT || f.Type == attrsT || f.Type == uploadType)
 }
 
 func plainName(s string) string {
@@ -146,51 +173,61 @@ func ruleName(f reflect.StructField) string {
 	return f.Name
 }
 
-// fillInput notes the field an input of the component's form names, and
-// has the input show it unless it says its value. A password is never
-// written back.
-func fillInput(ct *componentType, comps map[string]*componentType, tag *tagToken, raw string, fields map[string]int) string {
-	f, ok := named(ct, tag)
-	if !ok {
-		return raw
-	}
+// inputField notes the field an input of the component's form is for, by
+// its v-model or its name, and which it shows.
+func inputField(ct *componentType, comps map[string]*componentType, tag *tagToken, raw string, from int, at string, own *selfForm, fields map[string]int) (string, error) {
 	in := comps[strings.TrimPrefix(tag.name, "x-")]
 	if in == nil && tag.name != "input" && tag.name != "textarea" && tag.name != "select" {
-		return raw
+		return raw, nil
 	}
-	fields[strings.TrimSuffix(attrOf(tag, "name"), "[]")] = f.Index[0]
-	typ := attrOf(tag, "type")
-	if typ == "password" || strings.Contains(typ, "{{") {
-		return raw
-	}
-	attr := ""
-	switch {
-	case in != nil:
-		value, hasValue := in.props["value"]
-		checked, hasChecked := in.props["checked"]
-		switch {
-		case has(tag, "value") || has(tag, "checked"):
-		case hasChecked && f.Type.Kind() == reflect.Bool && checked.typ.Kind() == reflect.Bool:
-			attr = ` :checked="$.` + f.Name + `"`
-		case hasValue && value.typ.Kind() == reflect.String:
-			attr = ` :value="lvFormValue $.` + f.Name + `"`
-		case hasValue && (f.Type.AssignableTo(value.typ) || value.typ.Kind() == reflect.Interface):
-			attr = ` :value="$.` + f.Name + `"`
+	f, ok := named(ct, tag)
+	shown := shows(tag)
+	if model := attrOf(tag, "v-model"); model != "" {
+		fail := func(format string, args ...any) error {
+			return fmt.Errorf("%s: "+format, append([]any{at}, args...)...)
 		}
-	case tag.name != "input" || has(tag, "value") && typ != "checkbox" || typ == "radio" || typ == "file":
-	case typ == "checkbox":
-		if f.Type.Kind() == reflect.Bool && !has(tag, "checked") {
-			attr = ` {{if $.` + f.Name + `}}checked{{end}}`
+		name := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(model), "$"), ".")
+		if f, ok = ct.typ.FieldByName(name); !ok || len(f.Index) != 1 || !takesInput(f) {
+			var names []string
+			for i := 0; i < ct.typ.NumField(); i++ {
+				if g := ct.typ.Field(i); takesInput(g) {
+					names = append(names, g.Name)
+				}
+			}
+			return "", fail("v-model=%q: %s has no field %s a form sets%s", model, ct.typ.Name(), name, didYouMean(name, names))
 		}
-	default:
-		attr = ` value="{{lvFormValue $.` + f.Name + `}}"`
+		var err error
+		if raw, err = modelInput(in, tag, raw, from, f, fail); err != nil {
+			return "", err
+		}
+		shown = f.Name
 	}
-	at := 1 + len(tag.name)
-	return raw[:at] + attr + raw[at:]
+	if !ok {
+		return raw, nil
+	}
+	name := strings.TrimSuffix(attrOf(tag, "name"), "[]")
+	if name == "" {
+		name = fieldInputName(f)
+	}
+	fields[name] = f.Index[0]
+	if attrOf(tag, "type") == "password" {
+		own.secret[name] = true
+	} else if shown != "" {
+		own.shown[name] = shown
+	}
+	return raw, nil
 }
 
-// formValue is a field as an input shows it: a number still zero, and a
-// time never set, show nothing.
+// selfForm is what the browser's early drawing and a failed submit need of
+// a component's form: the field each input shows, by its name, and the
+// passwords.
+type selfForm struct {
+	shown  map[string]string
+	secret map[string]bool
+}
+
+// formValue is a value as an input shows it, as old does: a nil pointer
+// and a time never set show nothing.
 func formValue(v any) string {
 	rv := reflect.ValueOf(v)
 	for rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface {
@@ -210,9 +247,6 @@ func formValue(v any) string {
 			return t.Format("2006-01-02")
 		}
 		return t.Format("2006-01-02T15:04")
-	}
-	if rv.IsZero() && rv.Kind() != reflect.Bool {
-		return ""
 	}
 	return fmt.Sprint(rv.Interface())
 }

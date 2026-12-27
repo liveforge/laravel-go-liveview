@@ -2201,7 +2201,8 @@
   }
 
   // fillForms gives an early form's inputs the values of the ref its props
-  // come from (<LevelForm v-bind="editing"/>), as the server will.
+  // come from (<LevelForm v-bind="editing"/>), as the server will: those
+  // that show a field, by data-lv-shown, and no other.
   const plainName = (s) => s.replace(/\[\]$/, "").replace(/[-_]/g, "").toLowerCase();
   function fillForms(page, early) {
     for (const el of early.querySelectorAll("[data-lv-from]")) {
@@ -2209,16 +2210,20 @@
       const from = r && r.__lvRef && plain(r.value);
       if (!from || typeof from !== "object") continue;
       const values = new Map(Object.entries(from).map(([k, v]) => [plainName(k), v]));
+      const shown = parse(el, "data-lv-shown");
       for (const f of el.querySelectorAll("input[name],textarea[name],select[name]")) {
-        const name = plainName(f.name);
-        if (!values.has(name) || f.lvWas !== undefined && f.lvWas !== held(f) || f.type === "password" || f.type === "file") continue;
+        const name = plainName(shown[f.name.replace(/\[\]$/, "")] || "");
+        if (!name || !values.has(name) || f.lvWas !== undefined && f.lvWas !== held(f) || f.type === "password" || f.type === "file") continue;
         f.lvWas = undefined;
         const v = values.get(name);
         if (f.type === "checkbox" && typeof v === "boolean") f.checked = v;
         else if (f.type === "checkbox") f.checked = [].concat(v).map(String).includes(f.value);
         else if (f.type === "radio") f.checked = String(v) === f.value;
         else if (f.multiple) for (const o of f.options) o.selected = [].concat(v).map(String).includes(o.value);
-        else f.value = v == null || v === 0 ? "" : String(v);
+        else {
+          f.value = v == null ? "" : String(v);
+          if (f.tagName === "SELECT" && f.selectedIndex < 0) f.value = "";
+        }
       }
     }
     for (const f of early.querySelectorAll(controls)) if (f.lvWas === undefined) f.lvWas = held(f);

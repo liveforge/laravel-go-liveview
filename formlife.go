@@ -15,6 +15,8 @@ type formFailure struct {
 	id        string
 	routeForm string // template key from a verified receipt
 	mounted   map[formIdentity]bool
+	target    any            // whose form it is
+	input     map[string]any // what it sent, for old and v-model
 }
 
 type formIdentity struct {

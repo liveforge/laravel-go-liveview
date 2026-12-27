@@ -2,6 +2,7 @@ package live
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/maphash"
@@ -126,13 +127,15 @@ func aheadSkips(ct *componentType) bool {
 
 var firstTag = regexp.MustCompile(`<[a-zA-Z][\w-]*`)
 
-// fromRef notes on a form's root the ref its props come from.
-func fromRef(html, ref string) string {
+// fromRef notes on a form's root the ref its props come from, and which
+// each input that shows a field shows.
+func fromRef(html, ref string, shown map[string]string) string {
 	at := firstTag.FindStringIndex(html)
 	if at == nil || ref == "" {
 		return html
 	}
-	return html[:at[1]] + fmt.Sprintf(` data-lv-from=%q`, ref) + html[at[1]:]
+	b, _ := json.Marshal(shown)
+	return html[:at[1]] + fmt.Sprintf(` data-lv-from=%q data-lv-shown="%s"`, ref, template.HTMLEscapeString(string(b))) + html[at[1]:]
 }
 
 // takeAhead is what was drawn early since the last reply; s.mu is held.
