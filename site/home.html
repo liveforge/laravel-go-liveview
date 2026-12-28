@@ -1,0 +1,203 @@
+<main id="main">
+  <section class="hero wide">
+    <div class="pitch">
+      <h1>Live pages for your Laravel&nbsp;for&nbsp;Go app</h1>
+      <div>
+        <p class="lead">Build interactive pages with the routes, models and validation rules you already have. A click calls a Go method, and you write no API and no client code to match it.</p>
+        <p class="actions"><a class="button" href="getting-started.html">Get started</a><a class="button plain" href="laravel.html">Setup and views</a></p>
+      </div>
+    </div>
+    <div class="install-line">{{code "sh" "go run github.com/liveforge/laravel-go-liveview/cmd/live@latest install"}}</div>
+    <div class="frame real">
+      <div class="editor">
+        {{code "go" `// routes/web.go
+route.Get("/products", livelaravel.Page(&products.Products{})).Name("products")`}}
+        {{code "go" `// product_form.go
+type ProductForm struct {
+	live.Component
+	ID    int64
+	Name  string
+	Price *int64
+}
+
+func (f *ProductForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required,
+			model.Unique[models.Product]("name").Ignore(f.ID)),
+		rule.Field(&f.Price, rule.Required, rule.Min(1)),
+	)
+}`}}
+        {{code "html" `<!-- product_form.html -->
+<form id="product" @submit="Save">
+  <Input v-model="Name" label="Name" />
+  <Input v-model="Price" label="Price" type="number" />
+</form>`}}
+      </div>
+      <div class="result">
+        <div class="bar"><span>localhost:8000/products</span></div>
+        <img src="products-form.png" width="1040" height="1180" alt="The products page with its Add product dialog open. The name has already been taken, and the price field is required.">
+      </div>
+    </div>
+    <p class="note">The page you build in <a href="getting-started.html">Getting started</a>, running in a new Laravel for Go app.</p>
+  </section>
+
+  <section class="fits wide">
+    <header><h2>It works the way your app does</h2>
+    <p>A live page is a route in your app. What you know about handlers, forms and views carries over.</p></header>
+    <table>
+      <thead><tr><th>In Laravel</th><th>On a live page</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><a href="laravel.html">Routes and middleware</a></th><td>The page has a name and a group like any route. Its middleware runs on the page load and on every event.</td></tr>
+        <tr><th scope="row"><a href="forms.html">Validation</a></th><td><code>Rules()</code> and <code>Authorize(r)</code> run before the form's handler. Errors show on their fields.</td></tr>
+        <tr><th scope="row"><a href="laravel-responses.html">Responses</a></th><td>A handler returns <code>web.Back()</code>, <code>web.RedirectRoute(…)</code> or <code>web.Fail(err)</code>, and the page does what it says.</td></tr>
+        <tr><th scope="row"><a href="auth.html">Auth and services</a></th><td>The signed-in user, permissions, models and your services work in every handler.</td></tr>
+        <tr><th scope="row"><a href="laravel.html">View helpers</a></th><td>Live templates have <code>route</code>, <code>session</code>, <code>old</code>, <code>can</code> and the rest.</td></tr>
+        <tr><th scope="row"><a href="updates.html">Broadcast events</a></th><td>An event you dispatch also updates the live pages that listen on its channel.</td></tr>
+        <tr><th scope="row"><a href="testing.html">Tests</a></th><td><code>livetest</code> clicks and submits through your app's test client and database.</td></tr>
+      </tbody>
+    </table>
+    <p>Your Inertia pages and plain views stay as they are. Add live pages one route at a time.</p>
+  </section>
+
+  <section class="steps wide">
+    <h2>From install to a live page</h2>
+    <ol>
+      <li><h3>Install</h3><p>Adds only what is missing: the Go module, a layout and the Vite setup.</p>
+      {{code "sh" `go run github.com/liveforge/laravel-go-liveview/cmd/live@latest install`}}</li>
+      <li><h3>Make a page</h3><p>Writes the struct, its template and a test.</p>
+      {{code "sh" `laravel make:live Products handlers/pages/products`}}</li>
+      <li><h3>Route it</h3><p>In <code>routes/web.go</code>, beside your other routes.</p>
+      {{code "go" `route.Get("/products", livelaravel.Page(&products.Products{}))`}}</li>
+      <li><h3>Run it</h3><p>Runs <code>laravel dev</code> with your live pages registered.</p>
+      {{code "sh" `laravel live:dev`}}</li>
+    </ol>
+    <p><a href="getting-started.html">Follow the whole guide</a></p>
+  </section>
+
+  <section class="show wide">
+    <header><h2>What you can build</h2>
+    <p>The same structs and templates cover forms, components, live updates and browser code.</p></header>
+    <div class="tabs" data-tabs>
+      <div class="tab"><h3>Forms</h3>
+        <div class="panel"><p>Rules run before your handler. Errors show on their fields, and what was typed stays. <a href="forms.html">Forms</a></p>
+        {{code "html" `<!-- level_form.html -->
+<form id="level" @submit="Save">
+  <Input v-model="Name" label="Name" />
+  <Input v-model="Level" type="number" label="Level" />
+  <Button type="submit">Save</Button>
+</form>`}}
+        {{code "go" `// level_form.go
+func (f *LevelForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required),
+		rule.Field(&f.Level, rule.Required, rule.Min(1)))
+}`}}</div></div>
+      <div class="tab"><h3>Components</h3>
+        <div class="panel"><p>Import a component and use it as a tag, with props and slots. A wrong prop or a missing import stops the app from starting, and the error names the line. <a href="components.html">Components</a></p>
+        {{code "html" `<!-- orders.html -->
+<script setup>
+  import Card from "./components/card"
+</script>
+
+<Card title="Orders">
+  <p>{{ Count }} open</p>
+  <slot:footer>Updated {{ When }}</slot:footer>
+</Card>`}}</div></div>
+      <div class="tab"><h3>Live updates</h3>
+        <div class="panel"><p>Publish from a handler, a job or a listener, and every open page that listens is updated. With Redis, this works across servers. <a href="updates.html">Updates from the server</a></p>
+        {{code "go" `// order_show.go
+func (p *OrderShow) Connected(ctx context.Context) error {
+	live.Listen(ctx, "orders."+p.ID,
+		func(ctx context.Context, e OrderShipped) error {
+			p.Status = e.Status
+			return nil
+		})
+	return nil
+}`}}
+        {{code "go" `live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})`}}</div></div>
+      <div class="tab"><h3>Slow data</h3>
+        <div class="panel"><p>Show the page at once and load the slow parts in the background. In an <code>async</code> form, typing is kept and a save waits for the load. <a href="loading.html">Slow data</a></p>
+        {{code "html" `<!-- dashboard.html -->
+<FacilityForm v-bind="editing" async />
+
+<Suspense>
+  <OrdersTable />
+  <slot:fallback><div class="skeleton"></div></slot:fallback>
+  <slot:error><p>Couldn't load the orders.</p></slot:error>
+</Suspense>`}}</div></div>
+      <div class="tab"><h3>React and Vue</h3>
+        <div class="panel"><p>Use a React or Vue component as a tag inside a live page. Its events call your Go methods. <a href="islands.html">Islands</a></p>
+        {{code "html" `<!-- review.html -->
+<script setup>
+  import StarRating from "../islands/star-rating.vue"
+</script>
+
+<StarRating :value="Rating" @rate="Rate" />`}}</div></div>
+      <div class="tab"><h3>Tests</h3>
+        <div class="panel"><p>Drive a page from a Go test, through your app's own handler. No browser is needed. <a href="testing.html">Testing</a></p>
+        {{code "go" `// tests/feature/products_test.go
+func TestProducts(t *testing.T) {
+	app := tests.New(t)
+	page := livetest.Visit(t, app.Client, "/products")
+
+	page.SetRef("open", true)
+	form := page.Find("#product").Component()
+	form.Submit("Save", url.Values{"name": {""}, "price": {"5"}}).AssertInvalid("name")
+	form.Submit("Save", url.Values{"name": {"Mug"}, "price": {"5"}}).AssertValid()
+	page.AssertSee("Mug, 5")
+}`}}</div></div>
+    </div>
+  </section>
+
+  <section class="how wide">
+    <header><h2>Only what changed is sent</h2>
+    <p>The server draws the page as HTML first. After each event it sends the changed values, and the browser updates the page in place. <a href="how-it-works.html">How it works</a></p></header>
+    <div class="frame" data-demo>
+      <div class="editor">
+        {{code "go" `// counter.go
+func (c *Counter) Add(ctx context.Context, n int) error {
+	c.Count += n
+	return nil
+}`}}
+        {{code "html" `<!-- counter.html -->
+<h1>Count: {{.Count}}</h1>
+<button @click="Add(1)">+1</button>`}}
+      </div>
+      <div class="result">
+        <div class="screen">
+          <p class="count">Count: <span data-count>0</span></p>
+          <button type="button" class="button" data-add>+1</button>
+        </div>
+        <div class="wire" role="log" aria-label="Messages between the browser and the server">
+          <p><b>Browser sends</b><code data-sent>{"t":"event","name":"Add","args":{"$args":[1]},"ref":1}</code></p>
+          <p><b>Server answers</b><code data-got>[{"t":"ok","ref":1,"trees":[{"id":"c0","tree":{"u":{"0":<mark>"1"</mark>}}}],"v":2,"base":1}]</code></p>
+        </div>
+      </div>
+    </div>
+    <p class="note">This counter is a simulation: press +1. The messages have the form the real app sends, without its session key.</p>
+    <dl class="facts">
+      <div><dt>sent when one cell of a 1,000-row table changes</dt><dd>~70 bytes</dd></div>
+      <div><dt>of server time for that event</dt><dd>1.7 ms</dd></div>
+      <div><dt>of client script, compressed</dt><dd>~23 KB</dd></div>
+    </dl>
+    <p class="note"><a href="performance.html">More about performance</a></p>
+  </section>
+
+  <section class="also wide">
+    <h2>Also included</h2>
+    <ul>
+      <li><h3><a href="ui-kit.html">UI kit</a></h3><p>Buttons, fields, dialogs, date pickers and data tables. Use them as they are, or copy them into your app.</p></li>
+      <li><h3><a href="editor.html">Editor support</a></h3><p>Completion, go to definition and startup errors as you type, in VS Code or any editor with LSP.</p></li>
+      <li><h3><a href="navigation.html">Navigation</a></h3><p>Move between pages without a full reload, with the state you want in the address.</p></li>
+      <li><h3><a href="uploads.html">Uploads</a></h3><p>Files bound to a field, with progress.</p></li>
+      <li><h3><a href="reconnects.html">Reconnects</a></h3><p>When the connection drops, the page keeps what was typed and joins again.</p></li>
+      <li><h3><a href="observability.html">Observability</a></h3><p>OpenTelemetry metrics for every event, and a debug page for development.</p></li>
+    </ul>
+  </section>
+
+  <section class="other wide">
+    <div><h2>Not using Laravel?</h2>
+    <p>The same pages work with plain <code>net/http</code> and any router built on it.</p></div>
+    <p><a class="button plain" href="without-laravel.html">Use it without Laravel</a></p>
+  </section>
+</main>
