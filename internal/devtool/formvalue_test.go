@@ -103,11 +103,11 @@ func TestVetNamesInputsThatOpenEmpty(t *testing.T) {
 		`</form><input name="level">`,
 	})
 	var out strings.Builder
-	if err := vetTemplates(root, &out); err != nil {
+	if err := vetTemplates(root, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
-	if strings.Count(got, "opens it empty") != 2 || !strings.Contains(got, `level_form.html:1: live vet: the input "name" doesn't show LevelForm.Name, so an edit opens it empty and a save clears it; write v-model="Name" in place of its name`) || !strings.Contains(got, "level_form.html:3:") {
+	if strings.Count(got, "opens it empty") != 2 || !strings.Contains(got, `level_form.html:1:23: hint: the input "name" doesn't show LevelForm.Name, so an edit opens it empty and a save clears it; write v-model="Name" in place of its name`) || !strings.Contains(got, "level_form.html:3:") {
 		t.Error(got)
 	}
 }

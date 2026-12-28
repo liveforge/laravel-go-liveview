@@ -73,7 +73,7 @@ func TestLayoutScaffold(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out strings.Builder
-		err := vetTemplates(dir, &out)
+		err := vetTemplates(dir, false, &out)
 		if (err == nil) != test.valid {
 			t.Fatalf("vet %s: %v", test.body, err)
 		}

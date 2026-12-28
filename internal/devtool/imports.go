@@ -2,6 +2,7 @@ package devtool
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -156,6 +157,23 @@ func (s *lsp) importLine(uri, tag string) string {
 	return fmt.Sprintf("import %s from %q", pascal(tag), spec)
 }
 
+// inUI reports whether liveview's own kit has a component of this name.
+func (s *lsp) inUI(name string) bool {
+	if s.ui == nil {
+		s.ui = map[string]bool{}
+		dir := s.pkgDir(modPath + "/ui")
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if n := e.Name(); dir != "" && strings.HasSuffix(n, ".go") && !strings.HasSuffix(n, "_test.go") {
+				for _, c := range fileComponents(filepath.Join(dir, n)) {
+					s.ui[c.Name] = true
+				}
+			}
+		}
+	}
+	return s.ui[name]
+}
+
 // importEdit adds line to the file's <script setup>, or adds one.
 func importEdit(text, line string) map[string]any {
 	if from, _, ok := setupRange(text); ok {
@@ -200,6 +218,8 @@ func (s *lsp) diagnoseImports(uri, text string) []diag {
 		msg := fmt.Sprintf("<%s> is not imported", t.name)
 		if l := s.importLine(uri, kebab(t.name)); l != "" {
 			msg += "; add " + l + " to <script setup>"
+		} else if s.inUI(t.name) {
+			msg += fmt.Sprintf("; add import { %s } from \"live/ui\" to <script setup>", t.name)
 		}
 		out = append(out, diag{t.nameAt, t.nameTo, msg})
 	}

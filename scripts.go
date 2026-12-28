@@ -235,7 +235,7 @@ func checkPascalTags(file, src string, islands map[string]*islandFile, r *import
 	for _, m := range pascalTag.FindAllStringSubmatchIndex(src, -1) {
 		name := src[m[2]:m[3]]
 		lower := strings.ToLower(name)
-		if tagAttrs[lower] != nil || voidElements[lower] || strings.ToUpper(name) == name {
+		if tmplcheck.TagAttrs[lower] != nil || voidElements[lower] || strings.ToUpper(name) == name {
 			continue // <DIV>: HTML in capitals
 		}
 		hint := "; components and islands are imported in <script setup>"

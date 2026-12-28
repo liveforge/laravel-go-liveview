@@ -21,6 +21,7 @@ edge case, by topic.
 - [Layouts](#layouts)
 - [Component script rules](#component-script-rules)
 - [Observability](#observability)
+- [Debugging](#debugging)
 - [Performance](#performance)
 - [Browser and reconnects](#browser-and-reconnects)
 - [Transports](#transports)
@@ -2072,7 +2073,7 @@ into your project.
   a component, in `./components` by default. `--island=vue` (`react`,
   `svelte`; `-island` for make:component) writes an island file instead.
   Neither overwrites a file.
-- `live build`, `run`, `test`, `vet`, `install` and `list` run the same go
+- `live build`, `run`, `test`, `install` and `list` run the same go
   command with the overlay.
 - `live fmt [paths]` (`laravel live:fmt`) formats the `.html` templates in
   place, as gofmt does Go: one style, no options. It indents two spaces
@@ -2105,6 +2106,9 @@ into your project.
   `live` command. A step already done is left alone; an app with nothing
   missing is reported installed and not changed. `--dry-run` shows the
   diffs.
+- `live vet [-json]` (`laravel live:vet`) reports every mistake in the
+  templates, then runs `go vet`. See [Debugging](#debugging).
+- `live help` lists the commands.
 - `live doctor` (`laravel live:doctor`) checks the setup without changing
   it and exits non-zero on a problem, naming the command that fixes it.
 - `live sync` (`laravel live:sync`) copies the npm package from the Go
@@ -3043,8 +3047,8 @@ live one alike:
 
 ## Observability
 
-Each event logs through `slog` at Debug: page, handler, time and the
-reply's bytes. For metrics, set `Config.Observer`; `liveotel` (its own
+Each event logs through `slog` at Debug (in development, as a line at Info):
+page, handler, time and the reply's bytes. For metrics, set `Config.Observer`; `liveotel` (its own
 module) reports to OpenTelemetry:
 
 ```go
@@ -3055,8 +3059,63 @@ live.Config{Observer: liveotel.New(otel.GetMeterProvider())}
   session, page, component, handler, duration, bytes and error text.
 - In development, mount the debug page as pprof is mounted:
   `http.Handle("/_live/debug/", lv.Debug())`. It lists the sessions, and
-  for each its fields, live components and recent events. It answers
-  only with `Config.Dev`.
+  for each its fields, live components and recent events, as a page or as
+  JSON. It answers only with `Config.Dev`. A go.laravel.com app has it at
+  `/_live/debug` already (see [Debugging](#debugging)).
+
+## Debugging
+
+Most mistakes show before the app runs, and the rest show in the terminal.
+Both work the same for a person and for a coding agent.
+
+**Before it runs.** `live vet ./...` (`laravel live:vet`) checks every
+template against your Go code, then runs `go vet`:
+
+```text
+products.html:24:15: Products has no field or method Row (did you mean Rows?)
+products.html:28:15: Button has no prop "varient" and <button> takes no such attribute (did you mean variant?)
+products.html:29:49: Delete takes 1 arguments, the template passes 0
+```
+
+- It lists every mistake at once and exits 1 when there is one, so run it
+  in CI. A `hint:` is advice, and doesn't fail it.
+- `live vet -json ./...` prints one object a line: `file`, `line`, `column`,
+  `severity` (`error` or `warning`) and `message`.
+- The editor shows the same as you type.
+
+**While it runs**, with `APP_DEBUG=true` (`Config.Dev`), each event is a
+line in the app's log, beside its requests:
+
+```text
+LIVE    200  /products Products.Delete  3.1ms
+LIVE    422  /products ProductForm.Save [name price]  1.7ms
+```
+
+That is the page, the handler, and for a 422 the fields that failed. An
+error a script throws in the browser is logged there too, with its stack:
+`browser: products edit: Cannot read properties of undefined`.
+
+**The state of the open pages** is at `/_live/debug` in a go.laravel.com
+app with `APP_ENV=local` and `APP_DEBUG=true`. It lists the sessions, and
+for each the page's fields, its live components and theirs, and the last
+events. As JSON:
+
+```sh
+curl -H 'Accept: application/json' http://localhost:8000/_live/debug
+curl -H 'Accept: application/json' 'http://localhost:8000/_live/debug?s=SESSION'
+```
+
+Fields named for a password, secret or token are hidden. Elsewhere mount it
+yourself (see [Observability](#observability)); it answers only with
+`Config.Dev`.
+
+**A failed test** says what the page's error was, with the template's line:
+`GET /products: status 500: live: products.html:27: …`.
+
+**Coding agents.** In an app with `.agents/skills`, `live install` and
+`live upgrade` add `.agents/skills/live-pages/SKILL.md` and list it in
+`AGENTS.md`. It says where the installed version's docs are, and to use the
+commands above. It is written once and is yours to change.
 
 ## Performance
 

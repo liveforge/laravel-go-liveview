@@ -537,6 +537,21 @@ func embeds(t *typeInfo) []string {
 	return t.Embeds
 }
 
+// isLiveBase reports whether an embedded type is one of liveview's own,
+// whose members are known.
+func isLiveBase(e string) bool {
+	e = strings.TrimPrefix(e, "*")
+	i := strings.LastIndexByte(e, '.')
+	if i < 0 || e[:i] != "live" && e[:i] != modPath {
+		return false
+	}
+	return e[i+1:] == "Component" || e[i+1:] == "LiveComponent" || e[i+1:] == "Layout"
+}
+
+// livePromotes are the names a template may read through liveview's own
+// types; a document has a Title and Children without declaring them.
+var livePromotes = map[string]bool{"Loading": true, "LiveAttrs": true, "LiveMark": true, "LiveFall": true, "LiveClass": true, "Title": true, "Children": true}
+
 // member finds a field or method of t, through embedded module types;
 // open is true when t embeds an outside type that may have it.
 func member(t *typeInfo, name string, ts map[string]*typeInfo) (*fieldInfo, *methodInfo, bool) {
@@ -557,7 +572,7 @@ func member(t *typeInfo, name string, ts map[string]*typeInfo) (*fieldInfo, *met
 		for _, e := range embeds(t) {
 			et := named(e, ts)
 			if et == nil {
-				open = open || strings.Contains(e, ".")
+				open = open || strings.Contains(e, ".") && (!isLiveBase(e) || livePromotes[name])
 				continue
 			}
 			if f, m, o := find(et); f != nil || m != nil {

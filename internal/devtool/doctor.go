@@ -131,6 +131,7 @@ func doctor(root string, w io.Writer) error {
 	// The setup, by a dry run of live install's steps.
 	var out bytes.Buffer
 	s := &setup{root: root, module: modulePath(root), version: want, e: newEdits(root, true), w: &out}
+	s.e.check = true
 	if err := s.run(); err != nil {
 		return err
 	}

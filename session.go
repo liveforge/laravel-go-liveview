@@ -354,10 +354,14 @@ func (s *Session) Event(ctx context.Context, name string, args map[string]any) P
 // changed in it.
 func (s *Session) ComponentEvent(ctx context.Context, cid, name string, args map[string]any) Patch {
 	start := time.Now()
+	owner := ""
+	if s.e.cfg.Dev {
+		owner = s.ownerName(cid) // before it runs: a form may close as it saves
+	}
 	p := s.within(ctx, s.address(), func(ctx context.Context) Patch {
 		return s.componentEvent(ctx, cid, name, args)
 	})
-	s.observe(ctx, cid, name, start, p)
+	s.observe(ctx, cid, owner, name, start, p)
 	return p
 }
 
