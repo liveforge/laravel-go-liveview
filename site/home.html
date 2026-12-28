@@ -92,6 +92,18 @@ func (f *LevelForm) Rules() validation.Rules {
 		rule.Field(&f.Name, rule.Required),
 		rule.Field(&f.Level, rule.Required, rule.Min(1)))
 }`}}</div></div>
+      <div class="tab"><h3>Templates</h3>
+        <div class="panel"><p>Put <code>:if</code>, <code>:else-if</code>, <code>:else</code> and <code>:for</code> on any tag or component. Their values are Go expressions, checked against your struct. <a href="template-syntax.html#conditions-on-tags">Template syntax</a></p>
+        {{code "html" `<!-- products.html -->
+<p :if="len(Rows) == 0">No products yet.</p>
+<ul :else>
+  <li :for="_, row := range Rows" id="product-{{ row.ID }}">
+    {{ row.Name }}
+    <b :if="row.Stock == 0">Sold out</b>
+    <small :else-if="row.Stock < 5">Only {{ row.Stock }} left</small>
+    <Button :if='can("products.edit")' @click="Edit(row.ID)">Edit</Button>
+  </li>
+</ul>`}}</div></div>
       <div class="tab"><h3>Components</h3>
         <div class="panel"><p>Import a component and use it as a tag, with props and slots. A wrong prop or a missing import stops the app from starting, and the error names the line. <a href="components.html">Components</a></p>
         {{code "html" `<!-- orders.html -->
@@ -160,7 +172,7 @@ func (c *Counter) Add(ctx context.Context, n int) error {
 	return nil
 }`}}
         {{code "html" `<!-- counter.html -->
-<h1>Count: {{.Count}}</h1>
+<h1>Count: {{ Count }}</h1>
 <button @click="Add(1)">+1</button>`}}
       </div>
       <div class="result">

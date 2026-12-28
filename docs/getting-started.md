@@ -297,7 +297,8 @@ func (f *ProductForm) store(r *web.Request) error {
     <Button @click="add">Add product</Button>
   </header>
 
-  <ul class="divide-y divide-border rounded-lg border border-border">
+  <p :if="len(Rows) == 0" class="rounded-lg border border-border p-4">No products yet.</p>
+  <ul :else class="divide-y divide-border rounded-lg border border-border">
     <li :for="_, row := range Rows" id="product-{{ row.ID }}" class="flex items-center gap-3 p-4">
       <span class="flex-1">{{ row.Name }}, {{ row.Price }}</span>
       <Button variant="outline" size="sm" @click="edit(row)">Edit</Button>
@@ -312,6 +313,14 @@ func (f *ProductForm) store(r *web.Request) error {
   </Dialog>
 </main>
 ```
+
+`:if`, `:else-if` and `:else` draw a tag only when a condition holds, and
+`:for` repeats one, as `v-if` and `v-for` do in Vue. The values are Go
+expressions. Here the page says "No products yet." until there is a row,
+and then shows the list. They go on components too:
+`<Button :if='can("products.create")' @click="add">`. See
+[conditions on tags](reference.md#conditions-on-tags) and
+[loops on tags](reference.md#loops-on-tags).
 
 Lowercase names are the browser's and exported names are Go's. So
 `@click="add"` opens the dialog at once, with no request, while
@@ -358,6 +367,7 @@ func TestProducts(t *testing.T) {
 
 	other.Receive().AssertSee("Mug, 5")
 
+	page = livetest.Visit(t, app.Client, "/products")
 	page.Call("Delete", 1).Confirm().AssertDontSee("Mug, 5")
 }
 ```

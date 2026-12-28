@@ -61,7 +61,7 @@ func main() {
 
 ```html
 <!-- views/counter.html -->
-<h1>Count: {{.Count}}</h1>
+<h1>Count: {{ Count }}</h1>
 <button @click="Add(1)">+1</button>
 ```
 
@@ -170,7 +170,7 @@ func (p *Tasks) changed(ctx context.Context) {
 - `Mount`, `Title` and a few others are
   [lifecycle methods](reference.md#how-it-works). All are optional.
 - `live.Invalid` puts a message on one field. The template shows it with
-  `{{error "title"}}`. A form can also have [rules](reference.md#forms)
+  `{{ error("title") }}`. A form can also have [rules](reference.md#forms)
   that run before the handler.
 
 ## Add a component and a layout
@@ -211,18 +211,18 @@ var (
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{.Title}}</title>
+  <title>{{ Title }}</title>
 </head>
-<body>{{.Children}}</body>
+<body>{{ Children }}</body>
 </html>
 ```
 
 ```html
 <!-- views/components/card.html -->
 <section class="card">
-  <h1>{{.Title}}</h1>
-  {{.Children}}
-  {{if .Footer}}<footer>{{.Footer}}</footer>{{end}}
+  <h1>{{ Title }}</h1>
+  {{ Children }}
+  <footer :if='Footer != ""'>{{ Footer }}</footer>
 </section>
 ```
 
@@ -237,22 +237,25 @@ The page imports the card and uses it as a tag:
 <Card title="Tasks">
   <form @submit="Add">
     <input name="title" placeholder="What needs doing?" aria-label="Task">
-    {{error "title"}}
+    {{ error("title") }}
     <button>Add</button>
   </form>
 
-  <ul>
-    {{range .Tasks}}
-      <li id="task-{{.ID}}">
-        <button @click="Toggle(.ID)">{{if .Done}}Undo{{else}}Done{{end}}</button>
-        {{.Title}}
-      </li>
-    {{end}}
+  <p :if="len(Tasks) == 0">Nothing to do.</p>
+  <ul :else>
+    <li :for="_, t := range Tasks" id="task-{{ t.ID }}">
+      <button @click="Toggle(t.ID)">{{ t.Done ? "Undo" : "Done" }}</button>
+      {{ t.Title }}
+    </li>
   </ul>
 
-  <slot:footer>{{.Left}} left</slot:footer>
+  <slot:footer>{{ Left }} left</slot:footer>
 </Card>
 ```
+
+`:if` and `:else` draw one tag or the other, and `:for` repeats a tag. Their
+values are Go expressions. See
+[conditions on tags](reference.md#conditions-on-tags).
 
 Give each item of a list an `id`, as here. A list that changes order then
 moves its items and doesn't send them again.
@@ -341,9 +344,9 @@ func TestTasks(t *testing.T) {
 
 	page.Submit("Add", url.Values{"title": {""}}).AssertInvalid("title")
 	page.Submit("Add", url.Values{"title": {"Buy milk"}}).AssertSee("Buy milk")
-	page.Find("#task-1 button").Click().AssertSee("0 left")
-
 	other.Receive().AssertSee("Buy milk") // the second tab
+
+	c.Visit("/").Find("#task-1 button").Click().AssertSee("0 left")
 }
 ```
 
@@ -359,7 +362,7 @@ To ship one binary, embed the templates: add `//go:embed views` above
 - [Events](reference.md#events): what a handler can take and return.
 - [Forms](reference.md#forms): rules, `v-model` and forms in dialogs.
 - [Components](reference.md#components): props, slots and imports.
-- [Go syntax in templates](reference.md#go-syntax-in-templates): write
-  `{{ Count > 0 ? "some" : "none" }}`, `:if` and `:for`.
+- [Go syntax in templates](reference.md#go-syntax-in-templates):
+  expressions, bound attributes, `:if` and `:for`.
 - [Editor support](reference.md#editor-support-vs-code): completion, and
   the startup errors as you type.
