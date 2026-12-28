@@ -7,6 +7,10 @@ its methods handle events. After each event the server sends only what
 changed, over HTTP, server-sent events or a websocket. You don't need a
 JavaScript build step.
 
+**Documentation:** <https://liveforge.github.io/laravel-go-liveview/>. New here?
+Start with [Getting started](docs/getting-started.md) in a Laravel for Go app, or
+[Without Laravel](docs/without-laravel.md).
+
 ## Install
 
 **In a go.laravel.com app**, from the app's folder:

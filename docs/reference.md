@@ -284,7 +284,7 @@ type LevelForm struct {
 
 func (f *LevelForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Name, rule.Required, model.Unique[models.Level]().Ignore(f.ID)),
+		rule.Field(&f.Name, rule.Required, model.Unique[models.Level]("name").Ignore(f.ID)),
 		rule.Field(&f.Level, rule.Required, rule.Min(1)))
 }
 
