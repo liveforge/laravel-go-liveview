@@ -8,20 +8,24 @@ import (
 	"go.laravel.com/view"
 )
 
-// Guarded is a live page or component whose every event needs a
-// permission, as a route behind a permission middleware does:
+// Guarded is a live page or component that needs a permission to load
+// (its Mount, Update and HandleParams) and for its every event, as a
+// route behind a permission middleware does:
 //
 //	func (*OrderRefunds) Permission() string { return "orders.refund" }
 //
 // The page route's middleware still run first. Then the signed-in user's
 // Can(string) bool, the check {{if can "orders.refund"}} makes, decides;
-// without the permission the event is refused with the framework's 403,
-// "This action is unauthorized.", and the handler doesn't run.
+// without the permission the load or the event is refused with the
+// framework's 403, "This action is unauthorized.", and no hook or handler
+// runs. A component without those hooks still draws, for its events alone
+// are guarded; what a data method of it returns isn't.
 type Guarded interface {
 	Permission() string
 }
 
-// GuardedBy is a live page or component whose events need every
+// GuardedBy is a live page or component whose events (not its Mount,
+// which the list may follow) need every
 // permission Permissions names, which may follow its state:
 //
 //	func (c *DocumentRemoval) Permissions(ctx context.Context) ([]string, error) {
@@ -56,22 +60,41 @@ func permissions(next live.HandlerFunc) live.HandlerFunc {
 			}
 			needs = append(needs, more...)
 		}
-		if len(needs) == 0 {
-			return next(ctx, e)
-		}
-		var user any
-		if f, ok := view.Funcs(ctx)["user"].(func() any); ok {
-			user = f()
-		}
-		for _, name := range needs {
-			allowed, err := userCan(user, name)
-			if err != nil {
-				return err
-			}
-			if err := auth.Allow(allowed); err != nil {
-				return err
-			}
+		if err := userMay(ctx, needs); err != nil {
+			return err
 		}
 		return next(ctx, e)
 	}
+}
+
+// guardLoad is the engine's Config.Guard: a Guarded page or component
+// loads nothing for a user without its permission. A GuardedBy's list may
+// follow what Mount loads, so it guards the events alone.
+func guardLoad(ctx context.Context, target any) error {
+	if g, ok := target.(Guarded); ok {
+		return userMay(ctx, []string{g.Permission()})
+	}
+	return nil
+}
+
+// userMay is the framework's 403 unless the signed-in user has every
+// permission in needs.
+func userMay(ctx context.Context, needs []string) error {
+	if len(needs) == 0 {
+		return nil
+	}
+	var user any
+	if f, ok := view.Funcs(ctx)["user"].(func() any); ok {
+		user = f()
+	}
+	for _, name := range needs {
+		allowed, err := userCan(user, name)
+		if err != nil {
+			return err
+		}
+		if err := auth.Allow(allowed); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -241,6 +241,9 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.Inject == nil {
 		p.cfg.Inject = p.inject
 	}
+	if p.cfg.Guard == nil {
+		p.cfg.Guard = guardLoad
+	}
 	if p.cfg.Validate == nil {
 		p.cfg.Validate = validateForm
 	}

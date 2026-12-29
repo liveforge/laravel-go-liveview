@@ -282,6 +282,11 @@ type Config struct {
 	// Mount and Init, and again at the start of every callback.
 	Inject func(ctx context.Context, v any)
 
+	// Guard decides whether a page or component may load: it runs before
+	// its Mount, Update and HandleParams, when it has them, and an error
+	// is as theirs. livelaravel asks for its Permission.
+	Guard func(ctx context.Context, target any) error
+
 	// Bus carries Publish between the app's processes, so a page on one
 	// server hears what another publishes. Nil: this process only.
 	Bus Bus

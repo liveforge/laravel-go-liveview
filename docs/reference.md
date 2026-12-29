@@ -1950,12 +1950,20 @@ livelaravel.New().Services(func(ctx context.Context) any { return services.From(
   route's middleware still run first, so a page needs no `Permission`
   when its route already asks for one. Hiding the button that sends the
   event (`{{if can "orders.refund"}}`) is the template's part; the
-  permission is what protects it. `Mount` and renders aren't events, so
-  data that needs the permission loads in a handler, not in `Mount`.
+  permission is what protects it.
+
+  The same `Permission` guards what the component loads: without it, its
+  `Mount` and `Update` (a page's `Mount` and `HandleParams`) don't run, and
+  answer with the 403 as if they had returned it. On an `async` tag the
+  component says so in its own place; otherwise the page around it answers
+  403, so leave the component out for others: `:if='can("orders.refund")'`.
+  A component without those hooks still draws. Its data methods aren't
+  guarded: load what needs the permission in `Mount`.
 
   When the permissions follow the component's state, or an event needs
   more than one, it says `Permissions` instead (`livelaravel.GuardedBy`);
-  the user needs every one it names:
+  the user needs every one it names. These guard events only, since the
+  list may follow what `Mount` loads:
 
   ```go
   func (c *DocumentRemoval) Permissions(ctx context.Context) ([]string, error) {

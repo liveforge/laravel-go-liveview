@@ -135,6 +135,13 @@ func callHook(v reflect.Value, name string, ctx context.Context, r *http.Request
 	if !m.IsValid() {
 		return nil
 	}
+	if name == "Mount" || name == "Update" || name == "HandleParams" {
+		if guard, ok := ctx.Value(guardKey{}).(func(context.Context, any) error); ok {
+			if err := guard(ctx, v.Interface()); err != nil {
+				return err
+			}
+		}
+	}
 	mt := m.Type()
 	args := make([]reflect.Value, mt.NumIn())
 	for i := range args {
