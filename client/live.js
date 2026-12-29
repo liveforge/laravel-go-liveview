@@ -2209,7 +2209,7 @@
     for (const fn of page.mounts) {
       try {
         const undo = fn();
-        if (typeof undo === "function") page.effects.push({ stop: undo });
+        if (typeof undo === "function") page.effects.push({ stop: undo, keep: true }); // until the page goes
       } catch (e) {
         scriptError(root, page.tag.slice(5) + " onMount", e);
       }
