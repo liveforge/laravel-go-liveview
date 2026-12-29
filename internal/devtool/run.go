@@ -6,13 +6,44 @@ package devtool
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
 // Usage is the command line Run accepts.
-const Usage = "live dev | new page|component|layout Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [liveui@version] | init | install [--dry-run] [--version v] | doctor | sync | add <component>... [--dry-run] [--force] [--list] | version [go args]"
+const Usage = "live help | dev | new page|component|layout Name [dir] [--island=vue] | fmt [paths] | lsp | types | build | run | test | vet | install | list | overlay | register | clean | upgrade [version] [liveui@version] | init | install [--dry-run] [--version v] | doctor | sync | add <component>... [--dry-run] [--force] [--list] | version [go args]"
+
+const helpText = `live runs the go command with your live pages and components registered.
+
+Check
+  live vet [-json] [packages]  every mistake in the templates, then go vet
+  live test [packages]         go test
+  live doctor                  the setup: versions, npm package, layout
+
+Work
+  live dev                     run the app, and rebuild when a file changes
+  live new page Orders [dir]   a page's struct, template and test
+  live new component Card [dir] [--island=vue]
+  live new layout Admin [dir] [--live]
+  live add dialog              copy a ui kit component into the app (--list, --dry-run)
+  live fmt [paths]             format the templates
+  live types                   TypeScript types for component scripts
+  live lsp                     the language server for editors
+
+Build and set up
+  live build | run | list      the go command
+  live install [--dry-run]     set liveview up in a go.laravel.com app
+  live upgrade [version]       move everything to one version
+  live sync                    copy the npm package, before npm ci
+  live register                write the registrations, for plain go build
+  live overlay | clean         the build overlay's path; remove it
+  live version
+
+Docs: https://liveforge.github.io/laravel-go-liveview/
+`
 
 // ErrUsage is returned for an unknown command.
 var ErrUsage = errors.New("usage: " + Usage)
@@ -20,6 +51,10 @@ var ErrUsage = errors.New("usage: " + Usage)
 // Run runs one live command (dev, build, overlay, ...) in the Go module
 // of the working directory.
 func Run(cmd string, args []string) error {
+	if cmd == "help" || cmd == "-h" || cmd == "--help" {
+		fmt.Print(helpText)
+		return nil
+	}
 	if cmd == "lsp" {
 		return ServeLSP(os.Stdin, os.Stdout)
 	}
@@ -101,9 +136,23 @@ func goCommand(ov *overlay, root, cmd string, args []string) error {
 		return err
 	}
 	if cmd == "vet" {
-		if err := vetTemplates(root, os.Stderr); err != nil {
+		// Both run, so one look shows what is wrong in Go and templates.
+		i := slices.IndexFunc(args, func(a string) bool { return a == "-json" || a == "--json" })
+		if i >= 0 {
+			args = slices.Delete(slices.Clone(args), i, i+1)
+		}
+		out := io.Writer(os.Stderr)
+		if i >= 0 {
+			out = os.Stdout
+		}
+		bad := vetTemplates(root, i >= 0, out)
+		if len(args) == 0 {
+			args = []string{"./..."}
+		}
+		if err := goTool(ov, cmd, args); err != nil {
 			return err
 		}
+		return bad
 	}
 	if cmd == "build" && !SkipAssets {
 		ensureNPM(root, os.Stderr)
@@ -111,6 +160,11 @@ func goCommand(ov *overlay, root, cmd string, args []string) error {
 			return err
 		}
 	}
+	return goTool(ov, cmd, args)
+}
+
+// goTool is the go command with the overlay.
+func goTool(ov *overlay, cmd string, args []string) error {
 	c := exec.Command("go", append([]string{cmd, "-overlay=" + ov.file()}, args...)...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return c.Run()

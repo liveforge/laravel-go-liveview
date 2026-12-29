@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/liveforge/laravel-go-liveview/internal/tmplcheck"
 )
 
 // A component's template may have another component as its root, as in
@@ -75,7 +77,7 @@ func componentRoot(file, src string, at int, tag *tagToken, live bool, own []str
 
 // noWrap are the elements that stand only in a parent of their own kind,
 // so <lv-c> can't come between: a browser moves it, or drops it.
-var noWrap = set("tr", "td", "th", "thead", "tbody", "tfoot", "caption", "colgroup", "col", "li", "dt", "dd", "option", "optgroup", "summary", "legend")
+var noWrap = tmplcheck.Set("tr", "td", "th", "thead", "tbody", "tfoot", "caption", "colgroup", "col", "li", "dt", "dd", "option", "optgroup", "summary", "legend")
 
 // resolveRoots follows each component whose root is a component to the
 // element the attributes land on in the end.

@@ -378,4 +378,5 @@ func (s *Session) connection(delta int) {
 	for _, fn := range fns {
 		fn(after == 0)
 	}
+	s.setLeft(after == 0)
 }

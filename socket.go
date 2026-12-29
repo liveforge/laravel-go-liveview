@@ -40,7 +40,7 @@ var errorsJS []byte
 
 // clientMsg is what the browser sends.
 type clientMsg struct {
-	T    string         `json:"t"` // "join", "event", "resync" or "patch"
+	T    string         `json:"t"` // "join", "event", "resync", "patch" or "seen"
 	Ref  int            `json:"ref"`
 	S    string         `json:"s,omitempty"`
 	Name string         `json:"name,omitempty"`
@@ -151,6 +151,7 @@ func (e *Engine) Runtime() http.Handler {
 		}
 		serveJS(w, r, src, "")
 	})
+	mux.HandleFunc("POST "+e.cfg.Prefix+"/browser-error", e.serveBrowserError)
 	mux.HandleFunc("GET "+e.cfg.Prefix+"/ws", e.serveSocket)
 	mux.HandleFunc("POST "+e.cfg.Prefix+"/f/{id}/{post}", e.serveComponentPost)
 	mux.HandleFunc("POST "+e.cfg.Prefix+"/s/{id}", e.servePost)

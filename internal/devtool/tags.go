@@ -24,6 +24,23 @@ func (a xattr) prop() string { return strings.TrimPrefix(a.name, ":") }
 // scanTags finds the component tags of a template, skipping {{actions}}.
 func scanTags(src string) []xtag { return scanTagsOf(src, false) }
 
+// rawTextEnd is the end of a <script> or <style> opening at i, whose text
+// holds no tags (TypeScript's querySelector<HTMLSelectElement> isn't one),
+// or i when there is none there.
+func rawTextEnd(src string, i int) int {
+	for _, name := range []string{"script", "style"} {
+		rest, ok := strings.CutPrefix(src[i+1:], name)
+		if !ok || rest == "" || !strings.ContainsRune(" \t\r\n>", rune(rest[0])) {
+			continue
+		}
+		if k := strings.Index(rest, "</"+name); k >= 0 {
+			return i + 1 + len(name) + k + len(name) + 2
+		}
+		return len(src)
+	}
+	return i
+}
+
 // scanAllTags finds every element tag of a template.
 func scanAllTags(src string) []xtag { return scanTagsOf(src, true) }
 
@@ -39,6 +56,12 @@ func scanTagsOf(src string, all bool) []xtag {
 		}
 		if src[i] != '<' || i+1 >= len(src) {
 			continue
+		}
+		if !all {
+			if end := rawTextEnd(src, i); end > i {
+				i = end - 1
+				continue
+			}
 		}
 		if all && !(src[i+1] >= 'a' && src[i+1] <= 'z' || src[i+1] >= 'A' && src[i+1] <= 'Z') || !all && !strings.HasPrefix(src[i+1:], "x-") && !(src[i+1] >= 'A' && src[i+1] <= 'Z') {
 			continue

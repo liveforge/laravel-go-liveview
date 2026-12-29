@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"text/template/parse"
+
+	"github.com/liveforge/laravel-go-liveview/internal/tmplcheck"
 )
 
 // Components are Go structs with a template each, used as tags by the
@@ -989,6 +991,25 @@ func line(src string, i int) int { return strings.Count(src[:i], "\n") + 1 }
 // numbers.
 func (c *compiler) compile(src string) (string, error) { return c.compileAt(src, src, 0) }
 
+var capitalTag = regexp.MustCompile(`<(/?)([A-Z]\w*)[^<>]*?(/?)>`)
+
+// lastOpenComponent is the capitalized tag src leaves open, "" for none.
+func lastOpenComponent(src string) string {
+	var open []string
+	for _, m := range capitalTag.FindAllStringSubmatch(src, -1) {
+		switch {
+		case m[1] == "" && m[3] == "":
+			open = append(open, m[2])
+		case m[1] == "/" && len(open) > 0:
+			open = open[:len(open)-1]
+		}
+	}
+	if len(open) == 0 {
+		return ""
+	}
+	return open[len(open)-1]
+}
+
 func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 	var out strings.Builder
 	at, from := 0, 0 // the file's line at the last mark, and where that is in out
@@ -1049,7 +1070,11 @@ func (c *compiler) compileAt(file, src string, offset int) (string, error) {
 				return "", fmt.Errorf("%s:%d: %v", c.file, line(file, offset+i), err)
 			}
 			if strings.HasPrefix(tag.name, "x-slot:") {
-				return "", fmt.Errorf("%s:%d: <%s> belongs directly inside a component tag", c.file, line(file, offset+i), tag.name)
+				msg := fmt.Sprintf("<%s> belongs directly inside a component tag", strings.TrimPrefix(tag.name, "x-"))
+				if around := lastOpenComponent(src[:i]); around != "" {
+					msg += fmt.Sprintf(", and <%s> isn't one here: import %s in <script setup>", around, around)
+				}
+				return "", fmt.Errorf("%s:%d: %s", c.file, line(file, offset+i), msg)
 			}
 			end := tag.end
 			var children string
@@ -1218,9 +1243,37 @@ func (c *compiler) actionAttrs(t *tagToken, a tagAttr, ln int) ([]tagAttr, error
 	return out, nil
 }
 
+// confirmAttrs reads confirm, confirm-label and confirm-tone on a tag that
+// does something (an @event, or a form that posts) as the client's
+// lv-confirm ones. A component with a prop of that name keeps it.
+func confirmAttrs(t *tagToken, props map[string]propField) {
+	acts := strings.EqualFold(t.name, "form")
+	for _, a := range t.attrs {
+		acts = acts || isEventAttr(a.name)
+	}
+	if !acts {
+		return
+	}
+	for i, a := range t.attrs {
+		name := strings.TrimPrefix(a.name, ":")
+		if _, prop := props[name]; prop {
+			continue
+		}
+		switch name {
+		case "confirm", "confirm-label", "confirm-tone":
+			t.attrs[i].name = strings.TrimSuffix(a.name, name) + "lv-" + name
+		}
+	}
+}
+
 // compileAttrs replaces a tag's @event attributes with lv-* ones.
 func (c *compiler) compileAttrs(t *tagToken, ln int) ([]tagAttr, error) {
 	var out []tagAttr
+	var props map[string]propField
+	if cf := c.comps[strings.TrimPrefix(t.name, "x-")]; cf != nil && cf.ct != nil {
+		props = cf.ct.props
+	}
+	confirmAttrs(t, props)
 	for _, a := range t.attrs {
 		if a.name == "lv-loading" {
 			// Shown only while its events run: hidden until then, from
@@ -1611,6 +1664,16 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			args = append(args, strconv.Quote("$async"), expr)
 			continue
 		}
+		if key == "delay" && hasAsync(tag, ct) {
+			if n, err := strconv.Atoi(a.value); !dynamic && !strings.Contains(a.value, "{{") && (err != nil || n < 0) {
+				return "", fmt.Errorf("%s:%d: <%s delay=%q>: it is how many milliseconds to wait before what :if=\"Loading\" shows, such as delay=\"500\"", c.file, ln, tag.name, a.value)
+			}
+			args = append(args, strconv.Quote("$delay"), expr)
+			continue
+		}
+		if key == waitAttr && cf.rootTag == "" && ct.attrs < 0 {
+			continue // no one element to hold back: it shows at once
+		}
 		if key == "key" {
 			hasKey = true
 			args = append(args, strconv.Quote("$key"), expr)
@@ -1629,7 +1692,7 @@ func (c *compiler) call(file string, tag *tagToken, children string, childOffset
 			event, _, _ := strings.Cut(strings.TrimPrefix(key, "lv-"), "-")
 			return "", fmt.Errorf("%s:%d: <%s @%s>: %s's template has no single root element for the event to land on; wrap it in one element, or mark one with attrs", c.file, ln, tag.name, event, ct.typ.Name())
 		}
-		if ct.attrs < 0 && !extraAllowed(key, cf.rootTag) {
+		if ct.attrs < 0 && !tmplcheck.ExtraAllowed(key, cf.rootTag) {
 			hint := ""
 			if cf.rootTag == "" {
 				hint = "; to let attributes through, mark an element in its template with attrs"

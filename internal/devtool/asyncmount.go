@@ -2,7 +2,9 @@ package devtool
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -10,6 +12,8 @@ import (
 // complete, check and explain it, and the Loading its template reads.
 
 const asyncDoc = "Draws the component at once, from its props, and runs its Mount in the background. What the user types meanwhile stays, and an event such as Save waits until it has loaded. Its template can read `Loading`."
+
+const delayDoc = "How many milliseconds to wait before what `:if=\"Loading\"` shows, such as a skeleton: a load that ends sooner shows none. Without it, the app's `Config.LoadingDelay`, 200. `delay=\"0\"` shows it at once."
 
 // loadingMethod is every component's Loading.
 var loadingMethod = &methodInfo{Name: "Loading", Signature: "func (c *Component) Loading() bool",
@@ -79,6 +83,37 @@ func asyncAttr(t xtag, c *compInfo) *xattr {
 	return nil
 }
 
+// delayAttr is the delay of a tag's async.
+func delayAttr(t xtag, c *compInfo) *xattr {
+	if asyncAttr(t, c) == nil {
+		return nil
+	}
+	for _, p := range c.Props {
+		if p.Name == "delay" {
+			return nil
+		}
+	}
+	for i, a := range t.attrs {
+		if a.prop() == "delay" {
+			return &t.attrs[i]
+		}
+	}
+	return nil
+}
+
+// delayAt is the delay at off.
+func (s *lsp) delayAt(text string, off int) (doc string, at, to int) {
+	comps := s.componentsFor(text)
+	for _, t := range scanTags(text) {
+		if c := comps[t.component()]; c != nil && off >= t.start && off <= t.end {
+			if a := delayAttr(t, c); a != nil && off >= a.nameAt && off <= a.nameTo {
+				return delayDoc, a.nameAt, a.nameTo
+			}
+		}
+	}
+	return "", 0, 0
+}
+
 func (s *lsp) diagnoseAsync(text string) []diag {
 	var out []diag
 	comps := s.componentsFor(text)
@@ -86,6 +121,15 @@ func (s *lsp) diagnoseAsync(text string) []diag {
 		c := comps[t.component()]
 		if c == nil {
 			continue
+		}
+		if a := delayAttr(t, c); a != nil && a.name == "delay" {
+			v := ""
+			if a.valAt >= 0 {
+				v = text[a.valAt:a.valTo]
+			}
+			if n, err := strconv.Atoi(v); !strings.Contains(v, "{{") && (err != nil || n < 0) {
+				out = append(out, diag{a.nameAt, a.nameTo, fmt.Sprintf("<%s delay=%q>: it is a number of milliseconds, such as delay=\"500\"", t.name, v)})
+			}
 		}
 		if a := asyncAttr(t, c); a != nil {
 			if why := s.asyncBlocked(c); why != "" {
@@ -98,6 +142,11 @@ func (s *lsp) diagnoseAsync(text string) []diag {
 
 // asyncItem completes async in the tag of a component that loads.
 func (s *lsp) asyncItem(c *compInfo, set map[string]bool) []map[string]any {
+	if set["async"] && !set["delay"] {
+		if _, m, _ := member(s.typeOfComp(c), "Mount", s.types); m != nil && !slices.ContainsFunc(c.Props, func(p propInfo) bool { return p.Name == "async" || p.Name == "delay" }) {
+			return []map[string]any{{"label": "delay", "kind": 14, "detail": "directive", "documentation": delayDoc, "insertText": `delay="$0"`, "insertTextFormat": 2, "sortText": "3delay"}}
+		}
+	}
 	if m, _ := s.loader(c); set["async"] || m == nil || s.asyncBlocked(c) != "" {
 		return nil
 	}

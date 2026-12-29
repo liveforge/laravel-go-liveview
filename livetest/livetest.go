@@ -106,6 +106,7 @@ type state struct {
 	prefix   string
 	b        *treeclient.Browser
 	ref      int
+	v        int              // the version of the trees it holds
 	filled   map[*node]string // values Fill typed into plain inputs, by element
 	refs     map[string]any   // the page script's refs, as the browser holds them
 	dom      *node            // the parsed page, until the next change
@@ -136,6 +137,8 @@ type msg struct {
 	Valid   bool                `json:"valid,omitempty"`
 	Pending bool                `json:"pending,omitempty"`
 	Refs    map[string]any      `json:"refs,omitempty"`
+	V       int                 `json:"v,omitempty"`
+	Base    int                 `json:"base,omitempty"`
 	Layout  *layoutChange       `json:"layout,omitempty"`
 }
 
@@ -535,6 +538,19 @@ func (p *Page) apply(msgs []msg) {
 		if m.T == "reload" {
 			p.t.Fatalf("livetest: the session is gone (the server asked for a reload): %s", whyGone(m.Why))
 		}
+		switch {
+		case m.V == 0:
+		case m.T != "render" && m.V <= p.v:
+			m.Trees = nil // an older one, which a resync's trees had already
+		case m.Base != 0 && m.Base != p.v:
+			// One the server sent on its own (what the page published
+			// itself, say) is still on its way: ask for every tree, as
+			// the browser does.
+			m.Trees = nil
+			p.send(map[string]any{"t": "resync"})
+		default:
+			p.v = m.V
+		}
 		if len(m.Trees) > 0 {
 			if err := p.b.Apply(m.Trees); err != nil {
 				p.t.Fatalf("livetest: applying a reply: %v", err)
@@ -580,7 +596,13 @@ func mustJSON(t testing.TB, v any) []byte {
 	return b
 }
 
+var pageTitle = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+
 func clip(s string) string {
+	// An error page in full hides what it says: its title is the error.
+	if m := pageTitle.FindStringSubmatch(s); m != nil && strings.HasPrefix(strings.TrimSpace(s), "<") {
+		return strings.TrimSpace(html.UnescapeString(m[1]))
+	}
 	if len(s) > 2000 {
 		return s[:2000] + "…"
 	}

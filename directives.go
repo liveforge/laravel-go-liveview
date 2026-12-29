@@ -2,6 +2,7 @@ package live
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -140,7 +141,7 @@ func ifChain(file, whole, src string, offset, i int, t *tagToken) (string, int, 
 		default:
 			out.WriteString("{{else}}")
 		}
-		s, after, err := ifBranch(file, whole, src, offset, i, t, a)
+		s, after, err := ifBranch(file, whole, src, offset, i, t, a, kind != "else" && saysLoading(a.value))
 		if err != nil {
 			return "", 0, err
 		}
@@ -184,9 +185,22 @@ func ifChain(file, whole, src string, offset, i int, t *tagToken) (string, int, 
 	}
 }
 
+// waitAttr marks what shows only while its component loads: the browser
+// shows it once the load has taken its delay (asyncmount.go).
+const waitAttr = "data-lv-wait"
+
+var (
+	loadingRead = regexp.MustCompile(`(?:^|[\s(&|])\$?\.?Loading\b`)
+	loadingNot  = regexp.MustCompile(`(?:!|\bnot\b)[\s(]*\$?\.?Loading\b`)
+)
+
+func saysLoading(cond string) bool {
+	return loadingRead.MatchString(cond) && !loadingNot.MatchString(cond)
+}
+
 // ifBranch is one tag of a chain without its directive: the tag, or a
 // <template>'s children alone, with the chains inside rewritten too.
-func ifBranch(file, whole, src string, offset, i int, t *tagToken, a tagAttr) (string, int, error) {
+func ifBranch(file, whole, src string, offset, i int, t *tagToken, a tagAttr, waits bool) (string, int, error) {
 	// The directive goes with the space before it; in the tag, its lines
 	// are kept as plain line breaks.
 	at := a.at
@@ -194,6 +208,9 @@ func ifBranch(file, whole, src string, offset, i int, t *tagToken, a tagAttr) (s
 		at--
 	}
 	start := src[i:at] + strings.Repeat("\n", strings.Count(src[at:a.to], "\n")) + src[a.to:t.end]
+	if name := i + 1 + len(t.name); waits && name <= at {
+		start = src[i:name] + " " + waitAttr + start[name-i:]
+	}
 	if t.selfClosing || voidElements[strings.ToLower(t.name)] {
 		if strings.EqualFold(t.name, "template") {
 			return lineBreaks(src[i:t.end]), t.end, nil

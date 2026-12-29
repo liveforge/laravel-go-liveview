@@ -317,6 +317,8 @@ func (s *lsp) diagnoseEvents(uri, text string) []diag {
 						msg += fmt.Sprintf(" (did you mean %s?)", dm)
 					}
 					out = append(out, diag{c[0], c[1], msg})
+				case m.Handler && c[1] < a.valTo && text[c[1]] == '(' && !variadic(m) && countArgs(text[c[1]:a.valTo]) >= 0 && countArgs(text[c[1]:a.valTo]) != len(m.Params):
+					out = append(out, diag{c[0], c[1], fmt.Sprintf("%s takes %d arguments, the template passes %d", name, len(m.Params), countArgs(text[c[1]:a.valTo]))})
 				case !m.Handler:
 					out = append(out, diag{c[0], c[1], fmt.Sprintf("%s.%s %s to answer an event", t.Name, name, needs(m))})
 				}
@@ -324,6 +326,44 @@ func (s *lsp) diagnoseEvents(uri, text string) []diag {
 		}
 	}
 	return out
+}
+
+func variadic(m *methodInfo) bool {
+	return len(m.Params) > 0 && strings.Contains(m.Params[len(m.Params)-1], "...")
+}
+
+// countArgs is how many arguments a call passes, from its "("; -1 when
+// it isn't closed.
+func countArgs(call string) int {
+	depth, n, some := 0, 1, false
+	var quote byte
+	for i := 0; i < len(call); i++ {
+		c := call[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+			continue
+		case c == '\'' || c == '"' || c == '`':
+			quote, some = c, true
+		case c == '(' || c == '[' || c == '{':
+			depth++
+			some = some || depth > 1
+		case c == ')' || c == ']' || c == '}':
+			if depth--; depth == 0 {
+				if !some {
+					return 0
+				}
+				return n
+			}
+		case c == ',' && depth == 1:
+			n++
+		case c != ' ' && c != '\t' && c != '\n':
+			some = true
+		}
+	}
+	return -1
 }
 
 // needs says what keeps a method from being a handler.

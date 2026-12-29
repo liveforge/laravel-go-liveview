@@ -149,13 +149,17 @@ func fileComponents(path string) []*compInfo {
 			if c.Doc == "" && len(g.Specs) == 1 {
 				c.Doc = strings.TrimSpace(g.Doc.Text())
 			}
-			embeds := false
+			embeds, layout := false, false
 			for _, fld := range st.Fields.List {
+				if strings.HasPrefix(types.ExprString(fld.Type), alias+".Watch[") {
+					c.Why = "its live.Watch" // drawn again on its own; never a prop
+					continue
+				}
 				if len(fld.Names) == 0 {
 					switch e := fld.Type.(type) {
 					case *ast.SelectorExpr:
 						if x, ok := e.X.(*ast.Ident); ok && x.Name == alias && (e.Sel.Name == "Component" || e.Sel.Name == "LiveComponent" || e.Sel.Name == "Layout") {
-							embeds, c.Live = true, e.Sel.Name == "LiveComponent"
+							embeds, c.Live, layout = true, e.Sel.Name == "LiveComponent", e.Sel.Name == "Layout"
 						} else if c.base == "" {
 							c.base = e.Sel.Name
 						}
@@ -215,6 +219,9 @@ func fileComponents(path string) []*compInfo {
 					p.Line, p.Col = pp.Line, pp.Column
 					c.Props = append(c.Props, p)
 				}
+			}
+			if c.Why != "" {
+				c.Live = c.Live || !layout
 			}
 			if embeds {
 				c.base = ""

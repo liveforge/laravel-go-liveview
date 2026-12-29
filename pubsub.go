@@ -37,7 +37,8 @@ type listener struct {
 	topic string
 	typ   reflect.Type
 	fn    func(ctx context.Context, msg any) error
-	base  *base // the request the listener was registered in, for Within
+	base  *base       // the request the listener was registered in, for Within
+	watch *rowWatcher // a Watch's, which decides itself: see nudgeLocal
 	// gone runs once the listener is removed (its page, component or
 	// session went), outside the hub's lock.
 	gone func()
@@ -236,6 +237,9 @@ func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 	s.injectAll(ctx)
 	s.js, s.emits = nil, nil
 	path, first, around := "", true, false
+	s.own.start()
+	defer s.endOwn()
+	ctx = s.forWatches(ctx, batch)
 	for _, in := range batch {
 		l := in.l
 		if l.path != "" && s.comps[l.path] == nil {
@@ -245,7 +249,14 @@ func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 		if en := s.comps[l.path]; en != nil {
 			injectRequest(lctx, en.inst.Interface())
 		}
-		if err := runListener(lctx, l, in.msg); err != nil {
+		if l.watch != nil {
+			if s.watchers[l.path] != l.watch {
+				continue // its page was navigated away from
+			}
+			if err := s.reloadWatch(ctx, l.path); err != nil {
+				return s.fail(ctx, err, s.js)
+			}
+		} else if err := runListener(lctx, l, in.msg); err != nil {
 			return s.fail(ctx, err, s.js)
 		}
 		if inLayout(l.path) {
@@ -253,6 +264,16 @@ func (s *Session) received(ctx context.Context, batch []inbound) Patch {
 			continue
 		}
 		path, first = common(path, l.path, first), false
+	}
+	for w := range s.own.take() {
+		if err := s.reloadWatch(ctx, w.path); err != nil {
+			return s.fail(ctx, err, s.js)
+		}
+		if inLayout(w.path) {
+			around, s.layout.stale = true, true
+			continue
+		}
+		path, first = common(path, w.path, first), false
 	}
 	if first && !around {
 		return Patch{}

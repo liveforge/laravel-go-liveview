@@ -20,6 +20,9 @@ func TestLSPAsync(t *testing.T) {
 		`<LevelForm async />`,
 		`<FieldBox async />`,
 		`<FieldBox  />`,
+		`<LevelForm async  />`,
+		`<LevelForm async delay="soon" />`,
+		`<LevelForm async delay="500" />`,
 	}
 	pageFile := filepath.Join(root, "components", "page.html")
 	os.WriteFile(pageFile, []byte(strings.Join(page, "\n")), 0o644)
@@ -39,7 +42,16 @@ func TestLSPAsync(t *testing.T) {
 	if res := string(c.call("textDocument/completion", at(4, "<FieldBox ", 10), nil)); strings.Contains(res, `"label":"async"`) {
 		t.Errorf("async is offered without a Mount: %s", res)
 	}
+	if res := string(c.call("textDocument/completion", at(5, "async ", 6), nil)); !strings.Contains(res, `"label":"delay"`) {
+		t.Errorf("delay isn't offered after async: %s", res)
+	}
+	if res := string(c.call("textDocument/hover", at(7, "delay", 2), nil)); !strings.Contains(res, "milliseconds") {
+		t.Errorf("hover of delay: %s", res)
+	}
 	said := fmt.Sprint(notes)
+	if n := strings.Count(said, "delay="); !strings.Contains(said, `<LevelForm delay=\"soon\">`) && !strings.Contains(said, `<LevelForm delay="soon">`) || strings.Contains(said, `no prop "delay"`) {
+		t.Errorf("delay's diagnostics (%d): %s", n, said)
+	}
 	if !strings.Contains(said, "<FieldBox async>: FieldBox has no Mount to run in the background") || strings.Contains(said, "<LevelForm async>") {
 		t.Errorf("diagnostics: %s", said)
 	}

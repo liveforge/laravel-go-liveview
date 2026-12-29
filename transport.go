@@ -37,7 +37,7 @@ func (e *Engine) transportFor(s *Session) string {
 	if len(s.comps) > 0 {
 		return transportWebsocket
 	}
-	if s.waits() {
+	if s.waits() || s.watching() {
 		return transportSSE
 	}
 	return transportHTTP
@@ -200,10 +200,15 @@ func (s *Session) handle(ctx context.Context, m clientMsg) []serverMsg {
 					s.enqueue(serverMsg{T: "ok", Patch: p})
 				}
 			})
+		} else {
+			s.connected(ctx) // starts what it watches; it sends nothing
 		}
 		return msgs
 	case "resync":
 		return []serverMsg{{T: "render", Ref: m.Ref, Patch: s.RenderContext(ctx)}}
+	case "seen":
+		hidden, _ := m.Args["hidden"].(bool)
+		s.setHidden(hidden)
 	case "event":
 		return []serverMsg{{T: "ok", Ref: m.Ref, Patch: s.ComponentEvent(ctx, m.C, m.Name, m.Args)}}
 	case "patch":
@@ -331,6 +336,7 @@ func (e *Engine) servePoll(w http.ResponseWriter, r *http.Request) {
 		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
 		return
 	}
+	s.setLeft(false)
 	t := time.NewTimer(25 * time.Second)
 	defer t.Stop()
 	for {
@@ -396,6 +402,7 @@ func (s *Session) patchIn(ctx context.Context, u *url.URL) Patch {
 	}()
 	s.refreshFields(ctx, u)
 	s.dropLoaded()
+	s.fieldsAt = loadsAt(ctx)
 	if err := callHook(pv, "HandleParams", ctx, req); err != nil {
 		return s.fail(ctx, err, s.js)
 	}

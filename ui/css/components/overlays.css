@@ -247,3 +247,21 @@
         display: none;
     }
 }
+
+/* The question confirm="…" asks, drawn by live.js. Outside the layers, as
+ * live.js's own plain styles are. */
+.lv-confirm {
+    @apply m-auto border border-solid border-border bg-background text-foreground w-[min(26rem,calc(100vw-2rem))] rounded-xl p-6 text-sm;
+}
+.lv-confirm::backdrop {
+    background: rgb(0 0 0 / 0.45);
+}
+.lv-confirm button {
+    @apply h-9 cursor-pointer rounded-md border border-solid border-border bg-background px-4 text-sm font-medium;
+}
+.lv-confirm .lv-confirm-ok {
+    @apply border-transparent bg-primary text-primary-foreground;
+}
+.lv-confirm .lv-confirm-danger {
+    @apply bg-destructive text-white;
+}

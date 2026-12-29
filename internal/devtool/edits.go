@@ -15,6 +15,7 @@ import (
 type edits struct {
 	root  string
 	dry   bool
+	check bool              // live doctor's: what an app may leave out isn't a problem
 	was   map[string]string // a changed file's text before the run ("" when new)
 	now   map[string][]byte
 	order []string

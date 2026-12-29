@@ -37,15 +37,16 @@ func (p *Package) formReceipt(r *web.Request, next web.Next) *web.Response {
 		res.Body, _ = json.Marshal(map[string]string{"redirect": loc})
 	}
 	if r.HasSession() {
-		rc.Flash = takeFlash(r.Session())
+		rc.Flash = flashed(r.Session(), true)
 	}
 	res.Header.Set(live.ReceiptHeader, p.engine.SignReceipt(rc, res.Body))
 	return res
 }
 
-// takeFlash takes what this request flashed for the next one out of the
-// session: old input and error bags stay, for a page load to read.
-func takeFlash(s *session.Session) map[string]any {
+// flashed is what this request flashed for the next one, taken out of the
+// session when take is set: old input and error bags stay, for a page
+// load to read.
+func flashed(s *session.Session, take bool) map[string]any {
 	var payload struct {
 		FlashNew []string `json:"flash_new"`
 	}
@@ -61,7 +62,9 @@ func takeFlash(s *session.Session) map[string]any {
 			out = map[string]any{}
 		}
 		out[k] = s.Get(k)
-		s.Forget(k)
+		if take {
+			s.Forget(k)
+		}
 	}
 	return out
 }

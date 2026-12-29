@@ -22,20 +22,19 @@ type ProductForm struct {
 
 func (f *ProductForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Name, rule.Required,
-			model.Unique[models.Product]("name").Ignore(f.ID)),
-		rule.Field(&f.Price, rule.Required, rule.Min(1)),
+		rule.Field(&f.Name, rule.Required, rule.Max(255)),
+		rule.Field(&f.Price, rule.Required, rule.Min(0)),
 	)
 }`}}
         {{code "html" `<!-- product_form.html -->
-<form id="product" @submit="Save">
+<form id="product" @submit="Save" novalidate>
   <Input v-model="Name" label="Name" />
   <Input v-model="Price" label="Price" type="number" />
 </form>`}}
       </div>
       <div class="result">
         <div class="bar"><span>localhost:8000/products</span></div>
-        <img src="products-form.png" width="1040" height="1180" alt="The products page with its Add product dialog open. The name has already been taken, and the price field is required.">
+        <img src="products-form.png" width="1040" height="1180" alt="The products page with its Add product dialog open. The name field is required, and the price field must be at least 0.">
       </div>
     </div>
     <p class="note">The page you build in <a href="getting-started.html">Getting started</a>, running in a new Laravel for Go app.</p>
@@ -64,8 +63,8 @@ func (f *ProductForm) Rules() validation.Rules {
     <ol>
       <li><h3>Install</h3><p>Adds only what is missing: the Go module, a layout and the Vite setup.</p>
       {{code "sh" `go run github.com/liveforge/laravel-go-liveview/cmd/live@latest install`}}</li>
-      <li><h3>Make a page</h3><p>Writes the struct, its template and a test.</p>
-      {{code "sh" `laravel make:live Products handlers/pages/products`}}</li>
+      <li><h3>Make a page</h3><p>Writes the list, the form and a test from your model.</p>
+      {{code "sh" `laravel make:live Products handlers/pages/products --model=Product`}}</li>
       <li><h3>Route it</h3><p>In <code>routes/web.go</code>, beside your other routes.</p>
       {{code "go" `route.Get("/products", livelaravel.Page(&products.Products{}))`}}</li>
       <li><h3>Run it</h3><p>Runs <code>laravel dev</code> with your live pages registered.</p>
@@ -92,6 +91,18 @@ func (f *LevelForm) Rules() validation.Rules {
 		rule.Field(&f.Name, rule.Required),
 		rule.Field(&f.Level, rule.Required, rule.Min(1)))
 }`}}</div></div>
+      <div class="tab"><h3>Templates</h3>
+        <div class="panel"><p>Put <code>:if</code>, <code>:else-if</code>, <code>:else</code> and <code>:for</code> on any tag or component. Their values are Go expressions, checked against your struct. <a href="template-syntax.html#conditions-on-tags">Template syntax</a></p>
+        {{code "html" `<!-- products.html -->
+<p :if="len(Rows) == 0">No products yet.</p>
+<ul :else>
+  <li :for="_, row := range Rows" id="product-{{ row.ID }}">
+    {{ row.Name }}
+    <b :if="row.Stock == 0">Sold out</b>
+    <small :else-if="row.Stock < 5">Only {{ row.Stock }} left</small>
+    <Button :if='can("products.delete")' @click="Delete(row.ID)" confirm="Delete {{ row.Name }}?">Delete</Button>
+  </li>
+</ul>`}}</div></div>
       <div class="tab"><h3>Components</h3>
         <div class="panel"><p>Import a component and use it as a tag, with props and slots. A wrong prop or a missing import stops the app from starting, and the error names the line. <a href="components.html">Components</a></p>
         {{code "html" `<!-- orders.html -->
@@ -104,17 +115,17 @@ func (f *LevelForm) Rules() validation.Rules {
   <slot:footer>Updated {{ When }}</slot:footer>
 </Card>`}}</div></div>
       <div class="tab"><h3>Live updates</h3>
-        <div class="panel"><p>Publish from a handler, a job or a listener, and every open page that listens is updated. With Redis, this works across servers. <a href="updates.html">Updates from the server</a></p>
-        {{code "go" `// order_show.go
-func (p *OrderShow) Connected(ctx context.Context) error {
-	live.Listen(ctx, "orders."+p.ID,
-		func(ctx context.Context, e OrderShipped) error {
-			p.Status = e.Status
-			return nil
-		})
-	return nil
+        <div class="panel"><p>Say which model a page shows. When anyone changes a row of it, in a handler, a job or a command, every page that shows the row loads it again. With Redis, this works across servers. <a href="updates.html">Updates from the server</a></p>
+        {{code "go" `// products.go
+type Products struct {
+	live.Watch[models.Product]
+}
+
+func (*Products) Rows(r *web.Request) ([]models.Product, error) {
+	return model.Query[models.Product]().OrderBy("name").Get(r)
 }`}}
-        {{code "go" `live.Publish(ctx, "orders.42", OrderShipped{Status: "shipped"})`}}</div></div>
+        {{code "go" `// anywhere
+err := model.Update(ctx, &product, db.Values{"price": 12})`}}</div></div>
       <div class="tab"><h3>Slow data</h3>
         <div class="panel"><p>Show the page at once and load the slow parts in the background. In an <code>async</code> form, typing is kept and a save waits for the load. <a href="loading.html">Slow data</a></p>
         {{code "html" `<!-- dashboard.html -->
@@ -141,10 +152,9 @@ func TestProducts(t *testing.T) {
 	page := livetest.Visit(t, app.Client, "/products")
 
 	page.SetRef("open", true)
-	form := page.Find("#product").Component()
-	form.Submit("Save", url.Values{"name": {""}, "price": {"5"}}).AssertInvalid("name")
-	form.Submit("Save", url.Values{"name": {"Mug"}, "price": {"5"}}).AssertValid()
-	page.AssertSee("Mug, 5")
+	page.SubmitForm("#product", url.Values{"name": {""}}).AssertInvalid("name")
+	page.SubmitForm("#product", url.Values{"name": {"Mug"}, "price": {"5"}}).AssertValid()
+	page.AssertSee("Mug")
 }`}}</div></div>
     </div>
   </section>
@@ -160,7 +170,7 @@ func (c *Counter) Add(ctx context.Context, n int) error {
 	return nil
 }`}}
         {{code "html" `<!-- counter.html -->
-<h1>Count: {{.Count}}</h1>
+<h1>Count: {{ Count }}</h1>
 <button @click="Add(1)">+1</button>`}}
       </div>
       <div class="result">

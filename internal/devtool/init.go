@@ -122,6 +122,14 @@ func initSteps(e *edits, root string, w io.Writer, checks bool) (pkgChanged bool
 		have(".gitignore ignores .live and public/live-islands.json")
 	}
 
+	if !e.check {
+		if added, err := addSkill(e, root); err != nil {
+			return pkgChanged, todo, err
+		} else if added {
+			done("%s: how a coding agent works on live pages", skillFile)
+		}
+	}
+
 	if !checks {
 		return pkgChanged, todo, nil
 	}

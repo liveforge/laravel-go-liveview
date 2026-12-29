@@ -145,6 +145,9 @@ func typesIndex(root string) map[string]*typeInfo {
 					qt.File, qt.Line, qt.Col = p, pos.Line, pos.Column
 					for _, fl := range st.Fields.List {
 						typ := types.ExprString(fl.Type)
+						if strings.HasPrefix(typ, "live.Watch[") {
+							continue // nothing a template reads
+						}
 						if len(fl.Names) == 0 {
 							t.Embeds = append(t.Embeds, typ)
 							qt.Embeds = append(qt.Embeds, typ)

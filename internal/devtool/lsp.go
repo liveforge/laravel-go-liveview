@@ -38,6 +38,8 @@ type lsp struct {
 	funcs []appFunc
 	sent  sendInfo
 	stamp string
+	held  bool            // see hold
+	ui    map[string]bool // see inUI
 }
 
 // ServeLSP runs the language server on r and w until exit.
@@ -87,6 +89,9 @@ func (s *lsp) safeHandle(method string, params json.RawMessage) (result any, err
 			result, err = nil, fmt.Errorf("live lsp: %s: %v", method, r)
 		}
 	}()
+	if strings.HasPrefix(method, "textDocument/") || strings.HasPrefix(method, "workspace/") {
+		defer s.hold()()
+	}
 	return s.handle(method, params)
 }
 
@@ -238,6 +243,9 @@ func (s *lsp) handle(method string, params json.RawMessage) (any, error) {
 
 // components re-reads the module's components when a Go file changed.
 func (s *lsp) components() map[string]*compInfo {
+	if s.held && s.comps != nil {
+		return s.comps
+	}
 	if s.root == "" {
 		s.root = moduleOf(".")
 	}
@@ -249,6 +257,18 @@ func (s *lsp) components() map[string]*compInfo {
 		s.funcs = appFuncs(s.root)
 	}
 	return s.comps
+}
+
+// hold reads the module's files for changes now and not again until the
+// function it returns runs: one request asks for the components many
+// times, and looking takes as long as walking the module.
+func (s *lsp) hold() (release func()) {
+	if s.held {
+		return func() {}
+	}
+	s.components()
+	s.held = true
+	return func() { s.held = false }
 }
 
 func (s *lsp) setDoc(uri, text string) {
@@ -265,39 +285,44 @@ func (s *lsp) refreshAll() {
 func (s *lsp) publish(uri, text string) {
 	diags := []map[string]any{}
 	if text != "" {
-		ds := append(s.diagnose(text), s.diagnoseEvents(uri, text)...)
-		ds = append(ds, s.diagnoseImports(uri, text)...)
-		ds = append(ds, s.diagnoseHelperImports(uri, text)...)
-		ds = append(ds, s.diagnoseSetup(uri, text)...)
-		ds = append(ds, s.diagnoseRanges(uri, text)...)
-		comps := s.components()
-		ds = append(ds, s.diagnoseAsync(text)...)
-		ds = append(ds, diagnoseModels(uriPath(uri), text, comps, s.types)...)
-		errs, warns := s.diagnoseComponentEvents(text)
-		warns = append(warns, s.slotWarnings(text)...)
-		warns = append(warns, blankInputs(uriPath(uri), text, comps, s.types)...)
-		ds = append(ds, errs...)
-		for _, d := range append(ds, s.diagnoseFields(uri, text)...) {
-			diags = append(diags, map[string]any{
-				"range": rng{offsetPos(text, d.at), offsetPos(text, d.to)}, "severity": 1,
-				"source": "live", "message": d.msg,
-			})
-		}
-		for _, d := range warns {
-			diags = append(diags, map[string]any{
-				"range": rng{offsetPos(text, d.at), offsetPos(text, d.to)}, "severity": 2,
-				"source": "live", "message": d.msg,
-			})
-		}
-		for _, p := range tmplcheck.PaddedStrings(text) {
-			diags = append(diags, map[string]any{
-				"range": rng{offsetPos(text, p.At), offsetPos(text, p.To)}, "severity": 2,
-				"source": "live", "message": p.Message(),
-			})
+		errs, warns := s.check(uri, text)
+		for severity, ds := range map[int][]diag{1: errs, 2: warns} {
+			for _, d := range ds {
+				diags = append(diags, map[string]any{
+					"range": rng{offsetPos(text, d.at), offsetPos(text, d.to)}, "severity": severity,
+					"source": "live", "message": d.msg,
+				})
+			}
 		}
 	}
 	s.send(map[string]any{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
 		"params": map[string]any{"uri": uri, "diagnostics": diags}})
+}
+
+// check is what is wrong with a template: what the engine would refuse,
+// and what it would take but is likely a mistake. The editor and live vet
+// both show it.
+func (s *lsp) check(uri, text string) (errs, warns []diag) {
+	defer s.hold()()
+	errs = append(s.diagnose(text), s.diagnoseEvents(uri, text)...)
+	errs = append(errs, s.diagnoseImports(uri, text)...)
+	errs = append(errs, s.diagnoseHelperImports(uri, text)...)
+	errs = append(errs, s.diagnoseSetup(uri, text)...)
+	errs = append(errs, s.diagnoseRanges(uri, text)...)
+	comps := s.components()
+	errs = append(errs, s.diagnoseAsync(text)...)
+	errs = append(errs, diagnoseModels(uriPath(uri), text, comps, s.types)...)
+	errs = append(errs, s.diagnoseAttrs(text)...)
+	errs = append(errs, diagnoseUnclosed(text)...)
+	events, warns := s.diagnoseComponentEvents(text)
+	errs = append(errs, events...)
+	errs = append(errs, s.diagnoseFields(uri, text)...)
+	warns = append(warns, s.slotWarnings(text)...)
+	warns = append(warns, blankInputs(uriPath(uri), text, comps, s.types)...)
+	for _, p := range tmplcheck.PaddedStrings(text) {
+		warns = append(warns, diag{p.At, p.To, p.Message()})
+	}
+	return errs, warns
 }
 
 type diag struct {
@@ -322,6 +347,9 @@ func (s *lsp) diagnose(text string) []diag {
 			continue // an island, or a kit's component the editor can't read
 		}
 		c, ok := comps[name]
+		if _, in := imported[t.name]; !ok && !in && s.inUI(t.name) {
+			continue // the kit's: diagnoseImports says what to import
+		}
 		if !ok {
 			msg := fmt.Sprintf("<%s>: no component %s", t.name, t.name)
 			var names []string
@@ -500,9 +528,10 @@ func (s *lsp) completion(p docPos) any {
 			})
 		}
 		items = append(items, s.asyncItem(c, set)...)
+		items = append(items, confirmItems(t)...)
 		return append(append(items, s.modelItem(p.TextDocument.URI, text, t, set)...), directiveItems(set, true)...)
 	}
-	return append(items, s.plainModelItem(p.TextDocument.URI, text, off)...)
+	return append(append(items, plainConfirmItems(text, off)...), s.plainModelItem(p.TextDocument.URI, text, off)...)
 }
 
 func kindLabel(c *compInfo) string {
@@ -624,6 +653,20 @@ func (s *lsp) hover(p docPos) any {
 		text := s.docs[p.TextDocument.URI]
 		return map[string]any{
 			"contents": map[string]any{"kind": "markdown", "value": "```go\n" + m.Signature + "\n```\n\n" + asyncDoc},
+			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+		}
+	}
+	if doc, at, to := s.delayAt(s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); doc != "" {
+		text := s.docs[p.TextDocument.URI]
+		return map[string]any{
+			"contents": map[string]any{"kind": "markdown", "value": doc},
+			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+		}
+	}
+	if doc, at, to := confirmAt(s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); doc != "" {
+		text := s.docs[p.TextDocument.URI]
+		return map[string]any{
+			"contents": map[string]any{"kind": "markdown", "value": doc},
 			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
 		}
 	}
