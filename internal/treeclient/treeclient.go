@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -202,14 +201,15 @@ func num(v any) int {
 func (b *Browser) change(f *cframe, v any) *cframe {
 	u := v.(map[string]any)["u"].(map[string]any)
 	nf := &cframe{t: f.t, s: f.s, d: append([]any(nil), f.d...)}
-	idx := make([]string, 0, len(u))
+	// As numbers, as the browser reads them: markup used twice comes
+	// whole the first time only.
+	idx := make([]int, 0, len(u))
 	for k := range u {
-		idx = append(idx, k)
+		idx = append(idx, num(k))
 	}
-	sort.Strings(idx)
-	for _, k := range idx {
-		i := num(k)
-		nf.d[i] = b.changeDyn(nf.d[i], u[k])
+	slices.Sort(idx)
+	for _, i := range idx {
+		nf.d[i] = b.changeDyn(nf.d[i], u[strconv.Itoa(i)])
 	}
 	return nf
 }
