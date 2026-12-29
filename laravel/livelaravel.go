@@ -246,6 +246,9 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.WatchReads == nil {
 		p.cfg.WatchReads = shareReads
 	}
+	if p.cfg.Guard == nil {
+		p.cfg.Guard = guardLoad
+	}
 	if p.cfg.Validate == nil {
 		p.cfg.Validate = validateForm
 	}
