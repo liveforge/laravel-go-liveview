@@ -2,8 +2,10 @@ package livetest_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"go.laravel.com"
@@ -11,6 +13,7 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
 
+	live "github.com/liveforge/laravel-go-liveview"
 	livelaravel "github.com/liveforge/laravel-go-liveview/laravel"
 	"github.com/liveforge/laravel-go-liveview/laravel/livetest"
 )
@@ -117,4 +120,65 @@ func TestGuardedByEventsNeedEveryPermissionTheirStateNames(t *testing.T) {
 
 	both := client.ActingAs(&staff{ID: "2", Perms: []string{"certificates.delete", "attachments.remove"}}).Client
 	livetest.Visit(t, both, "/removals?kind=attachment").Call("Remove").AssertOK()
+}
+
+// Payslip loads a record its caller names: it needs pay.view to load as
+// it does for an event.
+type Payslip struct {
+	live.Component
+	ID  int
+	Pay string `live:"-"`
+}
+
+var payslipLoads atomic.Int32
+
+func (*Payslip) Permission() string { return "pay.view" }
+func (p *Payslip) Mount(ctx context.Context) error {
+	payslipLoads.Add(1)
+	p.Pay = fmt.Sprint("pay of ", p.ID)
+	return nil
+}
+func (*Payslip) Look(context.Context) error { return nil }
+
+var _ = live.Register[Payslip]()
+
+type Desk struct{ ID int }
+
+func (d *Desk) Show(ctx context.Context, id int) error { d.ID = id; return nil }
+
+type DeskAsync struct{ Desk }
+
+// Ledger loads in Mount and in HandleParams.
+type Ledger struct{ Lines string }
+
+func (*Ledger) Permission() string { return "ledger.view" }
+func (l *Ledger) HandleParams()    { l.Lines = "secret lines" }
+
+func TestPermissionGuardsLoading(t *testing.T) {
+	lv := livelaravel.New(livelaravel.Config{Templates: os.DirFS("testdata")})
+	client := laraveltest.New(t, laravel.Options{
+		Config: laraveltest.Config(), Env: config.NewEnv(nil), Packages: []laravel.Package{lv},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			livelaravel.Live("/desk", &Desk{})
+			livelaravel.Live("/desk-async", &DeskAsync{})
+			livelaravel.Live("/ledger", &Ledger{})
+		}},
+	})
+	clerk := client.ActingAs(&staff{ID: "1"}).Client
+	payer := client.ActingAs(&staff{ID: "2", Perms: []string{"pay.view", "ledger.view"}}).Client
+
+	livetest.Visit(t, clerk, "/desk").AssertSee("Desk").Call("Show", 7).AssertStatus(403).AssertError("This action is unauthorized.")
+	refused := livetest.Visit(t, clerk, "/desk-async")
+	refused.Call("Show", 7).AssertOK()
+	refused.Receive().AssertSee("This action is unauthorized.").AssertDontSee("pay of")
+	if n := payslipLoads.Load(); n != 0 {
+		t.Fatalf("Mount ran %d times without the permission", n)
+	}
+	clerk.Get("/ledger").AssertStatus(403).AssertDontSee("secret")
+
+	livetest.Visit(t, payer, "/desk").Call("Show", 7).AssertSee("pay of 7").Call("Show", 8).AssertSee("pay of 8")
+	allowed := livetest.Visit(t, payer, "/desk-async")
+	allowed.Call("Show", 7).AssertOK()
+	allowed.Receive().AssertSee("pay of 7")
+	livetest.Visit(t, payer, "/ledger").AssertSee("secret lines")
 }

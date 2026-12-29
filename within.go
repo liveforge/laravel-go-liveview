@@ -24,9 +24,14 @@ func withBase(ctx context.Context, w http.ResponseWriter, r *http.Request) conte
 
 type injectKey struct{}
 
+type guardKey struct{}
+
 // injecting carries Config.Inject on ctx, for components built in a
 // render.
 func (e *Engine) injecting(ctx context.Context) context.Context {
+	if e.cfg.Guard != nil {
+		ctx = context.WithValue(ctx, guardKey{}, e.cfg.Guard)
+	}
 	if e.cfg.Inject == nil {
 		return ctx
 	}
