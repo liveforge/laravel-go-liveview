@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -137,4 +138,36 @@ func TestBusUnsubscribes(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("a topic nobody listens on stays subscribed")
+}
+
+type busItem struct{ ID int }
+
+type busWatches struct {
+	Watch[busItem]
+	Count int // counter.html's
+	Step  string
+	loads atomic.Int32
+}
+
+func (*busWatches) Template() string { return "counter" }
+func (p *busWatches) HandleParams()  { p.loads.Add(1) }
+
+// A change another server made loads a page here that watches the type.
+func TestWatchAcrossServers(t *testing.T) {
+	b := &memoryBus{}
+	setBus(b)
+	t.Cleanup(func() { setBus(nil) })
+	page := &busWatches{}
+	srv, sid, _ := liveServer(t, engine(t), func() any { return page })
+	postMsg(t, srv, sid, clientMsg{T: "join", S: sid})
+	topic := watchTopic(reflect.TypeFor[busItem]())
+	waitSubscribed(t, b, topic)
+	remote(t, b, topic, typeKey(reflect.TypeFor[watchNote]()), map[string]any{"ids": []string{"7"}})
+	for range 200 {
+		if page.loads.Load() >= 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("another server's change didn't load the page again")
 }

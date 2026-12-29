@@ -29,6 +29,7 @@ import (
 	live "github.com/liveforge/laravel-go-liveview"
 	"github.com/liveforge/laravel-go-liveview/internal/devtool"
 	"github.com/liveforge/laravel-go-liveview/internal/requestfield"
+	"github.com/liveforge/laravel-go-liveview/internal/watchhook"
 	"go.laravel.com"
 	"go.laravel.com/broadcast"
 	"go.laravel.com/config"
@@ -176,6 +177,7 @@ func Page(page any) web.Handler {
 	if p == nil {
 		panic("livelaravel: Page: add livelaravel.New() to Options.Packages")
 	}
+	watchhook.Watch(reflect.TypeOf(page))
 	if p.dev {
 		return idle
 	}
@@ -241,6 +243,9 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	if p.cfg.Inject == nil {
 		p.cfg.Inject = p.inject
 	}
+	if p.cfg.WatchReads == nil {
+		p.cfg.WatchReads = shareReads
+	}
 	if p.cfg.Validate == nil {
 		p.cfg.Validate = validateForm
 	}
@@ -263,7 +268,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.Nonce = cspNonce
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, makeCommand{}, &makeLayoutCommand{}, &makeComponentCommand{}, fmtCommand{}, registerCommand{}, vetCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, &makeCommand{}, &makeLayoutCommand{}, &makeComponentCommand{}, fmtCommand{}, registerCommand{}, vetCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -272,6 +277,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		}
 		return nil
 	}))
+	r.Listeners(laravel.Listen(modelChanged)) // for live.Watch
 	// Only serve loads templates. Another command (live:dev, make:page,
 	// migrate) runs without the overlay, so its components aren't
 	// registered and loading them could only fail; it serves no pages.
@@ -279,6 +285,8 @@ func (p *Package) Register(r *laravel.Registrar) error {
 	var err error
 	if !p.dev {
 		_, err = p.Engine()
+	} else if p.cfg.Bus != nil {
+		watchhook.SetBus(p.cfg.Bus) // a queue worker's changes reach the servers
 	}
 	prefix := cmpOr(p.cfg.Prefix, "/_live")
 	r.Web(func(route *routing.Router, _ *config.Config) {
@@ -415,6 +423,7 @@ func (p *Package) Routes(router *routing.Router) *Routes {
 // "counter", OrderEdit "order-edit"); Name on the returned route
 // replaces it.
 func (r *Routes) Get(path string, page any) *routing.Route {
+	watchhook.Watch(reflect.TypeOf(page))
 	if r.pkg.dev {
 		return r.router.Get(path, idle).Name(routeName(page))
 	}
@@ -465,25 +474,33 @@ func (devCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("dev", nil)
 }
 
-// makeCommand is laravel make:live Orders [dir]: a page's .go, .html
-// and test, as the live command's live new page writes them.
-type makeCommand struct{}
+// makeCommand is laravel make:live Orders [dir] [-model Order]: a page's
+// .go, .html and test, as the live command's live new page writes them.
+type makeCommand struct{ model string }
 
-func (makeCommand) Name() string { return "make:live" }
+func (*makeCommand) Name() string { return "make:live" }
 
-func (makeCommand) Description() string {
+func (*makeCommand) Description() string {
 	return "Create a live page: its struct, template and test"
 }
 
-func (makeCommand) Arguments() []laravel.Argument {
+func (*makeCommand) Arguments() []laravel.Argument {
 	return []laravel.Argument{
 		{Name: "name", Description: "The page's Go type, such as OrderList", Required: true},
 		{Name: "dir", Description: "The folder to write to; the current one when omitted"},
 	}
 }
 
-func (makeCommand) Run(ctx context.Context, c *console.Console) error {
-	return devtool.Generate(append([]string{"page"}, c.Args...))
+func (m *makeCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&m.model, "model", "", "list, add, edit and delete this model's rows, such as Order")
+}
+
+func (m *makeCommand) Run(ctx context.Context, c *console.Console) error {
+	args := append([]string{"page"}, c.Args...)
+	if m.model != "" {
+		args = append(args, "--model="+m.model)
+	}
+	return devtool.Generate(args)
 }
 
 // makeLayoutCommand is laravel make:live-layout AdminLayout [dir]

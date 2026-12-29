@@ -116,8 +116,9 @@ type Tasks struct {
 
 func (p *Tasks) Title() string { return "Tasks" }
 
-// Mount runs before the page is first drawn.
-func (p *Tasks) Mount() { p.load() }
+// HandleParams runs before the page is first drawn, and when its data is
+// to be loaded again.
+func (p *Tasks) HandleParams() { p.load() }
 
 func (p *Tasks) load() {
 	store.Lock()
@@ -167,7 +168,7 @@ func (p *Tasks) changed(ctx context.Context) {
 }
 ```
 
-- `Mount`, `Title` and a few others are
+- `HandleParams`, `Title` and a few others are
   [lifecycle methods](reference.md#how-it-works). All are optional.
 - `live.Invalid` puts a message on one field. The template shows it with
   `{{ error("title") }}`. A form can also have [rules](reference.md#forms)
@@ -297,29 +298,23 @@ Add a task, then try to add an empty one.
 
 ## Update every open tab
 
-A page can listen for messages, and any code on the server can publish
-one. In `tasks.go`, replace `changed` with this:
+A page watches a type, and any code on the server can say that a value of
+it changed. In `tasks.go`, embed `live.Watch` in the page and replace
+`changed`:
 
 ```go
-type TasksChanged struct{}
-
-func (p *Tasks) changed(ctx context.Context) {
-	p.load()
-	live.Publish(ctx, "tasks", TasksChanged{})
+type Tasks struct {
+	live.Watch[Task]
+	Tasks []Task
 }
 
-// Connected runs once the browser has joined the page.
-func (p *Tasks) Connected(ctx context.Context) error {
-	live.Listen(ctx, "tasks", func(ctx context.Context, _ TasksChanged) error {
-		p.load()
-		return nil
-	})
-	return nil
+func (p *Tasks) changed(ctx context.Context) {
+	live.Changed[Task](ctx) // every open page loads its tasks again
 }
 ```
 
 Open the page in two tabs and add a task in one. It appears in the other.
-Messages stay in one process unless you set a bus; with several servers,
+This works in one process unless you set a bus; with several servers,
 see [updates from the server](reference.md#updates-from-the-server).
 
 ## Test it

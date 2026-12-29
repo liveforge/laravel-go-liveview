@@ -145,10 +145,45 @@ func (s *setup) run() error {
 	if err := s.register(layoutPkg); err != nil {
 		return err
 	}
+	if err := s.styles(); err != nil {
+		return err
+	}
 	pkgChanged, todo, err := initSteps(s.e, s.root, s.w, false)
 	s.pkgChanged, s.todo = pkgChanged, s.todo+todo
 	return err
 }
+
+// styles adds the ui kit's styles to resources/css/app.css, with its
+// default colours when the app has none of its own. An app whose styles
+// are elsewhere, or that has the kit's already, is left alone.
+func (s *setup) styles() error {
+	p := filepath.Join(s.root, "resources", "css", "app.css")
+	b, err := s.e.read(p)
+	if err != nil || s.e.check {
+		return nil
+	}
+	src := string(b)
+	if strings.Contains(src, "laravel-go-liveview/ui/css") {
+		s.have("resources/css/app.css has the ui kit's styles")
+		return nil
+	}
+	m := tailwindImport.FindStringIndex(src)
+	if m == nil {
+		return nil // no Tailwind, which they need
+	}
+	add := ""
+	if !strings.Contains(src, "--color-primary") {
+		add = "\n@import 'laravel-go-liveview/ui/css/theme.css';"
+	}
+	add += "\n@import 'laravel-go-liveview/ui/css';"
+	if err := s.e.write(p, []byte(src[:m[1]]+add+src[m[1]:])); err != nil {
+		return err
+	}
+	s.done("resources/css/app.css: the ui kit's styles")
+	return nil
+}
+
+var tailwindImport = regexp.MustCompile(`(?m)^@import\s+['"]tailwindcss['"][^;]*;`)
 
 // liveEntry is the live pages' script entry.
 func liveEntry(root string) string {
@@ -212,10 +247,10 @@ func (s *setup) layout(entry string) (string, error) {
 			"// AppLayout is the document the live pages render in: the only layout,\n" +
 			"// so every page uses it. The page is its Children.\n" +
 			"type AppLayout struct {\n\tlive.Layout\n\tTitle    string\n\tChildren live.Node\n}\n"
-		html := "<!doctype html>\n<html lang=\"en\">\n<head>\n" +
+		html := "<script setup>\n  import { Toaster } from \"live/ui\"\n</script>\n<!doctype html>\n<html lang=\"en\">\n<head>\n" +
 			"  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
 			"  <title>{{ Title != \"\" ? Title : config.App.Name }}</title>\n" +
-			"  {{ vite(" + css + "\"" + entry + "\") }}\n</head>\n<body>\n  {{ Children }}\n</body>\n</html>\n"
+			"  {{ vite(" + css + "\"" + entry + "\") }}\n</head>\n<body>\n  {{ Children }}\n  <Toaster :flash='session(\"status\")' />\n</body>\n</html>\n"
 		if err := s.e.write(filepath.Join(dir, "app_layout.go"), []byte(goSrc)); err != nil {
 			return "", err
 		}

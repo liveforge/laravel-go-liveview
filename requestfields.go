@@ -20,8 +20,10 @@ type dependencyFields struct {
 
 var dependencyCache sync.Map
 
+// injectedField is a field the engine fills, or reads as a Watch: no
+// prop, and never the browser's.
 func injectedField(f reflect.StructField) bool {
-	return f.IsExported() && f.Tag.Get("live") != "-" && (f.Type == urlType || requestfield.Is(f.Type))
+	return f.IsExported() && (isWatch(f.Type) || f.Tag.Get("live") != "-" && (f.Type == urlType || requestfield.Is(f.Type)))
 }
 
 func dependencies(t reflect.Type) dependencyFields {
@@ -37,7 +39,7 @@ func dependencies(t reflect.Type) dependencyFields {
 	var d dependencyFields
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !injectedField(f) {
+		if !injectedField(f) || isWatch(f.Type) {
 			continue
 		}
 		if f.Tag.Get("live") != "" || f.Tag.Get("default") != "" {

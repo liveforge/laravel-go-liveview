@@ -302,8 +302,11 @@ func describe(t reflect.Type) (*componentType, error) {
 	if !embeds {
 		return nil, fmt.Errorf("live: Register[%s]: embed live.Component or live.Layout", t.Name())
 	}
+	if len(watchesOf(t)) > 0 && !ct.layout {
+		ct.live = true // it is drawn again on its own
+	}
 	if ct.base != nil && ct.live {
-		return nil, fmt.Errorf("live: %s embeds %s, so it is stateless: it can't also embed live.LiveComponent", t.Name(), ct.base.typ.Name())
+		return nil, fmt.Errorf("live: %s embeds %s, so it is stateless: it can't also embed live.LiveComponent or live.Watch", t.Name(), ct.base.typ.Name())
 	}
 	if _, ok := ct.slots[""]; ct.layout && !ok {
 		return nil, fmt.Errorf("live: %s embeds live.Layout, so it has a Children live.Node field, where the page goes", t.Name())

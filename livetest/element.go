@@ -124,6 +124,58 @@ func (e *Element) Submit() *Page {
 	return p.fire(form, "submit", nil)
 }
 
+// SubmitForm fills the form at sel with values, by its fields' names, and
+// submits it, as Fill and Submit do one by one:
+//
+//	page.SubmitForm("#product", url.Values{"name": {"Mug"}, "price": {"5"}})
+//
+// A field it doesn't name keeps what the form shows. A name the form has no
+// field for fails the test. A checkbox is ticked by any value but "".
+func (p *Page) SubmitForm(sel string, values url.Values) *Page {
+	p.t.Helper()
+	e := p.Find(sel)
+	form := e.n.closest(func(n *node) bool { return n.tag == "form" })
+	if form == nil {
+		p.t.Fatalf("livetest: %q is not in a form", sel)
+	}
+	if p.filled == nil {
+		p.filled = map[*node]string{}
+	}
+	for name, vs := range values {
+		var fields []*node
+		var names []string
+		form.walk(func(n *node) {
+			if n.tag != "input" && n.tag != "textarea" && n.tag != "select" || n.get("name") == "" {
+				return
+			}
+			names = append(names, n.get("name"))
+			if n.get("name") == name {
+				fields = append(fields, n)
+			}
+		})
+		if len(fields) == 0 {
+			p.t.Fatalf("livetest: the form %q has no field %q; it has %s", sel, name, strings.Join(names, ", "))
+		}
+		for i, n := range fields {
+			v := ""
+			if i < len(vs) {
+				v = vs[i]
+			}
+			switch n.get("type") {
+			case "checkbox", "radio":
+				v = ""
+				for _, want := range vs {
+					if want != "" && (want == n.get("value") || len(fields) == 1) {
+						v = "on"
+					}
+				}
+			}
+			p.filled[n] = v
+		}
+	}
+	return e.Submit()
+}
+
 // formAnswer is what a form's route answered, from its receipt.
 type formAnswer struct {
 	Status   int            `json:"status"`

@@ -203,6 +203,7 @@
     mountIslands(root);
     mountSetups(root);
     mountPage(root);
+    holdLoading(root, true);
     root.addEventListener("input", (ev) => modelInput(root, ev));
     root.addEventListener("change", (ev) => modelInput(root, ev));
 
@@ -299,6 +300,7 @@
         if (dropped) setupCalls(root, "reconnect");
         dropped = false;
         queue.splice(0).forEach((m) => conn(m));
+        seen(root);
       }
       const dismissed = dismissals.delete(msg.ref);
       const submitted = root.lvSubmits.get(msg.ref);
@@ -339,6 +341,7 @@
       } finally {
         root.lvKeepValues = false;
       }
+      holdLoading(root);
       if (msg.v) root.lvV = msg.v;
       if (!ok && msg.t !== "render") send({ t: "resync" });
       if (msg.url && how) addressed(msg.url, how);
@@ -597,6 +600,7 @@
     const wsSend = (msg) => ws.send(JSON.stringify(msg));
 
     root.lvStop = () => {
+      staleLine(root, null);
       visibility.disconnect();
       for (const [t, fn] of aroundListeners) document.body.removeEventListener(t, fn);
       stopped = true;
@@ -832,7 +836,7 @@
       const ask = el.getAttribute("lv-confirm");
       if (ask !== null) {
         const sure = fire;
-        fire = () => confirmDialog({ text: ask, label: el.getAttribute("lv-confirm-label") || "" }).then((ok) => ok && sure());
+        fire = () => confirmDialog({ text: ask, label: el.getAttribute("lv-confirm-label") || "", tone: el.getAttribute("lv-confirm-tone") || "" }).then((ok) => ok && sure());
       }
       const timed = mods.find((m) => m.startsWith("debounce:") || m.startsWith("throttle:"));
       if (!timed) return fire();
@@ -1207,6 +1211,8 @@
       ":where(.lv-error-page button){all:unset;position:absolute;top:.5rem;right:.75rem;color:#fff;font:24px/1 system-ui,sans-serif;cursor:pointer}" +
       ":where(.lv-confirm){border:0;border-radius:.5rem;padding:1.25rem;max-width:min(28rem,calc(100vw - 2rem));font:14px/1.4 system-ui,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,.2)}" +
       ":where(.lv-confirm h2){margin:0 0 .5rem;font-size:16px}:where(.lv-confirm div){display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}" +
+      ":where(.lv-stale){position:fixed;z-index:2147483645;left:50%;bottom:1rem;transform:translateX(-50%);display:flex;gap:.75rem;align-items:center;padding:.5rem .5rem .5rem 1rem;border-radius:9999px;background:#18181b;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,.2);white-space:nowrap}" +
+      ":where(.lv-stale button){all:unset;cursor:pointer;padding:.25rem .75rem;border-radius:9999px;background:#fff;color:#18181b;font-weight:600}:where(.lv-stale button:focus-visible){outline:2px solid #60a5fa;outline-offset:2px}" +
       ":where(.lv-offline-banner){position:fixed;z-index:2147483646;top:0;left:50%;transform:translateX(-50%);padding:.375rem .875rem;border-radius:0 0 .5rem .5rem;background:#b45309;color:#fff;font:13px/1.4 system-ui,sans-serif}";
     (document.head || document.documentElement).appendChild(style);
   }
@@ -1236,10 +1242,75 @@
     setTimeout(() => el.remove(), 6000);
   }
 
+  // holdLoading keeps what says a component loads (:if="Loading") out of
+  // sight until the load has taken its delay, so a quick one shows none.
+  // An animation does it: it leaves the element's attributes, which a
+  // patch writes, alone. first: the page's own first paint shows it.
+  function holdLoading(root, first) {
+    const held = (root.lvHeld = root.lvHeld || new Map());
+    const now = new Set(all(root, "[data-lv-wait]"));
+    for (const [el, wait] of held) {
+      if (now.has(el) && el.closest("[data-lv-loading]")) continue;
+      if (wait) wait.cancel(); // it is something else now
+      held.delete(el);
+    }
+    for (const el of now) {
+      const box = el.closest("[data-lv-delay]");
+      if (held.has(el) || !box) continue;
+      const duration = +box.getAttribute("data-lv-delay");
+      held.set(el, first || !el.animate ? null : el.animate([{ visibility: "hidden" }, { visibility: "hidden" }], duration));
+    }
+  }
+
+  // seen tells the server whether anyone looks at a page that watches a
+  // model: a hidden tab loads what changed once it is shown.
+  function seen(root) {
+    if (!root.lvWatch && !root.hasAttribute("data-lv-watch")) return;
+    const hidden = document.hidden;
+    if (hidden === !!root.lvHidden) return;
+    root.lvHidden = hidden;
+    root.lvSend({ t: "seen", args: { hidden } });
+  }
+  document.addEventListener("visibilitychange", () => roots.forEach((r) => r.lvJoined() && seen(r)));
+
+  // staleLine is the line that says a list the page shows part of has
+  // changed, with a button that loads it: <div class="lv-stale">, as
+  // plain an element as the toasts. set changes which of the page's
+  // watchers are behind; null forgets them. An lv:stale event asks first,
+  // for a page that says it its own way: detail.refresh() loads it.
+  function staleLine(root, set) {
+    const behind = (root.lvStale = root.lvStale || new Set());
+    const was = behind.size;
+    if (set) set(behind);
+    else behind.clear();
+    if (!behind.size) {
+      if (root.lvStaleLine) root.lvStaleLine.remove();
+      root.lvStaleLine = null;
+      return;
+    }
+    if (was) return;
+    const refresh = () => root.lvSend({ t: "event", c: "", name: "$refresh", args: {} });
+    const ev = new CustomEvent("lv:stale", { detail: { refresh }, bubbles: true, cancelable: true });
+    root.dispatchEvent(ev);
+    if (ev.defaultPrevented) return;
+    errorStyles();
+    const el = (root.lvStaleLine = document.createElement("div"));
+    el.className = "lv-stale";
+    el.setAttribute("role", "status");
+    const text = document.createElement("span");
+    text.textContent = "This list has changed.";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Refresh";
+    button.onclick = refresh;
+    el.append(text, button);
+    document.body.appendChild(el);
+  }
+
   // confirmDialog asks a yes-or-no question in a modal <dialog
   // class="lv-confirm"> (title, text, a cancel and a confirm button,
   // restyled as plain elements); it resolves true when confirmed.
-  function confirmDialog({ title, text, label }) {
+  function confirmDialog({ title, text, label, tone }) {
     errorStyles();
     return new Promise((resolve) => {
       const d = document.createElement("dialog");
@@ -1257,7 +1328,7 @@
       no.value = "";
       const yes = document.createElement("button");
       yes.type = "button";
-      yes.className = "lv-confirm-ok";
+      yes.className = "lv-confirm-ok" + (tone ? " lv-confirm-" + tone.replace(/[^\w-]/g, "") : "");
       yes.textContent = label || "OK";
       const row = document.createElement("div");
       row.append(no, yes);
@@ -1773,15 +1844,20 @@
 
   // mountSetups runs <script setup> for each new data-lv-setup element,
   // and onDestroy for each one a patch removed.
+  // outside reports whether el is in a plain layout around the pages: the
+  // first live root runs its component's script (a Toaster beside the page).
+  const outside = (root, el) => root === roots[0] && el.isConnected && !el.closest("[data-lv-root]") && !roots.some((r) => owns(r, el));
+
   function mountSetups(root) {
     if (!root.lvSetups) return;
     for (const [el, inst] of root.lvSetups) {
-      if (owns(root, el)) continue;
+      if (owns(root, el) || outside(root, el)) continue;
       inst.gone = true;
       root.lvSetups.delete(el);
       call(inst, "destroy");
     }
-    for (const el of all(root, "[data-lv-setup]")) {
+    const around = [...document.querySelectorAll("[data-lv-setup]")].filter((el) => outside(root, el));
+    for (const el of all(root, "[data-lv-setup]").concat(around)) {
       if (root.lvSetups.has(el) || inEarly(el)) continue;
       const tag = el.getAttribute("data-lv-setup");
       const load = loaders.get(tag);
@@ -2355,9 +2431,16 @@
         if (n.hasAttribute && n.hasAttribute("data-lv-setup")) hit.add(n);
       }
     }
-    for (const el of hit) {
-      const inst = root.lvSetups.get(el);
-      if (!inst || !inst.ready || !owns(root, el)) continue;
+    for (const el of hit) if (owns(root, el)) updateSetup(root.lvSetups.get(el), el);
+  }
+  // updateAround does so for a plain layout's components, after a move
+  // to another page drew the layout again.
+  function updateAround() {
+    const root = roots[0];
+    if (root && root.lvSetups) for (const [el, inst] of root.lvSetups) if (outside(root, el)) updateSetup(inst, el);
+  }
+  function updateSetup(inst, el) {
+    if (inst && inst.ready) {
       const props = parse(el, "data-lv-props");
       for (const k of Object.keys(inst.props)) if (!(k in props)) delete inst.props[k];
       Object.assign(inst.props, props);
@@ -2638,6 +2721,9 @@
       const a = cmd.arg || {};
       return void confirmDialog(a).then((ok) => ok && root.lvSend({ t: "event", c: a.c || "", name: a.name, args: { $args: a.args || [] } }));
     }
+    if (cmd.op === "watch") return void ((root.lvWatch = true), seen(root));
+    if (cmd.op === "stale") return staleLine(root, (s) => s.add(cmd.arg));
+    if (cmd.op === "fresh") return staleLine(root, (s) => s.delete(cmd.arg));
     if (cmd.op === "flash") {
       const { kind, text } = cmd.arg || {};
       const ev = new CustomEvent("lv:flash", { detail: { kind, text }, bubbles: true, cancelable: true });
@@ -2685,7 +2771,11 @@
     const u = new URL(button && button.hasAttribute("formaction") ? button.formAction : form.getAttribute("action") || "", location.href);
     if (u.origin !== location.origin) return;
     ev.preventDefault();
-    if (!form.lvPosting) postForm(roots.find((r) => owns(r, form)), form, u, button);
+    if (form.lvPosting) return;
+    const post = () => postForm(roots.find((r) => owns(r, form)), form, u, button);
+    const ask = form.getAttribute("lv-confirm");
+    if (ask === null) return post();
+    confirmDialog({ text: ask, label: form.getAttribute("lv-confirm-label") || "", tone: form.getAttribute("lv-confirm-tone") || "" }).then((ok) => ok && post());
   });
 
   async function postForm(root, form, u, submitter) {
@@ -3258,6 +3348,7 @@
       else history.pushState({ lv: true }, "", final.href);
     }
     if (patch) held.lvReceive(patch);
+    updateAround();
     const waited = document.documentElement.classList.contains("lv-navigating");
     progress(false);
     boot();

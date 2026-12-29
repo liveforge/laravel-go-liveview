@@ -165,6 +165,13 @@ func fromBus(ctx context.Context, topic string, data []byte) {
 	if err := json.Unmarshal(data, &env); err != nil || env.Origin == process {
 		return // not ours to read, or delivered already when published
 	}
+	if strings.HasPrefix(topic, "$watch:") {
+		var note watchNote
+		if json.Unmarshal(env.Data, &note) == nil {
+			nudgeLocal(ctx, topic, note)
+		}
+		return
+	}
 	hub.mu.RLock()
 	var to []*listener
 	for l := range hub.topics[topic] {

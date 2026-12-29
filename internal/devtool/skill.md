@@ -20,6 +20,7 @@ In that folder:
 | Topic | File |
 | --- | --- |
 | A page from route to test | `docs/getting-started.md` |
+| All of the template language, on one page | `docs/reference.md`, "Templates at a glance" |
 | Everything else, by heading (`grep -n '^##' docs/reference.md`) | `docs/reference.md` |
 | The ready-made components (Button, Input, Dialog, DataTable) | `ui/README.md` |
 
@@ -27,9 +28,20 @@ Look at a page the app already has before writing a new one, and follow it.
 
 ## 2. Write
 
-- Start with `laravel make:live Name handlers/pages/name` and `laravel make:component Name handlers/components`.
+- Start with `laravel make:live Orders handlers/pages/orders --model=Order` for a page that lists, adds, edits and deletes a model's rows, `laravel make:live Name handlers/pages/name` for any other, and `laravel make:component Name handlers/components`.
 - Handlers take what they need: `Delete(ctx context.Context, id int64) error`, `Save(r *web.Request) *web.Response`. Use the framework's rules, models and responses in them.
 - In templates write `:if`, `:else`, `:for` and `{{ Name }}`. Exported names are Go's; lowercase names are the page script's, in the browser.
+- For the everyday jobs use these, not another way:
+
+  | To | Write |
+  | --- | --- |
+  | Say "Saved" | `return web.Back().With("status", "Saved.")` |
+  | Ask "Are you sure?" | `confirm="Delete {{ row.Name }}?"` on the button |
+  | Tie an input to a value | `v-model="Name"` |
+  | Show data | a method: `Rows(r *web.Request) ([]models.Order, error)` |
+  | Keep it up to date with what others do | embed `live.Watch[models.Order]` in the page or component; model writes say so themselves, a query's `Update` needs `live.Changed[models.Order](r)` |
+  | Open a dialog | `const open = ref(false)` and `<Dialog :open="open">`: plain Vue refs, no helper |
+
 - The browser is untrusted. A route's middleware runs on every event, but check in the handler, or in `Authorize`, that this user may change this record.
 
 ## 3. Check, without a browser
@@ -43,7 +55,7 @@ live test ./...
 
 `live vet` reports every template mistake (an unknown field, handler, prop or import) as `file:line:column: message`, and exits 1 when there is one. `live vet -json ./...` prints one JSON object a line. Plain `go vet` and `go test` don't know the templates.
 
-Test a page with `livetest.Visit(t, client, "/products")` from `github.com/liveforge/laravel-go-liveview/laravel/livetest`: `Find(selector).Click()`, `Submit`, `AssertSee`, `AssertInvalid`, and `livetest.State[*Products](page)` for the struct.
+Test a page with `livetest.Visit(t, client, "/products")` from `github.com/liveforge/laravel-go-liveview/laravel/livetest`: `Find(selector).Click()`, `SubmitForm("#order", url.Values{…})`, `AssertSee`, `AssertInvalid`, and `livetest.State[*Products](page)` for the struct.
 
 ## 4. Debug a running page
 

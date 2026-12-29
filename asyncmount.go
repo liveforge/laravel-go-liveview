@@ -2,9 +2,12 @@ package live
 
 import (
 	"context"
+	"fmt"
 	"html/template"
 	"reflect"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // A live component mounts before it is drawn: the page waits for its
@@ -139,12 +142,48 @@ func (en *liveEntry) takeLoaded(before, got reflect.Value, states map[int]any) {
 // (async on its tag). Its template reads it as {{ if Loading }}.
 func (c *Component) Loading() bool { return c.load.on }
 
+// defaultLoadingDelay is Config.LoadingDelay's: a load that takes less
+// shows no "Loading" at all.
+const defaultLoadingDelay = 200 * time.Millisecond
+
+// loadingDelay is the delay of a component's tag, or else the app's, in
+// milliseconds.
+func (e *Engine) loadingDelay(own string) (int, error) {
+	if own == "" {
+		d := e.cfg.LoadingDelay
+		if d == 0 {
+			d = defaultLoadingDelay
+		}
+		return max(0, int(d.Milliseconds())), nil
+	}
+	n, err := strconv.Atoi(own)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("live: delay=%q: it is a number of milliseconds, 0 or more", own)
+	}
+	return n, nil
+}
+
+// hasAsync reports whether tag has async, and not as its component's
+// prop: then its delay is the load's.
+func hasAsync(tag *tagToken, ct *componentType) bool {
+	if _, own := ct.props["async"]; own {
+		return false
+	}
+	for _, a := range tag.attrs {
+		if strings.TrimPrefix(a.name, ":") == "async" {
+			return true
+		}
+	}
+	return false
+}
+
 // loadState is how a component's async Mount goes.
 type loadState struct {
 	on      bool
 	failed  string // what to say when it failed
 	record  int    // which props it is for; 0 when it never was async
 	changes int    // how often it began or ended
+	delay   int    // milliseconds before the browser shows what says it loads
 }
 
 // attrs mark a component that is loading, or whose load failed, for the
@@ -154,6 +193,9 @@ func (l loadState) attrs(cid string) []any {
 		return nil
 	}
 	out := []any{"data-lv-loading", l.record}
+	if l.on && l.delay > 0 {
+		out = append(out, "data-lv-delay", l.delay)
+	}
 	if l.failed != "" {
 		out = append(out, "data-lv-failed", true)
 	}

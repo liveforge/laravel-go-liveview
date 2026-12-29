@@ -194,6 +194,12 @@ func FormFlash(ctx context.Context, key string) (any, bool) {
 		return nil, false
 	}
 	v, ok := s.flash[key]
+	if ok {
+		if s.flashRead == nil {
+			s.flashRead = map[string]bool{}
+		}
+		s.flashRead[key] = true
+	}
 	return v, ok
 }
 

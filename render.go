@@ -36,6 +36,22 @@ type renderPass struct {
 // renders maps a template root ($) to its render and live scope.
 var renders sync.Map // any -> *frame
 
+// ownAddress is page with an address no other has. A render is found by
+// its page's address (renders), and Go gives every pointer to an empty
+// struct the same one: two visitors of a page with no fields, at once,
+// would read each other's request.
+func ownAddress(page any) any {
+	v := reflect.ValueOf(page)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Type().Size() != 0 {
+		return page
+	}
+	box := reflect.New(reflect.StructOf([]reflect.StructField{
+		{Name: "Page", Type: v.Elem().Type()},
+		{Name: "Pad", Type: reflect.TypeFor[byte]()},
+	}))
+	return box.Elem().Field(0).Addr().Interface()
+}
+
 type frame struct {
 	r    *renderPass
 	path string // the live component's identity path; "" for the page
@@ -327,11 +343,13 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 	}
 
 	var key any
-	from, async := "", false
+	from, async, delay := "", false, ""
 	for i := 0; i+1 < len(kv); i += 2 {
 		switch kv[i] {
 		case "$async":
 			async, _ = template.IsTrue(unState(kv[i+1]))
+		case "$delay":
+			delay = fmt.Sprint(unState(kv[i+1]))
 		case "$key":
 			key = kv[i+1]
 		case "$from":
@@ -397,6 +415,11 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 	}
 	sv := v.Elem()
 	comp := v.Interface().(componentHolder).liveComponent()
+	if async && r.s != nil {
+		if comp.load.delay, err = r.s.e.loadingDelay(delay); err != nil {
+			return nil, err
+		}
+	}
 	comp.extra = comp.extra[:0]
 	comp.cid = ""
 	if ct.live {
@@ -438,7 +461,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		k := kv[i].(string)
 		val := kv[i+1]
 		switch {
-		case k == "$key", k == "$from", k == "$async":
+		case k == "$key", k == "$from", k == "$async", k == "$delay":
 		case strings.HasPrefix(k, "$on:"):
 			if entry != nil {
 				on[strings.TrimPrefix(k, "$on:")] = val.(string)
@@ -550,6 +573,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 		switch {
 		case entry.fresh:
 			entry.fresh = false
+			entry.fieldsAt = loadsAt(r.ctx)
 			mounted = true
 			if r.s != nil && r.s.req != nil {
 				fillURL(v, r.s.req.URL.Query())
@@ -566,6 +590,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			// New props: Update, or Mount again when there is no Update.
 			r.s.forgetInput(v.Interface())
 			entry.stopLoad()
+			entry.fieldsAt = loadsAt(r.ctx)
 			hook := "Update"
 			if !v.MethodByName("Update").IsValid() {
 				hook = "Mount"
@@ -653,6 +678,8 @@ type liveEntry struct {
 	// An async Mount (asyncmount.go): its run, and the hook it runs.
 	load     Async[reflect.Value]
 	loadHook string
+
+	fieldsAt uint64 // the last change its fields are sure to have seen
 }
 
 // propValues is what the parent passed: a live component's other

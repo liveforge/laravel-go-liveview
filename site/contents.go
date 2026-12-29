@@ -24,6 +24,7 @@ func contents() []group {
 			ref("errors", "Errors", "What the visitor sees, and what you see in development."),
 		}},
 		{"Pages", []*page{
+			ref("templates", "Templates at a glance", "Everything a template may hold, on one page."),
 			ref("events", "Events", "Clicks, submits and inputs that call Go methods."),
 			ref("event-options", "Event options", "Debounce, keys, loading states and transitions."),
 			ref("template-syntax", "Template syntax", "Go expressions, bound attributes, conditions and loops.", "Go syntax in templates"),
@@ -48,7 +49,7 @@ func contents() []group {
 			{Slug: "ui-kit", Title: "UI kit", Summary: "Ready-made buttons, fields, dialogs and tables.", from: "ui/README.md"},
 		}},
 		{"Realtime", []*page{
-			ref("updates", "Updates from the server", "Publish, listen and presence."),
+			ref("updates", "Updates from the server", "Watch a model, publish, listen and presence."),
 			ref("streams", "Streams", "Feeds and logs that grow without bound."),
 			ref("transports", "Transports", "HTTP, server-sent events and websockets."),
 			ref("reconnects", "Browser and reconnects", "What happens when the connection drops."),

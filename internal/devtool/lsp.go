@@ -528,9 +528,10 @@ func (s *lsp) completion(p docPos) any {
 			})
 		}
 		items = append(items, s.asyncItem(c, set)...)
+		items = append(items, confirmItems(t)...)
 		return append(append(items, s.modelItem(p.TextDocument.URI, text, t, set)...), directiveItems(set, true)...)
 	}
-	return append(items, s.plainModelItem(p.TextDocument.URI, text, off)...)
+	return append(append(items, plainConfirmItems(text, off)...), s.plainModelItem(p.TextDocument.URI, text, off)...)
 }
 
 func kindLabel(c *compInfo) string {
@@ -652,6 +653,20 @@ func (s *lsp) hover(p docPos) any {
 		text := s.docs[p.TextDocument.URI]
 		return map[string]any{
 			"contents": map[string]any{"kind": "markdown", "value": "```go\n" + m.Signature + "\n```\n\n" + asyncDoc},
+			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+		}
+	}
+	if doc, at, to := s.delayAt(s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); doc != "" {
+		text := s.docs[p.TextDocument.URI]
+		return map[string]any{
+			"contents": map[string]any{"kind": "markdown", "value": doc},
+			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
+		}
+	}
+	if doc, at, to := confirmAt(s.docs[p.TextDocument.URI], posOffset(s.docs[p.TextDocument.URI], p.Position)); doc != "" {
+		text := s.docs[p.TextDocument.URI]
+		return map[string]any{
+			"contents": map[string]any{"kind": "markdown", "value": doc},
 			"range":    rng{offsetPos(text, at), offsetPos(text, to)},
 		}
 	}

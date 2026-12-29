@@ -98,6 +98,7 @@ var attrName = regexp.MustCompile(`^[a-zA-Z_][-a-zA-Z0-9_:.]*$`)
 // The tag's line breaks stay, before its end, so later lines keep their
 // numbers.
 func boundTag(t *tagToken, raw string) (string, error) {
+	confirmAttrs(t, nil)
 	classExpr, staticClass := "", -1
 	for i, a := range t.attrs {
 		switch {

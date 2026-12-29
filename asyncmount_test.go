@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 )
 
 // Facility mounts slowly: gate says what it finds.
@@ -188,5 +190,53 @@ func TestAsyncNeedsAMount(t *testing.T) {
 	_, err := engineWith(t, map[string]string{"loads.html": "<script setup>import Unloaded from './components/unloaded'</script>\n<Unloaded async />", "components/unloaded.html": `<b @click="Inc">{{.N}}</b>`})
 	if want := "loads.html:2: <Unloaded async>: Unloaded has no Mount to run in the background"; err == nil || !strings.Contains(fmt.Sprint(err), want) {
 		t.Fatal(err)
+	}
+}
+
+// What says :if="Loading" is marked for the browser, which shows it once
+// the delay of the load's tag, or the app's, has passed.
+func TestAsyncDelay(t *testing.T) {
+	for _, c := range []struct {
+		app       time.Duration
+		tag, want string
+	}{
+		{0, `<Facility :id="ID" async />`, `data-lv-delay="200"`},
+		{time.Second, `<Facility :id="ID" async />`, `data-lv-delay="1000"`},
+		{-1, `<Facility :id="ID" async />`, "!data-lv-delay"},
+		{0, `<Facility :id="ID" async delay="0" />`, "!data-lv-delay"},
+		{time.Second, `<Facility :id="ID" async delay="50" />`, `data-lv-delay="50"`},
+		{0, `<Facility :id="ID" async :delay="ID * 7" />`, `data-lv-delay="7"`},
+	} {
+		e, err := New(Config{LoadingDelay: c.app, Templates: fstest.MapFS{
+			"loads.html":               {Data: []byte(`<script setup>import Facility from "./components/facility"</script><template :if="Shown">` + c.tag + `</template>`)},
+			"components/facility.html": {Data: []byte(`<form><s :if="Loading" class="a">wait</s><b :else>{{ Found }}</b><i :if="!Loading">ready</i><button type="button" @click="Save"></button></form>`)},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaderGate = make(chan any, 1)
+		s, _ := newSession(e, &loads{})
+		if _, err := s.renderRoot(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		b := newBrowser()
+		b.apply(t, s.Render().Trees)
+		b.taken(t, s, s.Event(context.Background(), "Open", withID(1)))
+		seen(t, s, c.want, `<s data-lv-wait class="a">wait</s>`)
+		loaderGate <- "loaded"
+		b.comes(t, s)
+		seen(t, s, "!data-lv-delay", "!data-lv-wait", "<b>loaded</b><i>ready</i>")
+	}
+}
+
+func TestDelayIsANumberAndGoesWithAsync(t *testing.T) {
+	for tag, want := range map[string]string{
+		`<Facility async delay="soon" />`: `loads.html:2: <Facility delay="soon">: it is how many milliseconds`,
+		`<Facility delay="5" />`:          `loads.html:2: <Facility delay>: Facility has no prop "delay"`,
+	} {
+		_, err := engineWith(t, map[string]string{"loads.html": "<script setup>import Facility from './components/facility'</script>\n" + tag, "components/facility.html": `<b @click="Save">{{ Name }}</b>`})
+		if !strings.Contains(fmt.Sprint(err), want) {
+			t.Errorf("%s: %v", tag, err)
+		}
 	}
 }

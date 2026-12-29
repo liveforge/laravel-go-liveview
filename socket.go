@@ -40,7 +40,7 @@ var errorsJS []byte
 
 // clientMsg is what the browser sends.
 type clientMsg struct {
-	T    string         `json:"t"` // "join", "event", "resync" or "patch"
+	T    string         `json:"t"` // "join", "event", "resync", "patch" or "seen"
 	Ref  int            `json:"ref"`
 	S    string         `json:"s,omitempty"`
 	Name string         `json:"name,omitempty"`

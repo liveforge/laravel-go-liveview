@@ -5,6 +5,7 @@ edge case, by topic.
 
 - [Install](#install)
 - [How it works](#how-it-works)
+- [Templates at a glance](#templates-at-a-glance)
 - [Events](#events)
 - [Components](#components)
 - [Live components](#live-components)
@@ -63,6 +64,46 @@ func (c *Counter) Template() string                                  // template
 
 A method that has a built-in name but the wrong signature is an error at
 startup, so it can't silently never run.
+
+## Templates at a glance
+
+Everything a template may hold, on one page. **Names that start with a
+capital are Go's** (a field, a method, a component); **lowercase names are
+the browser's** (a ref or a function of the page's script), a loop's
+variable, or a template function.
+
+| Write | It does |
+|---|---|
+| `{{ Name }}`, `{{ Count > 0 ? "some" : "none" }}` | Shows a value: any [Go expression](#go-syntax-in-templates) |
+| `:if`, `:else-if`, `:else` | Draws a tag [when a condition holds](#conditions-on-tags) |
+| `:for="_, row := range Rows"` | [Repeats](#loops-on-tags) a tag |
+| `:title="Name"` | Sets an attribute, or a component's prop, [from an expression](#bound-attributes) |
+| `v-bind="record"` | Spreads a map or a ref as attributes or props |
+| `v-model="Name"` | Ties an input [to a form's field, or to a ref](#a-component-that-is-its-form) |
+| `@click="Delete(row.ID)"` | Calls [a Go method](#events) |
+| `@click="open = true"`, `@click="add"` | Runs [in the browser](#page-scripts) |
+| `@input.debounce.300ms="Search"` | [Waits](#event-options) for the typing to pause |
+| `confirm="Delete it?"` | [Asks](#dialogs-and-confirms) before the event |
+| `<Card>`, after `import Card from "./card"` | Uses [a component](#components) |
+| `<slot:footer>…</slot:footer>` | Fills a component's named slot |
+| `v-slot="{ row }"` | Takes [what a slot passes](#slots-that-take-a-value) |
+| `<Suspense>`, `async` | Loads the slow part [after the page shows](#loading-after-the-first-paint) |
+| `bind:value="Query"`, `bind:file="Photo"` | Keeps a page's `live:"client"` field, or [an upload](#uploads), in step with an input |
+| `lv-navigate`, `lv-loading`, `lv-ignore` | The runtime's own: [links](#navigation), [loading states](#loading-states), markup a script owns |
+
+For the everyday jobs there is one way to start with:
+
+| To | Write |
+|---|---|
+| Say "Saved" | `return web.Back().With("status", "Saved.")` |
+| Ask "Are you sure?" | `confirm="…"` on the button |
+| Tie an input to a value | `v-model` |
+| Show data | a method: `Rows(r *web.Request) ([]Row, error)` |
+| Keep it up to date with what others do | `live.Watch[models.Row]` in the page's struct |
+| Open a dialog | `const open = ref(false)`, `<Dialog :open="open">` |
+
+Older templates write `{{.Name}}`, `{{if .Open}}` and `{{range .Rows}}`,
+Go's own template language. That works, also in the same file.
 
 ## Errors
 
@@ -124,7 +165,7 @@ while its connection is down.
 
 ```html
 <button @click="Add(1)">+1</button>
-<button @click="Delete(.ID)">Delete</button>          <!-- inside {{range}} -->
+<button @click="Delete(row.ID)">Delete</button>        <!-- inside a :for -->
 <form @submit="Save">…</form>                          <!-- sends the form's fields -->
 <input name="q" @input.debounce.300ms="Search">        <!-- sends the field's value -->
 <input name="title" @keydown.enter="Add">
@@ -602,8 +643,8 @@ func (p *Profile) Save(ctx context.Context) error {
 ```html
 <input type="file" accept="image/*" bind:file="Photo">
 <progress lv-progress="Photo"></progress>
-{{.Photo.Error}}
-{{with .Photo.File}}<img src="{{.URL}}" alt="{{.Name}}">{{end}}
+{{ Photo.Error }}
+<img :if="Photo.File != nil" src="{{ Photo.File.URL }}" alt="{{ Photo.File.Name }}">
 <button @click="Save">Save</button>
 ```
 
@@ -702,7 +743,7 @@ func (f *LevelForm) Save(r *web.Request, in Form) *web.Response {
 | `web.RedirectRoute(…)`, `web.Redirect(…)` to the same page | moves the address and runs `HandleParams` |
 | the same, to another page | goes there, without a full load when it is a live page |
 | `web.Back()` | stays, runs `HandleParams` again and draws the page |
-| `.With("status", …)` | flashes it: `{{ session("status") }}` shows it once |
+| `.With("status", …)` | says it: where the page draws `{{ session("status") }}`, until its next event, else in a toast (the kit's `Toaster`, when the layout has one) |
 | `web.Invalid(field, …)`, `web.InvalidErrors(…)` | shows the messages under the form's fields |
 | `web.Fail(err)`, `web.Abort(403)` | shows the error as a returned one |
 | `web.NoContent()`, `nil` | draws what changed |
@@ -911,7 +952,7 @@ var _ = live.Register[Button]() // optional with the live command
 
 ```html
 <!-- button.html, beside the Button struct -->
-<button class="btn btn-{{.Variant}}" type="button">{{.Children}}</button>
+<button class="btn btn-{{ Variant }}" type="button">{{ Children }}</button>
 ```
 
 ```html
@@ -921,9 +962,9 @@ var _ = live.Register[Button]() // optional with the live command
   import Button from "./components/button"
 </script>
 
-<Card :title=".Title">
+<Card :title="Title">
   <Button variant="primary" class="sm" @click="Add(1)">+1</Button>
-  <slot:footer>Updated {{.When}}</slot:footer>
+  <slot:footer>Updated {{ When }}</slot:footer>
 </Card>
 ```
 
@@ -1123,7 +1164,7 @@ A component's `<style scoped>` styles its own elements only:
 
 ```html
 <!-- components/tag_chip.html -->
-<span class="chip">{{.Label}}</span>
+<span class="chip">{{ Label }}</span>
 
 <style scoped>
   .chip { border-radius: 999px; padding: 0 .5em }
@@ -1146,8 +1187,7 @@ children to the end of the element `to` names, out of any parent's
 while they show:
 
 ```html
-{{if .Editing}}
-<Teleport to="body">
+<Teleport :if="Editing" to="body">
   <FocusTrap>
     <div role="dialog" class="modal" @click.outside="Close" @window:keydown.escape="Close">
       <input bind:value="Name">
@@ -1155,7 +1195,6 @@ while they show:
     </div>
   </FocusTrap>
 </Teleport>
-{{end}}
 ```
 
 - Events, `bind:` and forms inside a teleport go to the component that
@@ -1187,10 +1226,19 @@ func (p *Users) Remove(ctx context.Context, id int) error {
 
 - The question shows in a `<dialog class="lv-confirm">` to restyle;
   `RemoveNow(ctx, id)` runs once the visitor confirms.
-- `lv-confirm="Remove {{.Name}}?"` on an element with an event asks
-  first in the template (`lv-confirm-label` names the button).
+- In a template, `confirm` on what the visitor clicks does the same, with
+  no handler of its own. It goes on any tag with an `@event`, a component's
+  too, and on a form that posts to a route:
+
+  ```html
+  <Button @click="Delete(row.ID)" confirm="Delete {{ row.Name }}?" confirm-label="Delete" confirm-tone="danger">Delete</Button>
+  ```
+
+  `:confirm` takes an expression. `lv-confirm` is the same, as before.
 - A dialog rendered with `open` opens: a flag still works where the
   server decides.
+- To say "Saved", answer `web.Back().With("status", "Saved.")` (see
+  [Laravel responses](#laravel-responses)): it shows as a toast.
 - `live.Flash(ctx, "success", "Saved")` shows a toast after any event,
   `<div class="lv-toast lv-flash-success">`; no notice field or markup
   of your own. Handle the `lv:flash` DOM event and call
@@ -1310,11 +1358,11 @@ func (c *CartItem) Inc(ctx context.Context) error   { c.Qty++; return nil }
 
 ```html
 <!-- cart_item.html -->
-<div class="line">{{.Item.Name}} × {{.Qty}} <button @click="Inc">+</button></div>
+<div class="line">{{ Item.Name }} × {{ Qty }} <button @click="Inc">+</button></div>
 ```
 
 ```html
-{{range .Items}}<CartItem key="{{.ID}}" :item="." />{{end}}
+<CartItem :for="_, item := range Items" key="{{ item.ID }}" :item="item" />
 ```
 
 - A component that only draws is made anew each time: its `Mount` runs on
@@ -1360,10 +1408,10 @@ func (e *EditUser) Saved(ctx context.Context) error {
 
 ```html
 <!-- users.html -->
-<EditUser :open=".Editing" />
+<EditUser :open="Editing" />
 
 <!-- edit_user.html: a template reads the value -->
-<dialog open>{{if .Open}}…{{end}}</dialog>
+<dialog open><template :if="Open">…</template></dialog>
 
 <script setup>
   el.addEventListener("cancel", () => set("open", false));
@@ -1403,7 +1451,7 @@ for each instance when it appears; a plain `<script>` runs once per page.
 ```
 
 ```html
-{{range .Products}}<Sparkline key="{{.ID}}" :points=".Sales" />{{end}}
+<Sparkline :for="_, p := range Products" key="{{ p.ID }}" :points="p.Sales" />
 ```
 
 - Setup runs on the first load, and again for each instance an event adds.
@@ -1466,8 +1514,8 @@ Component scripts are then built by Vite: npm packages,
 ```html
 <!-- product_card.html -->
 <div>
-  <h3>{{.Name}}</h3>
-  <StarRating :value=".Rating" load="visible" @rate="Rate" />
+  <h3>{{ Name }}</h3>
+  <StarRating :value="Rating" load="visible" @rate="Rate" />
 </div>
 
 <script setup lang="ts">
@@ -1593,7 +1641,7 @@ func (f *Feed) Remove(ctx context.Context, id int) error {
 ```
 
 ```html
-<ul>{{range stream .Posts}}<li id="post-{{.ID}}">{{.Text}}</li>{{end}}</ul>
+<ul><li :for="_, p := range stream(Posts)" id="post-{{ p.ID }}">{{ p.Text }}</li></ul>
 ```
 
 - Each item needs an `id` on its first element. `Delete` takes that id.
@@ -1607,8 +1655,79 @@ func (f *Feed) Remove(ctx context.Context, id int) error {
 
 ## Updates from the server
 
-A page changes on its own events. To change it when something happens
-elsewhere (an order ships, a teammate edits a row), listen on a topic:
+A page changes on its own events. To keep it up to date with what others
+do, embed `live.Watch` with the model it shows:
+
+```go
+type Products struct {
+	live.Watch[models.Product]
+}
+
+func (*Products) Rows(r *web.Request) (ui.Rows[models.Product], error) { … }
+```
+
+When anyone creates, edits or deletes a product, with `model.Create`,
+`Update`, `Save`, `Delete` or `Destroy`, in a handler, a job or a command,
+the page calls its data methods (`Rows`) and its `HandleParams` again. You
+call nothing. A write that is rolled back says nothing.
+
+A page asks the database only for a change it shows:
+
+| The page | When a row changes |
+|---|---|
+| shows every row (a short list, a dashboard) | loads again |
+| shows one page of a longer list, with that row on it | loads again |
+| shows one page of a longer list, without that row | asks nothing; the browser says "This list has changed", with a Refresh button |
+| is in a hidden browser tab | waits, and loads once when it is looked at |
+| made the change itself | loads before the reply |
+
+However many changes come, a page loads for others at most once a second,
+and never misses the last one. Pages that ask the database the same thing
+for the same change share one answer: 50 people on the same list ask for
+its rows once. Each page still runs its route's middleware, so what that
+reads (the session, the signed-in user) is read per page.
+
+- A row is known by its `ID` field. A "longer list" is a `ui.Rows` or a
+  paginator whose total is more than its items; a plain slice counts as
+  every row.
+- To watch several models, name the fields:
+
+  ```go
+  type Dashboard struct {
+  	Orders   live.Watch[models.Order]
+  	Products live.Watch[models.Product]
+  }
+  ```
+
+- A component may watch too. It then loads and draws again alone: its data
+  methods, and its `Update`. What a `Mount` loaded isn't loaded again,
+  unless a component has neither.
+- A write that sends no model event says so itself, and so does a change to
+  a type that isn't a model. Give the IDs when you know them:
+
+  ```go
+  _, err := model.Query[models.Product]().Where("stock", "=", 0).Update(r, db.Values{"active": false})
+  live.Changed[models.Product](r)
+  ```
+
+- With several servers, or a queue worker in a process of its own, set
+  `Config.Bus` (below), so they hear of each other's changes.
+- The "This list has changed" line is a `<div class="lv-stale">`. To show it
+  your own way, listen for the `lv:stale` DOM event, call
+  `event.preventDefault()`, and call `event.detail.refresh()` to load it.
+- Shared answers stay in memory for a second at most. Only reads for a watch
+  share them, on the app's default connection and outside a transaction. If
+  your database decides which rows a visitor sees from who is connected
+  (row-level security), turn sharing off:
+
+  ```go
+  livelaravel.New(livelaravel.Config{
+  	WatchReads: func(ctx context.Context, _ uint64) context.Context { return ctx },
+  })
+  ```
+
+To do something else with a message, such as change one field without
+loading anything, listen on a topic yourself:
 
 ```go
 func (p *OrderShow) Connected(ctx context.Context) error {
@@ -1671,7 +1790,7 @@ func (r *Room) Connected(ctx context.Context) error {
 ```
 
 ```html
-<p>{{.Online.Len}} online: {{range .Online.List}}{{.Name}} {{end}}</p>
+<p>{{ Online.Len }} online: <span :for="_, m := range Online.List">{{ m.Name }} </span></p>
 ```
 
 - `List` is in the order they came; `Len` is how many.
@@ -1734,7 +1853,7 @@ mounts. `load="visible"` or `load="idle"` delays loading the island;
 `class` and `style` go on its element, so you can reserve its space:
 
 ```html
-<island:chart :data=".Sales" load="visible" class="h-64">
+<island:chart :data="Sales" load="visible" class="h-64">
   <p>Loading chart…</p>
 </island:chart>
 ```
@@ -1759,7 +1878,7 @@ Islands don't flicker:
 Register the island yourself, with the adapter from `/_live/`:
 
 ```html
-<island:week :days=".Days" bind:picked="Picked" @book="Book" />
+<island:week :days="Days" bind:picked="Picked" @book="Book" />
 
 <script type="module">
   import { createApp, h, shallowReactive } from "vue";
@@ -2006,6 +2125,9 @@ func TestLevels(t *testing.T) {
 }
 ```
 
+- `SubmitForm("#level", url.Values{"name": {"PhD"}})` fills a form's fields
+  by name and submits it, wherever the form is. A name it has no field for
+  fails the test.
 - `Visit` loads and joins the page; a page's `Connected` has run when
   it returns.
 - Actions: `Call(handler, args...)` (by position, as
@@ -2068,7 +2190,11 @@ into your project.
 - `live dev` runs `laravel dev` in a go.laravel.com app. In any other
   project it builds your app and restarts it on save.
 - `live new page OrderList [dir]` (`laravel make:live` in an app) writes
-  `order_list.go`, `order_list.html` and a `livetest` test;
+  `order_list.go`, `order_list.html` and a `livetest` test, and prints the
+  route to add. With `--model=Order` it writes the page of a model's rows:
+  a table to search, sort and page, a form in a dialog to add and edit, a
+  delete that asks, and a feature test. It reads `models/order.go`, and says
+  which fields it left out;
   `live new component Card [dir]` (`laravel make:component`) the same for
   a component, in `./components` by default. `--island=vue` (`react`,
   `svelte`; `-island` for make:component) writes an island file instead.
@@ -2102,7 +2228,7 @@ into your project.
 - `live install [--dry-run] [--version v]` (`laravel live:install`) sets
   liveview up in a go.laravel.com app, or finishes a setup left part done:
   the Go modules, the package in `bootstrap/app.go`, a layout that loads
-  the live entry, the frontend setup of `live:init`, `npm install` and the
+  the live entry, the ui kit's styles in `resources/css/app.css`, the frontend setup of `live:init`, `npm install` and the
   `live` command. A step already done is left alone; an app with nothing
   missing is reported installed and not changed. `--dry-run` shows the
   diffs.
@@ -2329,7 +2455,7 @@ element; `lv-leave="fade"` plays it before a patch removes it. The
 classes are the ones [page transitions](#page-transitions) use:
 
 ```html
-<li id="row-{{.ID}}" lv-enter="fade" lv-leave="fade">{{.Name}}</li>
+<li :for="_, row := range Rows" id="row-{{ row.ID }}" lv-enter="fade" lv-leave="fade">{{ row.Name }}</li>
 
 <style>
   .fade-enter-active, .fade-leave-active { transition: opacity .3s }
@@ -2362,7 +2488,7 @@ as the layout's `<body>`, and moving between pages needs no page load:
 
 ```html
 <nav lv-navigate>
-  <a href="/users?page={{.Next}}">Next</a>   <!-- same page: a patch -->
+  <a href="/users?page={{ Next }}">Next</a>   <!-- same page: a patch -->
   <a href="/orders">Orders</a>              <!-- another live page: a navigate -->
 </nav>
 ```
@@ -2509,7 +2635,8 @@ func (p *Report) Connected(ctx context.Context) error {
 ```
 
 ```html
-{{if .Loaded}}{{range .Rows}}…{{end}}{{else}}<div class="skeleton"></div>{{end}}
+<ul :if="Loaded"><li :for="_, r := range Rows">…</li></ul>
+<div :else class="skeleton"></div>
 ```
 
 It doesn't run again when a dropped connection rejoins.
@@ -2658,9 +2785,9 @@ func (p *Report) Refresh(ctx context.Context) error {
 ```
 
 ```html
-{{if .Sales.Loading}}<div class="skeleton"></div>
-{{else if .Sales.Err}}<p>{{.Sales.Err}}</p>
-{{else}}{{range .Sales.Value}}…{{end}}{{end}}
+<div :if="Sales.Loading" class="skeleton"></div>
+<p :else-if="Sales.Err != nil">{{ Sales.Err }}</p>
+<ul :else><li :for="_, s := range Sales.Value">…</li></ul>
 ```
 
 - `Loading`, `Value`, `Err` and `Done` (a run finished, none running)
@@ -2710,6 +2837,19 @@ from its props, and runs the same `Mount` in the background:
 - `Loading` in the template is true while it runs. A field or a method of
   that name on the component wins. The root has `data-lv-loading`
   meanwhile, for CSS.
+- **A quick load shows no skeleton.** An element with `:if="Loading"`
+  stays out of sight for the first 200 ms, so a load that ends sooner never
+  flashes it. `delay` on the tag sets its own, in milliseconds, and `0`
+  shows it at once; `Config.LoadingDelay` sets the app's:
+
+  ```html
+  <ResultDetails :id="id" async delay="500" />
+  ```
+
+  The wait is the browser's alone: the load starts at once, and a test sees
+  `Loading` straight away. It is for `:if` (and `:else-if`) on an element or
+  a component; on a `<template>`, or as `{{ if Loading }}`, it shows at once.
+  A prop of the component's named `delay` wins over it.
 - `:async="expr"` decides as it draws; a prop named `async` wins over it.
 - On a page's first paint, `Mount` runs once the browser joins. A test
   waits for it with `Receive()`.
@@ -2944,8 +3084,8 @@ type Layout struct {
 <!-- layout.html -->
 <!doctype html>
 <html>
-<head><title>{{.Title}}</title></head>
-<body><Nav />{{.Children}}</body>
+<head><title>{{ Title }}</title></head>
+<body><Nav />{{ Children }}</body>
 </html>
 
 <script setup>import Nav from "@/components/nav"</script>
@@ -2977,7 +3117,7 @@ type Layout struct {
 
 ```html
 <!-- layout.html: rendered as <kit.Layout><Card>…</Card></kit.Layout> -->
-<Card :title=".Title">{{.Children}}</Card>
+<Card :title="Title">{{ Children }}</Card>
 ```
 
 - Fields of the same name and type as the embedded component's props

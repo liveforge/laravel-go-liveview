@@ -274,6 +274,19 @@ type Config struct {
 	// runs callbacks on the transport's own context.
 	Within func(w http.ResponseWriter, base *http.Request, u string, run func(ctx context.Context)) (visit string)
 
+	// LoadingDelay is how long the browser waits before it shows what a
+	// component on an async tag has under :if="Loading", such as a
+	// skeleton: a load that ends sooner shows none. Zero is 200ms, and
+	// less than zero no wait. A tag's own is delay="500", in milliseconds.
+	LoadingDelay time.Duration
+
+	// WatchReads is given the context of a load that a Watch asked for,
+	// not a visitor's event, and returns the one it runs with. since is
+	// the change the load must have seen. livelaravel has pages that ask
+	// the database the same thing for the same change share one answer;
+	// return ctx as it is to turn that off.
+	WatchReads func(ctx context.Context, since uint64) context.Context
+
 	// Go runs work the engine starts in the background, such as
 	// Connected after a page shows; nil starts a goroutine.
 	Go func(ctx context.Context, work func(ctx context.Context))
@@ -741,6 +754,9 @@ func (e *Engine) renderPage(ctx context.Context, s *Session, page any) (string, 
 	if err != nil {
 		return "", err
 	}
+	if name := e.templateOf(t, page); t.Lookup(name) == nil {
+		return "", fmt.Errorf("live: %s: no template %s.html is registered. The live command registers the ones beside their Go files: run tests with live test ./..., and the app with live dev or laravel live:dev", typeLabel(reflect.TypeOf(page)), name)
+	}
 	r := &renderPass{ctx: ctx, s: s, seen: map[string]bool{}, count: map[string]int{}}
 	html, err := e.execute(t, r, e.templateOf(t, page), page, "", "")
 	if err != nil {
@@ -787,13 +803,17 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		if scripts, ok := pageScripts.Load(t); ok && scripts.(map[string]*pageScript)[name] != nil {
 			stateless = false
 		}
+		if len(watchesOf(reflect.TypeOf(prototype))) > 0 {
+			stateless = false
+		}
 	}
 	initialLayout, err := e.layoutFor(prototype)
 	if err != nil {
 		panic(err)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		page := newPage()
+		loadedAt := history.now()
+		page := ownAddress(newPage())
 		e.securePage(w)
 		layout := initialLayout
 		if e.cfg.Dev {
@@ -823,7 +843,7 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 		flash := e.pageFlash(r) // what the form that came here flashed
 		if !stateless && r.Header.Get("X-Live-Navigate") != "" {
 			if held := e.heldSession(r.Header.Get("X-Live-Session"), r); held != nil {
-				if p, title, moved, ok := held.navigate(r.Context(), page, r, layout, flash); ok {
+				if p, title, moved, ok := held.navigate(r.Context(), page, r, layout, flash, loadedAt); ok {
 					e.serveNavigate(w, r, layout, title, moved, held, p)
 					return
 				}
@@ -845,7 +865,7 @@ func (e *Engine) Page(newPage func() any) http.Handler {
 			http.Error(w, "live: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		s.born = time.Now()
+		s.born, s.fieldsAt = time.Now(), loadedAt
 		s.req = pageRequest(r)
 		s.flash = flash
 		if err := s.useLayout(r.Context(), layout); err != nil {

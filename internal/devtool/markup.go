@@ -41,6 +41,12 @@ func (s *lsp) diagnoseAttrs(text string) []diag {
 		}
 		for _, a := range t.attrs {
 			key := a.prop()
+			if confirmDocs[key] != "" && acts(t) {
+				continue
+			}
+			if key == "delay" && delayAttr(t, c) != nil {
+				continue // its async's
+			}
 			if props[key] || !maybeProp(key) || tmplcheck.ExtraAllowed(key, root) {
 				continue
 			}

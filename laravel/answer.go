@@ -42,6 +42,7 @@ func (p *Package) answer(ctx context.Context, v any) (live.Answer, error) {
 		a := live.Answer{Location: ownAddress(at, to)}
 		if r.HasSession() {
 			a.Shown = r.Session().AgeFlash
+			a.Flash = flashed(r.Session(), false)
 		}
 		return a, nil
 	case res.Status == http.StatusNoContent:

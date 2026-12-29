@@ -67,9 +67,22 @@ type Session struct {
 	key     atomic.Pointer[string] // the loaded page that joined: see Engine.reclaim
 	again   []Answer               // redirects to the page's own address, under mu
 	streams map[*streamCore]bool   // streams the last render wrote
-	comps   map[string]*liveEntry  // live components by identity path
-	byCID   map[string]string      // DOM id -> path
-	nextC   int
+	// What its page and components Watch: the watchers by path, the
+	// changes its running handler made, the last change the page's fields
+	// have seen, and whether the browser knows, hides the page, or left it.
+	watchers  map[string]*rowWatcher
+	own       ownChanges
+	fieldsAt  uint64
+	toldWatch bool
+	hidden    atomic.Bool
+	left      atomic.Bool
+	// shownFlash says flash is from the last event's web.Back(), and
+	// flashRead which of its keys a template drew.
+	shownFlash bool
+	flashRead  map[string]bool
+	comps      map[string]*liveEntry // live components by identity path
+	byCID      map[string]string     // DOM id -> path
+	nextC      int
 	// layout is the live layout around the page (livelayout.go), nextL
 	// numbers it and the components in it, and layoutWaits says its
 	// Connected hasn't run.
@@ -89,6 +102,7 @@ type Session struct {
 	// deferred are the deferred methods' values (defer.go).
 	deferMu  sync.Mutex
 	deferred map[string]any
+	deferAt  map[string]uint64 // by key too: the last change each is sure to have seen
 	// fromRequest are the keys of those that read the request.
 	fromRequest map[string]bool
 	// With Config.Dev, the owner's fields each value was kept with, and
@@ -321,6 +335,10 @@ func (s *Session) wrap(html string) string {
 	if s.e.cfg.Dev {
 		tr += ` data-lv-dev` // the browser shows script errors over the page
 	}
+	if s.watching() {
+		s.toldWatch = true
+		tr += ` data-lv-watch` // the browser says when nobody looks
+	}
 	if s.e.cfg.Presign != nil {
 		tr += ` data-lv-presign` // ask before each upload where it goes
 	}
@@ -377,6 +395,11 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 	ctx = bindRequest(context.WithValue(ctx, sessionKey{}, s))
 	s.injectAll(ctx)
 	s.js, s.emits, s.again = nil, nil, nil
+	s.own.start()
+	defer s.endOwn()
+	if !strings.HasPrefix(name, "$") && s.shownFlash {
+		s.flash, s.shownFlash = nil, false // seen since the last event
+	}
 	target := s.page
 	var entry *liveEntry
 	path := ""
@@ -415,6 +438,8 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 		case dismissErrorsEvent:
 			id, _ := args["id"].(string)
 			s.dismissErrors(id)
+		case refreshEvent:
+			s.refreshStale()
 		case ValidateEvent:
 			shown, err = s.validateField(ctx, target, args)
 			valid = err == nil && len(shown) == 0
@@ -503,10 +528,14 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 		}
 	}
 	if len(s.again) > 0 {
+		s.takeAgain(ctx)
 		if err := s.refresh(ctx); err != nil {
 			return s.fail(ctx, err, s.js)
 		}
 		path = ""
+	}
+	if path, err = s.reloadOwn(ctx, path); err != nil {
+		return s.fail(ctx, err, s.js)
 	}
 	// A State the event changed draws its owner again; one given a ref
 	// writes the ref.
@@ -522,6 +551,7 @@ func (s *Session) componentEventLocked(ctx context.Context, cid, name string, ar
 		return s.fail(ctx, err, s.js)
 	}
 	s.shown(ctx)
+	s.sayStatus(ctx)
 	var failureID string
 	if len(shown) > 0 {
 		if f := s.errs[s.lastForm]; f != nil {
@@ -566,7 +596,10 @@ func (s *Session) stamp(p Patch) Patch {
 func (s *Session) connected(ctx context.Context) (Patch, bool) {
 	s.mu.Lock()
 	if s.joined || !s.waits() {
-		s.joined = true
+		if !s.joined {
+			s.joined = true
+			s.watch(ctx)
+		}
 		s.mu.Unlock()
 		return Patch{}, false
 	}
@@ -593,6 +626,7 @@ func (s *Session) connectedIn(ctx context.Context) (Patch, bool) {
 	pv := reflect.ValueOf(s.page)
 	hook := pv.MethodByName("Connected").IsValid()
 	if !hook && !s.layoutWaits.Load() && !s.suspended.Load() && !s.pendingStart.Load() {
+		s.watch(ctx)
 		return Patch{}, false
 	}
 	s.js, s.emits = nil, nil
@@ -641,6 +675,14 @@ func connectedHook(pv reflect.Value, ctx context.Context) (err error) {
 // layout around the page, whose go out with the next patch (stamp). A new
 // address may be read anywhere: everything is drawn.
 func (s *Session) update(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
+	trees, err := s.updateIn(ctx, path, entry)
+	if err == nil {
+		s.watch(ctx)
+	}
+	return trees, err
+}
+
+func (s *Session) updateIn(ctx context.Context, path string, entry *liveEntry) ([]TreeEntry, error) {
 	around := inLayout(path)
 	moved := s.syncURL()
 	// The layout first: a failed draw then leaves the page's trees as the

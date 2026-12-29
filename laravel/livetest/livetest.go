@@ -179,6 +179,18 @@ func (p *Page) AssertSee(text string) *Page {
 	return p
 }
 
+// SubmitForm fills the form at sel with values, by its fields' names, and
+// submits it as the browser would:
+//
+//	page.SubmitForm("#product", url.Values{"name": {"Mug"}}).AssertValid()
+//
+// A field it doesn't name keeps what the form shows; a name the form has no
+// field for fails the test.
+func (p *Page) SubmitForm(sel string, values url.Values) *Page {
+	p.t.Helper()
+	return p.wrap(p.p.SubmitForm(sel, values))
+}
+
 // AssertDontSee fails if the page shows text.
 func (p *Page) AssertDontSee(text string) *Page {
 	p.t.Helper()

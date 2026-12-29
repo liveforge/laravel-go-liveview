@@ -68,7 +68,7 @@ A handler sends one, and the layout's `Toaster` shows it:
 live.Send(ctx, components.Toast{Title: "Invoice sent", Description: "The customer will get it by email.", Tone: components.Success})
 ```
 
-`Toaster`: `position` bottom-right (default), bottom-center, top-right, top-center · `duration` (5000 ms) · `flash` (a session flash, shown without JavaScript too: `:flash='session("status")'`) · `flash-tone`. Browser code shows one with `LiveUI.toast({ title, description, tone })`.
+`Toaster`: `position` bottom-right (default), bottom-center, top-right, top-center · `duration` (5000 ms) · `flash` (a session flash, shown without JavaScript too: `:flash='session("status")'`; what a handler says with `web.Back().With("status", …)` or `live.Flash` shows here as well) · `flash-tone`. Browser code shows one with `LiveUI.toast({ title, description, tone })`.
 
 ## Input
 

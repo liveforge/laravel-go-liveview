@@ -54,5 +54,21 @@
   for (const item of list.querySelectorAll("[data-flash]")) arm(item, props.duration || 5000);
   const stop = window.Live?.on?.("Toast", show);
   window.LiveUI = Object.assign(window.LiveUI || {}, { toast: show });
-  onDestroy(() => stop?.());
+  // A status the server says after an event: web.Back().With("status", …),
+  // or live.Flash.
+  const tones = { success: "success", error: "danger", danger: "danger", warning: "warning", info: "info" };
+  const said = (e) => {
+    if (e.defaultPrevented || !el.isConnected) return;
+    e.preventDefault();
+    show({ title: e.detail.text, tone: tones[e.detail.kind] });
+  };
+  document.addEventListener("lv:flash", said);
+  // A page moved to brings its flash as a new prop.
+  if (props.flash && !list.querySelector("[data-flash]")) show({ title: props.flash, tone: props.flashTone });
+  let flash = props.flash;
+  onUpdate(() => {
+    if (props.flash && props.flash !== flash) show({ title: props.flash, tone: props.flashTone });
+    flash = props.flash;
+  });
+  onDestroy(() => { stop?.(); document.removeEventListener("lv:flash", said); });
 </script>

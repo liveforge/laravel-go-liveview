@@ -84,6 +84,7 @@ func vetTemplates(root string, asJSON bool, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	found = append(found, vetRules(root, wd)...)
 	bad := 0
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)

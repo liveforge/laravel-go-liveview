@@ -298,11 +298,12 @@ func (s *templateSet) lvDefer(root, dot any, name string) (any, error) {
 		}
 		return val, nil
 	}
+	at := loadsAt(ctx)
 	val, err := callDeferred(ctx, recv, name)
 	if err != nil {
 		return nil, err // tried again on the next render
 	}
-	f.r.s.deferPut(key, val)
+	f.r.s.deferPut(key, val, at)
 	if loaded(m) {
 		f.r.s.deferMu.Lock()
 		f.r.s.markLoaded(key)
@@ -490,13 +491,22 @@ func (s *Session) deferGet(key string) (any, bool) {
 	return v, ok
 }
 
-func (s *Session) deferPut(key string, v any) {
+func (s *Session) deferPut(key string, v any, at uint64) {
 	s.deferMu.Lock()
 	defer s.deferMu.Unlock()
+	s.keepDeferred(key, v, at)
+}
+
+// keepDeferred keeps v, which has seen the changes up to at; deferMu is
+// held.
+func (s *Session) keepDeferred(key string, v any, at uint64) {
 	if s.deferred == nil || len(s.deferred) >= deferCap {
-		s.deferred = map[string]any{}
+		s.deferred, s.deferAt = map[string]any{}, nil
 	}
-	s.deferred[key] = v
+	if s.deferAt == nil {
+		s.deferAt = map[string]uint64{}
+	}
+	s.deferred[key], s.deferAt[key] = v, at
 }
 
 // prefetchRun is a prefetch going on: another one waits for it, and a
@@ -546,13 +556,11 @@ func (s *Session) prefetch(ctx context.Context, page any) bool {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			at := loadsAt(ctx)
 			if v, err := callDeferred(ctx, pv, name); err == nil {
 				s.deferMu.Lock()
 				if s.prefetching == run { // not a page navigated away from
-					if s.deferred == nil || len(s.deferred) >= deferCap {
-						s.deferred = map[string]any{}
-					}
-					s.deferred["\x00"+name] = v
+					s.keepDeferred("\x00"+name, v, at)
 					if m, _ := pv.Type().MethodByName(name); loaded(m) {
 						s.markLoaded("\x00" + name)
 					}

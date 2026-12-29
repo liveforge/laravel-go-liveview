@@ -18,13 +18,14 @@ import (
 //
 //	live new layout AdminLayout [--live] [dir]       admin_layout.go, admin_layout.html
 //	live new page Orders [dir]                       orders.go, orders.html, orders_test.go
+//	live new page Products --model=Product [dir]     the page of a model's rows, its form and a feature test
 //	live new component Card [dir]                    card.go, card.html, card_test.go
 //	live new component Chart --island=vue [dir]      chart.vue (or react, svelte)
 //
 // It never overwrites a file. dir is the current directory for a page, ./layouts for a layout,
 // ./components for a component.
 func Generate(args []string) error {
-	var kind, name, dir, island string
+	var kind, name, dir, island, model string
 	var rest []string
 	stateful := false
 	for _, a := range args {
@@ -34,6 +35,10 @@ func Generate(args []string) error {
 		}
 		if v, ok := strings.CutPrefix(a, "--island="); ok {
 			island = v
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "--model="); ok {
+			model = v
 			continue
 		}
 		rest = append(rest, a)
@@ -59,7 +64,24 @@ func Generate(args []string) error {
 		if dir == "" {
 			dir = "."
 		}
-		return generate(dir, name, pageFiles)
+		root, rootErr := moduleRoot()
+		if model != "" {
+			if rootErr != nil {
+				return rootErr
+			}
+			return generateCRUD(root, dir, name, model)
+		}
+		if err := generate(dir, name, pageFiles); err != nil {
+			return err
+		}
+		if rootErr == nil {
+			if abs, err := filepath.Abs(dir); err == nil {
+				if rel, err := filepath.Rel(root, abs); err == nil && !strings.HasPrefix(rel, "..") {
+					routeHint(root, modulePath(root)+"/"+filepath.ToSlash(rel), packageOf(dir), name)
+				}
+			}
+		}
+		return nil
 	case "layout":
 		if island != "" {
 			return fmt.Errorf("new layout: --island is for components")
@@ -216,7 +238,7 @@ import live "github.com/liveforge/laravel-go-liveview"
 
 // [[.Name]] is a live page; [[.Snake]].html is its template.
 type [[.Name]] struct {
-	live.Component
+	live.LiveComponent
 	Count int
 }
 
@@ -224,7 +246,7 @@ type [[.Name]] struct {
 func ([[.Var]] *[[.Name]]) Add() { [[.Var]].Count++ }
 `}, {".html", `<main>
   <h1>[[.Title]]</h1>
-  <p>Clicked {{.Count}} times</p>
+  <p>Clicked {{ Count }} times</p>
   <button @click="Add">Add</button>
 </main>
 `}, {"_test.go", `package [[.Package]]
@@ -268,8 +290,8 @@ type [[.Name]] struct {
 	Children live.Node
 }
 `}, {".html", `<section class="[[.Kebab]]">
-  <h2>{{.Title}}</h2>
-  {{.Children}}
+  <h2>{{ Title }}</h2>
+  {{ Children }}
 </section>
 `}, {"_test.go", `package [[.Package]]
 
@@ -293,7 +315,7 @@ func Test[[.Name]](t *testing.T) {
 
 var islandFiles = map[string]genFile{
 	"vue": {".vue", `<script setup>
-// <[[.Name]] :title=".Title" /> after import [[.Name]] from "./[[.Kebab]].vue"
+// <[[.Name]] :title="Title" /> after import [[.Name]] from "./[[.Kebab]].vue"
 defineProps({ title: String })
 </script>
 
@@ -301,12 +323,12 @@ defineProps({ title: String })
   <div class="[[.Kebab]]">{{ title }}</div>
 </template>
 `},
-	"react": {".jsx", `// <[[.Name]] :title=".Title" /> after import [[.Name]] from "./[[.Kebab]].jsx"
+	"react": {".jsx", `// <[[.Name]] :title="Title" /> after import [[.Name]] from "./[[.Kebab]].jsx"
 export default function [[.Name]]({ title }) {
   return <div className="[[.Kebab]]">{title}</div>;
 }
 `},
-	"svelte": {".svelte", `<!-- <[[.Name]] :title=".Title" /> after import [[.Name]] from "./[[.Kebab]].svelte" -->
+	"svelte": {".svelte", `<!-- <[[.Name]] :title="Title" /> after import [[.Name]] from "./[[.Kebab]].svelte" -->
 <script>
   export let title;
 </script>

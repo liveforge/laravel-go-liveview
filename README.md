@@ -54,7 +54,7 @@ func (c *Counter) Add(ctx context.Context, n int) error {
 
 ```html
 <!-- views/counter.html -->
-<h1>Count: {{.Count}}</h1>
+<h1>Count: {{ Count }}</h1>
 <button @click="Add(1)">+1</button>
 ```
 
@@ -111,7 +111,7 @@ stylesheets are rewritten.
 ## Events
 
 ```html
-<button @click="Delete(.ID)">Delete</button>     <!-- inside {{range}} -->
+<button @click="Delete(row.ID)">Delete</button>   <!-- inside a :for -->
 <form @submit="Save">…</form>                     <!-- sends the form's fields -->
 <input name="q" @input.debounce.300ms="Search">   <!-- sends the value -->
 <input bind:value="Query">                        <!-- two-way, live:"client" field -->
@@ -167,7 +167,7 @@ type Card struct {
 
 ```html
 <!-- components/card.html -->
-<section class="card"><h2>{{.Title}}</h2>{{.Children}}</section>
+<section class="card"><h2>{{ Title }}</h2>{{ Children }}</section>
 ```
 
 ```html
@@ -176,8 +176,8 @@ type Card struct {
   import Card from "./components/card"
 </script>
 
-<Card :title=".Name" class="wide">
-  <p>{{.Count}}</p>
+<Card :title="Name" class="wide">
+  <p>{{ Count }}</p>
 </Card>
 ```
 
@@ -248,8 +248,8 @@ type Layout struct {
 <!-- layout.html -->
 <!doctype html>
 <html>
-<head><title>{{.Title}}</title></head>
-<body>{{.Children}}</body>
+<head><title>{{ Title }}</title></head>
+<body>{{ Children }}</body>
 </html>
 ```
 
@@ -292,7 +292,7 @@ func (f *Feed) Mount() { f.Posts.Append(latest()...) }
 ```
 
 ```html
-<ul>{{range stream .Posts}}<li id="post-{{.ID}}">{{.Text}}</li>{{end}}</ul>
+<ul><li :for="_, p := range stream(Posts)" id="post-{{ p.ID }}">{{ p.Text }}</li></ul>
 ```
 
 ## Background work
@@ -311,7 +311,9 @@ func (p *Report) Refresh(ctx context.Context) error {
 ```
 
 ```html
-{{if .Sales.Loading}}Loading…{{else if .Sales.Err}}{{.Sales.Err}}{{else}}{{range .Sales.Value}}…{{end}}{{end}}
+<p :if="Sales.Loading">Loading…</p>
+<p :else-if="Sales.Err != nil">{{ Sales.Err }}</p>
+<ul :else><li :for="_, s := range Sales.Value">…</li></ul>
 ```
 
 See [background work](docs/reference.md#background-work).
@@ -366,7 +368,7 @@ React and Vue components work as islands. With the
 ```html
 <script setup>import StarRating from "../islands/star-rating.vue"</script>
 
-<StarRating :value=".Rating" @rate="Rate" />
+<StarRating :value="Rating" @rate="Rate" />
 ```
 
 An island's code is preloaded with the page, a navigation keeps an island
@@ -417,11 +419,10 @@ views share them. `route … false` gives a relative URL, and `can` takes
 a permission name or a policy ability:
 
 ```html
-<a href='{{route "orders.index" false}}'
-   {{if request.RouteIs "orders.*"}}aria-current="page"{{end}}>Orders</a>
-{{if can "orders.create"}}<button>New order</button>{{end}}
-{{with session "status"}}<p role="status">{{.}}</p>{{end}}
-{{user.Email}} · {{config.App.Name}} · {{shared "team"}}
+<a :href='route("orders.index", false)'
+   :aria-current='request.RouteIs("orders.*") ? "page" : ""'>Orders</a>
+<button :if='can("orders.create")'>New order</button>
+{{ user.Email }} · {{ config.App.Name }} · {{ shared("team") }}
 ```
 
 `laravel live:dev` runs the app and registers your components and their

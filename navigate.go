@@ -281,7 +281,7 @@ const navigateWait = 150 * time.Millisecond
 // page needs another transport than the one the browser has open. In a
 // live layout it also draws that, for the reply: the instance stays when
 // both pages use it.
-func (s *Session) navigate(ctx context.Context, page any, r *http.Request, layout documentSelection, flash map[string]any) (Patch, string, *navReply, bool) {
+func (s *Session) navigate(ctx context.Context, page any, r *http.Request, layout documentSelection, flash map[string]any, loadedAt uint64) (Patch, string, *navReply, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.finishFields()
@@ -312,6 +312,8 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, layou
 		}
 	}
 	s.req, s.joined = pageRequest(r), false
+	oldAt := s.fieldsAt
+	s.fieldsAt = loadedAt
 	suspended := s.suspended.Swap(false)
 	s.js, s.emits = nil, nil
 	s.sh.deps = map[string]map[uint64]bool{} // nothing of the old page is kept by value
@@ -355,7 +357,7 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, layou
 	if err != nil || !fits {
 		s.pendingStart.Store(pending)
 		s.page, s.comps, s.byCID, s.nextC, s.req, s.joined = old.page, old.comps, old.byCID, old.nextC, old.req, old.joined
-		s.posts, s.layout = oldPosts, old.layout
+		s.posts, s.layout, s.fieldsAt = oldPosts, old.layout, oldAt
 		s.layoutWaits.Store(old.waits)
 		s.flash = oldFlash
 		s.errs, s.lastForm = oldErrors, oldForm
@@ -368,6 +370,11 @@ func (s *Session) navigate(ctx context.Context, page any, r *http.Request, layou
 		return Patch{}, "", nil, false
 	}
 	s.lastPost = nil
+	for path, w := range s.watchers {
+		if !s.ofLayout(path) {
+			s.unwatch(w)
+		}
+	}
 	hub.drop(s, s.ofLayout) // the old page's listeners; the new page's Connected adds its own
 	s.dropFiles()           // and its uploads
 	s.stopAsync(s.ofLayout) // and its background work
@@ -395,12 +402,14 @@ func (e *Engine) serveNavigate(w http.ResponseWriter, r *http.Request, layout do
 		// As on a join: what the page loads once it shows comes after.
 		// The request's context: what its middleware put there, such as
 		// the signed-in user, is the page's.
-		e.background(context.WithoutCancel(r.Context()), func(ctx context.Context) {
+		e.background(withBase(context.WithoutCancel(r.Context()), nil, r), func(ctx context.Context) {
 			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			if p, ok := s.connected(cctx); ok {
 				s.enqueue(serverMsg{T: "ok", Patch: p})
 			}
 		})
+	} else {
+		s.connected(withBase(r.Context(), nil, r))
 	}
 }
