@@ -263,7 +263,7 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		p.cfg.Nonce = cspNonce
 	}
 	r.Errors(web.Errors{Ignore: p.reported, Respond: p.debugSource})
-	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, makeCommand{}, &makeLayoutCommand{}, &makeComponentCommand{}, fmtCommand{}, registerCommand{})
+	r.Commands(devCommand{}, &buildCommand{}, upgradeCommand{}, initCommand{}, installCommand{}, doctorCommand{}, syncCommand{}, addCommand{}, makeCommand{}, &makeLayoutCommand{}, &makeComponentCommand{}, fmtCommand{}, registerCommand{}, vetCommand{})
 	// A broadcast event reaches the live pages listening on its channels'
 	// names too (live.Listen), as it reaches Echo's.
 	r.Listeners(laravel.Listen(func(ctx context.Context, e broadcast.Event) error {
@@ -290,6 +290,11 @@ func (p *Package) Register(r *laravel.Registrar) error {
 		// timeout's cleanup would flush the hijacked connection. No body
 		// limit: the engine caps its messages, and an upload by its
 		// field's max.
+		if c := p.appCfg; c != nil && c.App.Debug && c.App.Env == config.Local {
+			// It shows every visitor's page state, so never beyond a
+			// developer's own machine.
+			route.Get(strings.TrimSuffix(prefix, "/")+"/debug", p.handler(p.engine.Debug())).Name("live.debug")
+		}
 		route.Get(strings.TrimSuffix(prefix, "/")+"/s/{id}/error/{n}", p.errorPage).Name("live.error")
 		route.Any(strings.TrimSuffix(prefix, "/")+"/{path...}", p.handler(p.engine.Runtime())).
 			Name("live.runtime").Timeout(0).Limits(web.Limits{Body: web.NoLimit})
@@ -549,6 +554,20 @@ func (fmtCommand) Description() string { return "Format the live templates (.htm
 
 func (fmtCommand) Run(ctx context.Context, c *console.Console) error {
 	return devtool.Run("fmt", c.Args)
+}
+
+// vetCommand is laravel live:vet: go vet, and the templates' mistakes,
+// without running the app.
+type vetCommand struct{}
+
+func (vetCommand) Name() string { return "live:vet" }
+
+func (vetCommand) Description() string {
+	return "Check the live templates and the Go code without running the app: every mistake with its file and line"
+}
+
+func (vetCommand) Run(ctx context.Context, c *console.Console) error {
+	return devtool.Run("vet", c.Args)
 }
 
 // registerCommand is laravel live:register: the components'

@@ -39,7 +39,7 @@ func (p *levelsPage) EditAndReload(ctx context.Context, id int) error {
 func TestDevWarnsOfAStaleDeferredValue(t *testing.T) {
 	var buf bytes.Buffer
 	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	files := fstest.MapFS{"levels.html": {Data: []byte(`<form action="{{ FormAction }}">{{ Other }}</form>`)}}
 

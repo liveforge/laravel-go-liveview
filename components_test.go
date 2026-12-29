@@ -124,6 +124,7 @@ func TestComponentErrors(t *testing.T) {
 		"\n\n<Card title=\"a\">x":                             `shop.html:3: <Card>: no </Card>`,
 		`<Button :disabled="">x</Button>`:                     `an expression is empty`,
 		`<x-slot:footer>x</x-slot:footer>`:                    `belongs directly inside a component tag`,
+		`<Dialog><x-slot:footer>x</x-slot:footer></Dialog>`:   `<Dialog> isn't one here: import Dialog in <script setup>`,
 		`<Button :disabled=".Nope">x</Button>`:                `can't evaluate field Nope`,
 	}
 	for src, want := range cases {

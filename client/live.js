@@ -1305,6 +1305,7 @@
   // leaving a blank where the island should be.
   function scriptError(root, where, err) {
     console.error("live: " + where + ":", err);
+    tellServer(where, err);
     if (!root || !root.dispatchEvent) return;
     const text = (err && err.message) || String(err);
     const ev = new CustomEvent("lv:error", { detail: text, bubbles: true, cancelable: true });
@@ -1318,6 +1319,23 @@
       .then((html) => errorPage(null, html))
       .catch((e) => console.error("live: the error page:", e));
   }
+
+  // tellServer reports a script's error to the server in development, for
+  // its log: whoever reads the terminal doesn't see this console.
+  const told = new Set();
+  function tellServer(where, err) {
+    if (!document.querySelector("[data-lv-dev]")) return;
+    const message = (err && err.message) || String(err), stack = String((err && err.stack) || "").slice(0, 8000);
+    if (told.has(where + message + stack) || told.size > 50) return;
+    told.add(where + message + stack);
+    fetch(PREFIX + "/browser-error", {
+      method: "POST", credentials: "same-origin", keepalive: true,
+      headers: csrfHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ where, message, stack, url: location.pathname }),
+    }).catch(() => {});
+  }
+  window.addEventListener("error", (e) => { if (e.error) tellServer("uncaught", e.error); });
+  window.addEventListener("unhandledrejection", (e) => tellServer("unhandled rejection", e.reason));
 
   // offline marks a live root lv-offline, with a banner, once its
   // connection has been gone a second; back online clears both.

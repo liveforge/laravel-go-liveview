@@ -15,6 +15,7 @@ func contents() []group {
 			ref("laravel", "Setup and views", "What the installer adds, routes, view helpers and Inertia.", "In a go.laravel.com app"),
 			ref("auth", "Auth and services", "The user, permissions and your services in every event.", "Auth and services in every callback"),
 			ref("laravel-responses", "Responses", "Return a web.Response from a handler.", "Laravel responses"),
+			ref("debugging", "Debugging", "Find a mistake from the terminal, by hand or with a coding agent."),
 			ref("testing", "Testing", "Drive a page from a Go test.", "Testing live pages"),
 		}},
 		{"Basics", []*page{
