@@ -3338,16 +3338,21 @@ These are measured on a 1,000-row table where one cell changes.
 - On a first visit the page's script is fetched with `live.js`, and over
   HTTP a click made while the page is joining is sent at once, without
   waiting for the join's reply.
-- `live.js` is served minified (about 23 KB compressed), and as written
+- `live.js` is served minified (about 29 KB compressed), and as written
   with `Config.Dev`. After changing `client/live.js`, run `go generate .`
   to write `client/live.min.js`; a test fails until you do.
-- The browser morphs only the components whose trees changed. When a
-  patch changes only some items of a loop (up to 250), and each item is
-  one element with an `id`, the browser morphs those elements alone, also
-  when the change is in a condition or a loop inside the item. Give long
-  tables' rows an `id`. Don't
-  change the DOM inside a live page from other JavaScript, except under an
-  element marked `lv-ignore`.
+- The browser works only on what changed. Of a component whose tree
+  changed it parses the part around the change, and leaves the nodes of
+  the rest alone: a counter above a table of 200 rows takes about 1 ms.
+  When a script or the user changed something there since (an attribute, a
+  typed value that isn't bound), the component is drawn whole that once,
+  which puts it back to what the server has. What the script of a component changed in its own
+  markup stays when the patch is elsewhere.
+- When a patch changes only some items of a loop (up to 250), and each
+  item is one element with an `id`, the browser morphs those elements
+  alone. Give long tables' rows an `id`. Don't change the DOM inside a
+  live page from other JavaScript, except under an element marked
+  `lv-ignore`.
 - When the socket drops, the client joins again with backoff, HTTP
   carrying the page meanwhile (see [Transports](#transports)). The server
   keeps the session for `Config.SessionTTL` and sends every tree as it now

@@ -197,6 +197,7 @@
     root.lvObs = new MutationObserver(() => {});
     root.lvObs.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
     root.lvTrees = { statics: {}, strs: {}, trees: {}, streams: {} };
+    watchDrift(root);
     roots.push(root);
     teleport(root);
     trapFocus(root);
@@ -1013,6 +1014,7 @@
       el.removeAttribute("aria-busy");
       el.removeAttribute("data-loading");
       el.classList.remove("lv-busy");
+      if (!el.className) el.removeAttribute("class");
     }
     loading(root);
   }
@@ -1453,8 +1455,9 @@
       st.trees = {};
     }
     const changed = [];
-    const prev = new Map(); // id -> its tree before a diff
+    const prev = new Map(); // id -> its tree before a diff, null before another
     for (const e of entries) {
+      if (st.trees[e.id]) prev.set(e.id, null);
       if (e.html != null) st.trees[e.id] = { html: e.html };
       else if (e.full || full || !e.tree.u) st.trees[e.id] = decode(st, e.tree); // a whole frame: another template
       else {
@@ -1466,38 +1469,420 @@
       changed.push(e.id);
     }
     if (held) return true;
+    noteDrift(root, root.lvDrift.obs.takeRecords());
+    try {
+      return morphTrees(root, st, full, changed, prev);
+    } finally {
+      root.lvDrift.obs.takeRecords(); // the patch's own
+    }
+  }
+
+  function morphTrees(root, st, full, changed, prev) {
     // A diff that changed only some loop items morphs those items alone,
     // found by their id: the rest of the instance isn't parsed again.
     const inPlace = (id) => {
       const old = prev.get(id);
       const steps = [];
       if (!old || !itemSteps(root, st, old, st.trees[id], steps) || !steps.length) return false;
-      for (const [el, next] of steps) morph(el, next, root);
+      for (const [el, next] of steps) {
+        morph(el, next, root);
+        forgetDrift(root, el);
+      }
       return true;
     };
-    if (full) {
+    const drawn = new Set(); // the instances a smaller patch drew whole
+    if (full || (changed.includes("c0") && !inPlace("c0") && !patchPart(root, st, "c0", root, prev, drawn))) {
       morphChildren(root, frag(treeHTML(st, "c0")), root);
+      forgetDrift(root, root);
       return true;
-    }
-    if (changed.includes("c0")) {
-      if (!inPlace("c0")) {
-        morphChildren(root, frag(treeHTML(st, "c0")), root);
-        return true;
-      }
     }
     // Parents come first; a parent's morph already brought its children.
     const done = new Set();
     for (const id of changed) {
-      if (id === "c0") continue;
+      if (id === "c0" || drawn.has(id)) continue;
       const el = one(root, '[data-lv-c="' + id + '"]');
       if (!el || done.has(el)) continue;
-      if (inPlace(id)) continue;
+      if (inPlace(id) || patchPart(root, st, id, el, prev, drawn)) continue;
       const next = frag(treeHTML(st, id)).firstElementChild;
       if (!next) return false;
       morph(el, next, root);
+      forgetDrift(root, el);
       for (const c of el.querySelectorAll("[data-lv-c]")) done.add(c);
     }
     return true;
+  }
+
+  // A smaller patch. Most changes are a text here and a class there, and
+  // drawing an instance again means parsing and walking all of it. What
+  // didn't change keeps its frame (change), so it stands in the markup as
+  // one empty element, <tr data-lv-k="3">, before and after: the markup
+  // before, laid along the document, says which nodes that is (align), and
+  // the morph to the markup after leaves those alone (pins).
+  //
+  // That is all a whole morph would do only while the document is what the
+  // server drew. What scripts, the user or a transition changed since
+  // (drift) a whole morph puts back, so then there is one. Anything else
+  // that doesn't fit, such as markup the parser moves, does the same.
+  const misfit = {}; // thrown
+
+  function patchPart(root, st, id, el, prev, drawn) {
+    const old = prev.get(id);
+    if (!old || !st.trees[id].d || drifted(root, el)) return false;
+    const here = new Set();
+    const pins = { at: new Map(), nodes: new Set() };
+    try {
+      const two = bothHTML(st, old, st.trees[id], prev, here);
+      if (!two) return false;
+      const was = frag(two.old), now = frag(two.now);
+      if (id === "c0") align(root, el, was, pins);
+      else if (!was.firstElementChild || !now.firstElementChild || !same(el, was.firstElementChild)) return false;
+      else align(root, el, was.firstElementChild, pins);
+      if (pins.at.size !== two.kept) return false;
+      root.lvPins = pins;
+      if (id === "c0") morphChildren(el, now, root);
+      else morph(el, now.firstElementChild, root);
+    } catch (e) {
+      if (e !== misfit) throw e;
+      return false; // the whole morph that follows puts all of it right
+    } finally {
+      root.lvPins = null;
+    }
+    for (const d of here) drawn.add(d);
+    return true;
+  }
+
+  // align finds the nodes each stand-in of to, the markup before a
+  // change, is for among from's children.
+  function align(root, from, to, pins) {
+    if (root.lvDrift.nodes.has(from)) throw misfit;
+    from = from.lvOutlet || from;
+    let cur = from.firstChild;
+    for (const want of to.childNodes) {
+      if (!cur || cur.lvLeaving || cur.nodeName !== want.nodeName) throw misfit;
+      const k = want.nodeType === 1 && want.getAttribute("data-lv-k");
+      if (k) {
+        const first = cur;
+        for (let left = +want.getAttribute("data-lv-n"); ; cur = cur.nextSibling) {
+          if (!cur || cur.lvLeaving) throw misfit;
+          pins.nodes.add(cur);
+          if (cur.nodeType === 1 && !--left) break;
+        }
+        pins.at.set(k, [first, cur]);
+      } else if (want.nodeType === 1) {
+        if (!same(cur, want)) throw misfit;
+        // What is inside these is the browser's.
+        if (want.nodeName !== "LV-T" && !cur.hasAttribute("lv-ignore")) align(root, cur, want, pins);
+      }
+      cur = cur.nextSibling;
+    }
+    if (cur) throw misfit;
+  }
+
+  // bothHTML is the markup of an instance before and after a change, with
+  // stand-ins for what it left alone, and how many there are; null when
+  // that is most of it.
+  function bothHTML(st, before, after, prev, drawn) {
+    const old = [], now = [];
+    let kept = 0, keptSize = 0, size = 0;
+    const whole = (out, n, was) => {
+      if (typeof n === "string") {
+        out.push(n);
+        size += n.length;
+      } else if (n.html != null) whole(out, n.html);
+      else if (n.ref != null) {
+        if (!was) drawn.add(n.ref);
+        const t = was && prev.has(n.ref) ? prev.get(n.ref) : st.trees[n.ref];
+        if (!t) throw misfit; // drawn from another template before
+        whole(out, t, was);
+      } else if (n.c) for (const f of n.c) whole(out, f, was);
+      else if (n.st != null) {
+        if (was) throw misfit; // its items are gone
+        for (const f of (st.streams[n.st] || { items: [] }).items) whole(out, f);
+      } else {
+        for (let i = 0; i < n.d.length; i++) {
+          whole(out, n.s[i]);
+          whole(out, n.d[i], was);
+        }
+        whole(out, n.s[n.d.length]);
+      }
+    };
+    // stand puts one element in the place of parts that follow each other.
+    const stand = (name, parts) => {
+      const a = parts[0], z = parts[parts.length - 1];
+      let n = 0;
+      for (const p of parts) {
+        n += p.n;
+        keptSize += p.size;
+      }
+      const tag = a.lead + "<" + name + ' data-lv-k="' + ++kept + '" data-lv-n="' + n + '"></' + name + ">" + z.trail;
+      old.push(tag);
+      now.push(tag);
+    };
+    const keep = (o, n, text) => {
+      const p = text && typeof n !== "string" && shape(st, n);
+      const name = p && nameOf(st, p.first);
+      if (name) return stand(name, [p]);
+      whole(old, o, true);
+      whole(now, n);
+    };
+    const both = (o, n, text) => {
+      if (o === n || (o.ref != null && o.ref === n.ref)) return keep(o, n, text);
+      if (o.c && n.c) return items(o.c, n.c, text);
+      if (!o.d || !n.d || o.s !== n.s) {
+        whole(old, o, true);
+        whole(now, n);
+        return;
+      }
+      const at = text ? textAt(n.s) : [];
+      for (let i = 0; i < n.d.length; i++) {
+        old.push(n.s[i]);
+        now.push(n.s[i]);
+        size += 2 * n.s[i].length;
+        both(o.d[i], n.d[i], at[i]);
+      }
+      old.push(n.s[n.d.length]);
+      now.push(n.s[n.d.length]);
+    };
+    // A loop's items: runs it kept in their order, and what is between.
+    const items = (o, n, text) => {
+      const was = new Map(o.map((f, i) => [f, i]));
+      let i = 0, j = 0;
+      const between = (to, upto) => {
+        if (to - i === upto - j) for (; i < to; i++, j++) both(o[i], n[j], text);
+        for (; i < to; i++) whole(old, o[i], true);
+        for (; j < upto; j++) whole(now, n[j]);
+      };
+      for (let k = 0; k < n.length; k++) {
+        const at = was.get(n[k]);
+        if (at === undefined || at < i) continue;
+        between(at, k);
+        let run = [], name = "";
+        for (; j < n.length && o[i] === n[j]; i++, j++) {
+          const p = text && typeof n[j] !== "string" && shape(st, n[j]);
+          const first = p && nameOf(st, p.first);
+          if (first) {
+            name = name || first;
+            run.push(p);
+            continue;
+          }
+          if (run.length) stand(name, run);
+          run = [];
+          name = "";
+          whole(old, o[i], true);
+          whole(now, n[j]);
+        }
+        if (run.length) stand(name, run);
+        k = j - 1;
+      }
+      between(o.length, n.length);
+    };
+    both(before, after, true);
+    return kept && keptSize > size ? { old: old.join(""), now: now.join(""), kept } : null;
+  }
+
+  // shape is what a part draws from outside: the text around its elements,
+  // how many there are and what the first is called, or null when it is
+  // no whole elements. An instance in it is one element.
+  const shapes = new WeakMap();
+  function shape(st, n) {
+    let p = shapes.get(n);
+    if (p !== undefined) return p;
+    const parts = [];
+    let lasts = true, ref = null, more = 0;
+    const write = (n) => {
+      if (typeof n === "string") parts.push(n);
+      else if (n.html != null) parts.push(n.html);
+      else if (n.ref != null) {
+        ref = ref || n;
+        const t = st.trees[n.ref];
+        more += ((t && shape(st, t)) || { size: 0 }).size;
+        parts.push("<lv-r></lv-r>");
+      } else if (n.c) n.c.forEach(write);
+      else if (n.st != null) {
+        lasts = false; // its items change in their place
+        (st.streams[n.st] || { items: [] }).items.forEach(write);
+      } else {
+        for (let i = 0; i < n.d.length; i++) {
+          parts.push(n.s[i]);
+          write(n.d[i]);
+        }
+        parts.push(n.s[n.d.length]);
+      }
+    };
+    write(n);
+    p = outline(parts.join(""));
+    if (p) {
+      p.size += more;
+      p.first = p.name === "lv-r" ? ref : p.name;
+    }
+    if (lasts) shapes.set(n, p);
+    return p;
+  }
+
+  // nameOf is the element a shape's first is: an instance's own root.
+  function nameOf(st, first) {
+    if (!first || typeof first === "string") return first;
+    const t = st.trees[first.ref];
+    const m = t && /^\s*<([a-zA-Z][\w-]*)/.exec(t.html != null ? t.html : t.s ? t.s[0] : "");
+    return m ? m[1].toLowerCase() : "";
+  }
+
+  const voids = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
+  const rawTags = new Set("script style textarea title template noscript iframe xmp".split(" "));
+  const tagRE = () => /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][^\s\/>]*)((?:"[^"]*"|'[^']*'|[^"'>])*)>/g;
+
+  // outline finds the top elements of markup; null when one isn't closed
+  // or is closed by another's start, or when there is none.
+  function outline(html) {
+    const re = tagRE(), open = [];
+    let n = 0, name = "", from = 0, to = 0, drawing = 0;
+    for (let m; (m = re.exec(html)); ) {
+      if (!m[2]) continue;
+      const tag = m[2].toLowerCase();
+      if (m[1]) {
+        if (open.pop() !== tag) return null;
+        if (tag === "svg" || tag === "math") drawing--;
+      } else {
+        if (!open.length) {
+          if (!n++) {
+            name = tag;
+            from = m.index;
+          }
+        }
+        if (rawTags.has(tag)) {
+          const end = html.toLowerCase().indexOf("</" + tag, re.lastIndex);
+          if (end < 0) return null;
+          re.lastIndex = end;
+        }
+        if (tag === "svg" || tag === "math") drawing++;
+        if (!voids.has(tag) && !(drawing && m[3].endsWith("/"))) open.push(tag);
+        else if (drawing && (tag === "svg" || tag === "math")) drawing--;
+      }
+      if (!open.length) to = re.lastIndex;
+    }
+    // A stand-in is empty, so what can't be, or reads its content its own way, isn't one.
+    if (open.length || !n || voids.has(name) || rawTags.has(name)) return null;
+    return { n, name, lead: html.slice(0, from), trail: html.slice(to), size: html.length };
+  }
+
+  // textAt says, of each value between the statics s, whether it stands
+  // where elements can: not in a tag, a comment or a script.
+  const texts = new WeakMap();
+  function textAt(s) {
+    let at = texts.get(s);
+    if (at) return at;
+    at = [];
+    let until = "", tag = ""; // what ends the place it is in; "" among elements
+    for (let i = 0; i < s.length - 1; i++) {
+      for (let p = 0, h = s[i]; p < h.length; ) {
+        if (until === ">") {
+          const m = /["'>]/.exec(h.slice(p));
+          if (!m) break;
+          p += m.index + 1;
+          until = m[0] === ">" ? (rawTags.has(tag) ? "</" + tag : "") : m[0];
+        } else if (until) {
+          const e = (until[1] === "/" ? h.toLowerCase() : h).indexOf(until, p);
+          if (e < 0) break;
+          p = e + until.length;
+          if (until[1] === "/") tag = ""; // the one that closes it
+          until = until === "-->" ? "" : ">";
+        } else {
+          const m = /<(?:!--|([a-zA-Z][^\s\/>]*)|[\/!?])/.exec(h.slice(p));
+          if (!m) break;
+          p += m.index + m[0].length;
+          tag = (m[1] || "").toLowerCase();
+          until = m[0] === "<!--" ? "-->" : ">";
+        }
+      }
+      at.push(!until);
+    }
+    texts.set(s, at);
+    return at;
+  }
+
+  // Drift is what changed in the document since the server drew it, other
+  // than by its patches: nodes, and attributes with their value before.
+  const drifts = { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true };
+  function watchDrift(root) {
+    const obs = new MutationObserver((records) => noteDrift(root, records));
+    root.lvDrift = { obs, nodes: new Set(), attrs: new Map() };
+    obs.observe(root, drifts);
+  }
+
+  function noteDrift(root, records) {
+    const { nodes, attrs } = root.lvDrift;
+    for (const r of records) {
+      const t = r.target, el = t.nodeType === 1 ? t : t.parentElement;
+      if (r.type === "attributes") {
+        if (t === root || (attrs.has(t) && attrs.get(t).has(r.attributeName)) || t.closest("[lv-ignore]")) continue;
+        if (!attrs.has(t)) attrs.set(t, new Map());
+        attrs.get(t).set(r.attributeName, r.oldValue);
+      } else if (!nodes.has(t) && el && el.nodeName !== "LV-T" && el.nodeName !== "LV-TELEPORT" && !el.closest("[lv-ignore]")) nodes.add(t);
+    }
+  }
+
+  // within is el.contains(n), with what el teleported.
+  function within(el, n) {
+    while (!el.contains(n)) {
+      const o = (n.nodeType === 1 ? n : n.parentElement || el).closest("[data-lv-teleported]");
+      if (!o || !o.lvSource) return false;
+      n = o.lvSource;
+    }
+    return true;
+  }
+
+  // forgetDrift follows a whole morph of el, which put back what was in it.
+  function forgetDrift(root, el) {
+    const { nodes, attrs } = root.lvDrift;
+    for (const n of nodes) if (el === root || !n.isConnected || within(el, n)) nodes.delete(n);
+    for (const n of attrs.keys()) if (el === root || !n.isConnected || within(el, n)) attrs.delete(n);
+  }
+
+  // drifted reports whether a whole morph of el would put something back.
+  function drifted(root, el) {
+    const { nodes, attrs } = root.lvDrift;
+    for (const n of nodes) {
+      if (!n.isConnected) nodes.delete(n);
+      else if ((el === root || within(el, n)) && !scripted(n)) return true;
+    }
+    for (const [n, olds] of attrs) {
+      if (!n.isConnected) attrs.delete(n);
+      else if (el === root || within(el, n)) for (const [name, old] of olds) if (moved(n, name, old)) return true;
+    }
+    if (root.lvKeepValues) return false;
+    return all(root, "input,textarea,select").some((f) => (el === root || within(el, f)) && typed(f));
+  }
+
+  // scripted reports whether n is in a component with a script. What that
+  // adds to its own markup it would add again after a whole morph, so it
+  // may as well stay, unless the patch is for the same nodes (align).
+  const scripted = (n) => !!(n.nodeType === 1 ? n : n.parentElement).closest("[data-lv-setup]");
+
+  // moved reports whether the attribute is another than it was, and not
+  // one the runtime sets again after each patch.
+  function moved(el, name, old) {
+    const v = el.getAttribute(name);
+    if (v === old || el.lvServerAttrs || scripted(el)) return false;
+    if (name === "aria-busy" || name === "data-loading" || el.hasAttribute("lv-loading")) return false; // until its event is answered
+    if (name === "open" && el.nodeName === "DIALOG") return false;
+    if (name === "hidden" && el.hasAttribute("data-lv-show")) return false;
+    if (name === "style" && el.nodeName === "LV-FOCUS-TRAP") return false;
+    const bound = " " + el.getAttribute("data-lv-b");
+    if (bound.includes(" " + name + ":") || (name === "class" && bound.includes(" class*:"))) return false;
+    const but = (c) => (c || "").split(/\s+/).filter((x) => x && x !== "lv-busy").join(" ");
+    return name !== "class" || but(v) !== but(old);
+  }
+
+  // typed reports whether a control holds another value than the server
+  // drew, which a morph gives it back.
+  function typed(f) {
+    if (f.lvWas !== undefined) return true;
+    if (f === document.activeElement || (f.form && f.form.lvPosting) || f.hasAttribute("lv-bind") || f.hasAttribute("data-lv-model")) return false;
+    if (f.type === "checkbox" || f.type === "radio") return f.checked !== f.defaultChecked;
+    if (f.nodeName !== "SELECT") return f.value !== f.defaultValue;
+    const drawn = [...f.options].some((o) => o.defaultSelected);
+    if (!drawn && !f.multiple) return f.selectedIndex > 0;
+    return [...f.options].some((o) => o.selected !== o.defaultSelected);
   }
 
   // itemSteps finds the elements of the loop items a diff changed, when
@@ -2549,6 +2934,7 @@
       target.appendChild(o);
       outlets.add(o);
       for (const [t, fn] of root.lvListeners || []) o.addEventListener(t, fn);
+      root.lvDrift.obs.observe(o, drifts);
     }
   }
   // owns, all and one are contains and querySelector(All) over a live
@@ -3371,7 +3757,9 @@
   // place where it can so focus, selection and listeners survive.
   function morphChildren(from, to, root) {
     const keyed = new Map();
-    for (const c of from.children) if (idOf(c) && !c.lvLeaving) keyed.set(idOf(c), c);
+    const pins = root.lvPins; // what a smaller patch leaves alone: see patchPart
+    const pinned = (n) => !!pins && pins.nodes.has(n);
+    for (const c of from.children) if (idOf(c) && !c.lvLeaving && !pinned(c)) keyed.set(idOf(c), c);
     let cur = from.firstChild;
     const live = () => { while (cur && cur.lvLeaving) cur = cur.nextSibling; };
     // What scripts added to <body> (a dialog an island teleported there)
@@ -3388,6 +3776,19 @@
     const wanted = (id) => (ids = ids || new Set(wants.map((w) => (w.nodeType === 1 ? idOf(w) : "")))).has(id);
     for (const want of wants) {
       live();
+      const kept = pins && want.nodeType === 1 && want.hasAttribute("data-lv-k") && pins.at.get(want.getAttribute("data-lv-k"));
+      if (kept) {
+        // What stands before it, no longer drawn, goes.
+        if (kept[0].parentNode !== from) throw misfit;
+        while (cur !== kept[0]) {
+          if (!cur || pinned(cur)) throw misfit;
+          const next = cur.nextSibling;
+          if (!cur.lvLeaving) drop(cur);
+          cur = next;
+        }
+        cur = kept[1].nextSibling;
+        continue;
+      }
       let match = null;
       if (around && want.nodeType === 1 && (want.matches("[data-lv-root]") || want.querySelector("[data-lv-root]")) && same(around, want)) {
         // Never moved, which would lose its focus and scroll: what stands
@@ -3403,12 +3804,12 @@
         cur = cur.nextSibling;
         continue;
       } else if (want.nodeType === 1 && idOf(want) && keyed.has(idOf(want))) match = keyed.get(idOf(want));
-      else if (cur && cur !== around && same(cur, want)) match = cur;
-      else if (cur && !around && want.nodeType === 1 && cur.nodeType === 1 && !(idOf(cur) && wanted(idOf(cur))) && !cur.matches(controls) && !cur.querySelector(controls)) {
+      else if (cur && cur !== around && !pinned(cur) && same(cur, want)) match = cur;
+      else if (cur && !around && !pinned(cur) && want.nodeType === 1 && cur.nodeType === 1 && !(idOf(cur) && wanted(idOf(cur))) && !cur.matches(controls) && !cur.querySelector(controls)) {
         // What stood here is gone (a "Loading…" line): the next one is
         // this one, not to be drawn anew with what was typed in it.
         const next = cur.nextElementSibling;
-        if (next && !next.lvLeaving && same(next, want) && (next.matches(controls) || next.querySelector(controls))) {
+        if (next && !next.lvLeaving && !pinned(next) && same(next, want) && (next.matches(controls) || next.querySelector(controls))) {
           while (cur !== next) {
             const after = cur.nextSibling;
             if (!cur.lvLeaving) drop(cur);
@@ -3422,6 +3823,7 @@
         if (!(long && unchangedRow(match, want))) morph(match, want, root);
         cur = match.nextSibling;
       } else {
+        if (pins && want.nodeType === 1 && want.querySelector("[data-lv-k]")) throw misfit; // it would stay empty
         from.insertBefore(want, cur);
         if (root.lvTrees) entered(want); // a patch, not a page visit
       }
@@ -3472,6 +3874,7 @@
       return;
     }
     if (from === root.lvKeep) return; // a live root the layout keeps
+    if (root.lvDrift) root.lvDrift.attrs.delete(from);
     const unchanged = root.lvUnchanged; // a live layout's event: see applyLayout
     if (unchanged && unchanged.nodes.has(to)) return;
     if (from.lvOutlet) {
