@@ -201,7 +201,7 @@ func (e *Engine) serveComponentPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if enhanced {
-		writeMsgs(w, []serverMsg{{T: "ok", Patch: p}})
+		e.writeMsgs(w, r, []serverMsg{{T: "ok", Patch: p}})
 		return
 	}
 	if p.Error != "" {

@@ -22,8 +22,9 @@ import (
 )
 
 // verifyTracking renders every tracked update again in full and checks
-// the result: on in tests and with LIVE_VERIFY=1.
-var verifyTracking = testing.Testing() || os.Getenv("LIVE_VERIFY") == "1"
+// the result: on in tests (LIVE_VERIFY=0 turns it off, to measure) and
+// with LIVE_VERIFY=1.
+var verifyTracking = testing.Testing() && os.Getenv("LIVE_VERIFY") != "0" || os.Getenv("LIVE_VERIFY") == "1"
 
 // Session is one visitor's live page: its state, its event handlers and
 // the HTML the browser holds.

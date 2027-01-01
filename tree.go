@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"math/bits"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template/parse"
 )
 
@@ -29,12 +31,47 @@ const (
 )
 
 // dispatch is the one template executed directly: html/template escapes
-// it, and with it everything it may call, exactly once.
+// it, and with it everything it may call, exactly once. It is a tree of
+// yes-or-no steps down to the template asked for, by the bits of its
+// number, so finding one costs the same in an app of ten templates and of
+// a thousand.
 const dispatch = "$lv"
 
 type lvCall struct {
-	N string
-	D any
+	D                                                                    any
+	On                                                                   bool
+	B0, B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15 bool
+}
+
+// maxDispatch is how many templates lvCall's bits tell apart.
+const maxDispatch = 1 << 16
+
+// dispatched maps a template set to its templates' numbers.
+var dispatched sync.Map // *template.Template -> map[string]int
+
+func callTo(n int, data any) *lvCall {
+	bit := func(i int) bool { return n>>i&1 == 1 }
+	return &lvCall{D: data, On: true, B0: bit(0), B1: bit(1), B2: bit(2), B3: bit(3), B4: bit(4), B5: bit(5), B6: bit(6), B7: bit(7),
+		B8: bit(8), B9: bit(9), B10: bit(10), B11: bit(11), B12: bit(12), B13: bit(13), B14: bit(14), B15: bit(15)}
+}
+
+// dispatchTree writes the steps to names, whose numbers differ in the
+// bits below bit.
+func dispatchTree(b *strings.Builder, names []string, bit int) {
+	if bit == 0 {
+		b.WriteString(`{{template ` + quote(names[0]) + ` .D}}`)
+		return
+	}
+	bit--
+	if len(names) <= 1<<bit {
+		dispatchTree(b, names, bit)
+		return
+	}
+	fmt.Fprintf(b, "{{if .B%d}}", bit)
+	dispatchTree(b, names[1<<bit:], bit)
+	b.WriteString(`{{else}}`)
+	dispatchTree(b, names[:1<<bit], bit)
+	b.WriteString(`{{end}}`)
 }
 
 // prepare escapes the set through the dispatch template and marks the
@@ -48,25 +85,25 @@ func prepare(t *template.Template, tracking bool, pure map[string]bool, comps ma
 		}
 		names = append(names, n)
 	}
-	var b strings.Builder
-	b.WriteString(`{{define "` + dispatch + `"}}`)
+	if len(names) > maxDispatch {
+		return nil, fmt.Errorf("live: %d templates; at most %d", len(names), maxDispatch)
+	}
+	numbers := make(map[string]int, len(names))
 	for i, n := range names {
-		if i == 0 {
-			b.WriteString(`{{if eq .N ` + quote(n) + `}}`)
-		} else {
-			b.WriteString(`{{else if eq .N ` + quote(n) + `}}`)
-		}
-		b.WriteString(`{{template ` + quote(n) + ` .D}}`)
+		numbers[n] = i
 	}
+	dispatched.Store(t, numbers)
+	var b strings.Builder
+	b.WriteString(`{{define "` + dispatch + `"}}{{if .On}}`)
 	if len(names) > 0 {
-		b.WriteString(`{{end}}`)
+		dispatchTree(&b, names, bits.Len(uint(len(names)-1)))
 	}
-	b.WriteString(`{{end}}`)
+	b.WriteString(`{{end}}{{end}}`)
 	if _, err := t.New(dispatch).Parse(b.String()); err != nil {
 		return nil, err
 	}
-	// Executing it with no name runs nothing, but escapes everything.
-	if err := t.ExecuteTemplate(io.Discard, dispatch, lvCall{}); err != nil {
+	// Executing it turned off runs nothing, but escapes everything.
+	if err := t.ExecuteTemplate(io.Discard, dispatch, &lvCall{}); err != nil {
 		return nil, err
 	}
 	for _, tt := range t.Templates() {
@@ -173,10 +210,13 @@ func isMarkerCall(n *parse.ActionNode) bool {
 
 // executeTo runs template name through the dispatch template.
 func executeTo(t *template.Template, w io.Writer, name string, data any) error {
-	if t.Lookup(name) == nil {
+	numbers, _ := dispatched.Load(t)
+	byName, _ := numbers.(map[string]int)
+	n, ok := byName[name]
+	if !ok {
 		return fmt.Errorf("html/template: no such template %q", name)
 	}
-	return explainNil(t.ExecuteTemplate(w, dispatch, lvCall{N: name, D: data}))
+	return explainNil(t.ExecuteTemplate(w, dispatch, callTo(n, data)))
 }
 
 // stripMarkers is a render's plain HTML.

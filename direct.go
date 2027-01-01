@@ -99,7 +99,7 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 	}
 	s := e.heldSession(r.PathValue("id"), r)
 	if s == nil {
-		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
+		e.writeMsgs(w, r, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
 		return
 	}
 	if ok, _ := s.allow(); !ok {
@@ -186,7 +186,7 @@ func (e *Engine) servePresign(w http.ResponseWriter, r *http.Request) {
 // finishDirect applies a direct upload the browser reports done: POST
 // Prefix/s/{id}/upload?c=&field=&token=, with no body. The token is one
 // this session issued, for this component's field, and is good once.
-func (s *Session) finishDirect(ctx context.Context, w http.ResponseWriter, cid, field, token string) {
+func (s *Session) finishDirect(ctx context.Context, w http.ResponseWriter, r *http.Request, cid, field, token string) {
 	s.dir.mu.Lock()
 	d, ok := s.dir.pending[token]
 	delete(s.dir.pending, token)
@@ -202,7 +202,7 @@ func (s *Session) finishDirect(ctx context.Context, w http.ResponseWriter, cid, 
 		}
 	}
 	ctx = context.WithValue(ctx, uploadKey{}, &up)
-	writeMsgs(w, []serverMsg{{T: "ok", Patch: s.ComponentEvent(ctx, cid, uploadEvent, nil)}})
+	s.e.writeMsgs(w, r, []serverMsg{{T: "ok", Patch: s.ComponentEvent(ctx, cid, uploadEvent, nil)}})
 }
 
 // checkStored asks Config.StatUpload what arrived at d's key and refuses

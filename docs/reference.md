@@ -2345,6 +2345,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `Owner` | the owner cookie (livelaravel: the session and user) | `func(*http.Request) string`: names who a request comes from; a session takes a websocket, an event or an upload only from the owner of the request that rendered its page (see [Transports](#transports)) |
 | `NoOwnerCookie` | false | with no `Owner`, sets no owner cookie: anyone who knows a session's id may join it, as before. Only for a client that keeps no cookies |
 | `OwnerValid` | none (livelaravel: the session is still in the store, with the same user) | `func(r *http.Request, owner string) bool`: whether an open websocket's or event stream's owner still is; asked before each websocket message and every minute. On false the browser reloads and the session ends |
+| `NoCompression` | false | sends pages and replies as they are; otherwise they are gzipped for a browser that takes it |
 | `NoTracking` | false | turns off skipping unchanged parts (see Performance) |
 | `Transport` | by use | pins `"websocket"`, `"sse"` or `"http"` (see Transports) |
 | `SameRoute` | same path | `func(a, b *url.URL) bool`: which addresses patch instead of navigate |

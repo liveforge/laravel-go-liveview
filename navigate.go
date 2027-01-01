@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -86,13 +84,13 @@ func (e *Engine) serveDocument(w http.ResponseWriter, r *http.Request, title, do
 		// A full load, or a layout that didn't place the page where it
 		// can be cut out.
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, doc)
+		e.writeBody(w, r, []byte(doc))
 		return ""
 	}
 	text := doc[:at] + "\x00" + doc[at+len(root):]
 	reply := e.layoutReply(r.Header.Get("X-Live-Layout"), nonceOf(r.Context()), title, text)
 	reply.Root = root
-	writeNav(w, reply)
+	e.writeNav(w, r, reply)
 	return reply.Layout
 }
 
@@ -118,11 +116,11 @@ func (e *Engine) layoutReply(held, nonce, title, text string) navReply {
 	return reply
 }
 
-func writeNav(w http.ResponseWriter, reply navReply) {
+func (e *Engine) writeNav(w http.ResponseWriter, r *http.Request, reply navReply) {
 	nosniff(w)
 	w.Header().Set("Content-Type", "application/vnd.live+json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(reply)
+	e.writeJSON(w, r, reply)
 }
 
 // layoutPatch is the token steps from old to neu, as the browser applies
@@ -397,7 +395,7 @@ func (e *Engine) serveNavigate(w http.ResponseWriter, r *http.Request, layout do
 	}
 	reply := *around
 	reply.Patch = &serverMsg{T: "ok", Patch: p}
-	writeNav(w, reply)
+	e.writeNav(w, r, reply)
 	if s.waits() {
 		// As on a join: what the page loads once it shows comes after.
 		// The request's context: what its middleware put there, such as
