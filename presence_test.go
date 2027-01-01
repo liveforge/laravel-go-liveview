@@ -114,8 +114,8 @@ func TestPresenceAcrossServers(t *testing.T) {
 	ch, _ := bus.Subscribe(context.Background(), presenceTopicName("room.1"))
 	go func() {
 		for d := range ch {
-			if strings.Contains(string(d), `"o":"elsewhere"`) {
-				continue // the test's own
+			if strings.Contains(string(d), `"o":"elsewhere"`) || strings.Contains(string(d), `"k":"hello"`) {
+				continue // the test's own, and the server asking who is there
 			}
 			waitHello <- d
 		}
@@ -133,14 +133,13 @@ func TestPresenceAcrossServers(t *testing.T) {
 	// Another server's member joins, and our join went out on the bus.
 	send(presenceMsg[Member]{Kind: "join", Key: "x/1", Origin: "elsewhere", Meta: Member{Name: "zed"}})
 	settle(t, a, ab, "<p>2:ann,zed,</p>")
-	sawJoin := false
-	for len(waitHello) > 0 {
-		if d := <-waitHello; strings.Contains(string(d), `"m":{"Name":"ann"}`) {
-			sawJoin = true
+	for sawJoin := false; !sawJoin; {
+		select {
+		case d := <-waitHello:
+			sawJoin = strings.Contains(string(d), `"m":{"Name":"ann"}`)
+		case <-time.After(5 * time.Second):
+			t.Fatal("this server's join didn't reach the bus")
 		}
-	}
-	if !sawJoin {
-		t.Fatal("this server's join didn't reach the bus")
 	}
 	// A hello asks for our entries again.
 	send(presenceMsg[Member]{Kind: "hello", Origin: "elsewhere"})

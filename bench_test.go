@@ -68,16 +68,20 @@ func TestSessionMemory(t *testing.T) {
 	const k = 50
 	keep := make([]*Session, 0, k)
 	var m0, m1 runtime.MemStats
-	runtime.GC()
+	gc := func() { // twice: what a sync.Pool keeps goes with the second
+		runtime.GC()
+		runtime.GC()
+	}
+	gc()
 	runtime.ReadMemStats(&m0)
 	for i := 0; i < k; i++ {
 		keep = append(keep, tableSession(t, e, 1000))
 	}
-	runtime.GC()
+	gc()
 	runtime.ReadMemStats(&m1)
 	per := (m1.HeapAlloc - m0.HeapAlloc) / k
 	t.Logf("1,000 rows: %d KB per session", per/1024)
-	if per > 200<<10 {
+	if per > 220<<10 { // 193 as it is, some more under -race
 		t.Errorf("a 1,000-row session holds %d KB", per/1024)
 	}
 	runtime.KeepAlive(keep)
