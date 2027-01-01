@@ -3275,7 +3275,7 @@ These are measured on a 1,000-row table where one cell changes.
 |---|---|
 | Bytes sent | about 70 |
 | Server time per event | 1.7 ms |
-| Memory per open tab | about 140 KB, of which 44 KB is the rows' own data |
+| Memory per open tab | about 190 KB, of which 44 KB is the rows' own data |
 
 - **Patches.** Templates render to trees. The static markup is sent once
   per connection, then only the values that changed. Loops send keep,
