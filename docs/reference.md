@@ -3338,7 +3338,7 @@ These are measured on a 1,000-row table where one cell changes.
 - On a first visit the page's script is fetched with `live.js`, and over
   HTTP a click made while the page is joining is sent at once, without
   waiting for the join's reply.
-- `live.js` is served minified (about 23 KB compressed), and as written
+- `live.js` is served minified (about 29 KB compressed), and as written
   with `Config.Dev`. After changing `client/live.js`, run `go generate .`
   to write `client/live.min.js`; a test fails until you do.
 - The browser works only on what changed. Of a component whose tree
