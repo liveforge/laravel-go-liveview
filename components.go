@@ -45,6 +45,11 @@ type templateSet struct {
 	// hold is, per live component that can be held, the fields its
 	// render reads (trackCtx.holdFields).
 	hold map[string][][]int
+	// holdPure are the live components that are Pure (pure.go), and
+	// slotReads what each Slot[T]'s content reads of its caller, by its
+	// template; one that can't be told has none.
+	holdPure  map[string]bool
+	slotReads map[string][]read
 	// lazy are the components whose slots are drawn when read.
 	lazy map[string]bool
 	// needs are the templates that find the render through $.
@@ -680,14 +685,33 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	}
 	passContext(t, ctxNames)
 	set.needs = passRender(t)
+	passCalls(t)
 	cx, err := prepare(t, tracking, pure, comps)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 	}
 	if cx != nil {
-		set.hold = map[string][][]int{}
+		set.hold, set.holdPure, set.slotReads = map[string][][]int{}, map[string]bool{}, map[string][]read{}
+		for name, root := range cx.orig {
+			if !isArgSlot(root) {
+				continue
+			}
+			if reads, why := cx.slotDeps(name); why == "" {
+				set.slotReads[name] = reads
+			} else if fo.untracked != nil {
+				cx.report = append(cx.report, strings.TrimPrefix(name, "slot:")+": a slot that keeps its table drawing: it "+why)
+			}
+		}
 		for tag, ct := range comps {
 			if !ct.live {
+				continue
+			}
+			if isPure(ct.typ) {
+				if why := cx.purelyHeld(tag); why == "" {
+					set.holdPure[tag] = true
+				} else if fo.untracked != nil && why != "has no template" {
+					cx.report = append(cx.report, "<"+ct.typ.Name()+">: draws again with its parent: it "+why)
+				}
 				continue
 			}
 			fields, why := cx.holdFields(tag)

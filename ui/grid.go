@@ -55,6 +55,7 @@ func (RowAlign) Values() []RowAlign {
 // up, Start the column it begins at, and RowSpan the lines it is tall.
 type Col struct {
 	live.Component
+	live.Pure
 	Span     Span `default:"12"`
 	MD       Span `live:"md"`
 	LG       Span `live:"lg"`

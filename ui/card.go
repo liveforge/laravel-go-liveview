@@ -13,6 +13,7 @@ import live "github.com/liveforge/laravel-go-liveview"
 //	</Card>
 type Card struct {
 	live.Component
+	live.Pure
 	Title       string
 	Description string
 	Flush       bool

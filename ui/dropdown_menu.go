@@ -24,6 +24,7 @@ import (
 //	</DropdownMenu>
 type DropdownMenu struct {
 	live.Component
+	live.Pure
 	Label    string
 	Variant  ButtonVariant `default:"outline"`
 	Size     ButtonSize    `default:"md"`

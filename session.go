@@ -769,7 +769,7 @@ func (s *Session) updatePage(ctx context.Context, path string, entry *liveEntry)
 			return nil, err
 		}
 		if id := s.sh.differs(full, order); id != "" {
-			err := fmt.Errorf("live: change tracking skipped a part of %s that changed; set Config.NoTracking and report it", id)
+			err := fmt.Errorf("live: change tracking skipped a part of %s that changed. If a component of it embeds live.Pure, a method of that reads more than its fields and arguments; otherwise set Config.NoTracking and report it", id)
 			log.Print(err)
 			return nil, err
 		}
@@ -858,6 +858,7 @@ func (s *Session) RenderContext(ctx context.Context) Patch {
 }
 
 func (s *Session) renderLocked(ctx context.Context) Patch {
+	drawn := s.sh.pending // by the page's first render
 	s.sh = newShadow(&s.e.statics)
 	first := s.first
 	s.first = ""
@@ -865,6 +866,7 @@ func (s *Session) renderLocked(ctx context.Context) Patch {
 		// The join of a page nothing changed since its first render: the
 		// trees are that render's, and the browser, which shows it, keeps
 		// its page.
+		s.sh.pending = drawn
 		insts, order := pageTrees(first)
 		trees := s.sh.entries(insts, order)
 		s.streamsSent()

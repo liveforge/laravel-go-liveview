@@ -16,6 +16,7 @@ import (
 //	</Empty>
 type Empty struct {
 	live.Component
+	live.Pure
 	Title       string
 	Description string
 	// Icon replaces the default inbox.

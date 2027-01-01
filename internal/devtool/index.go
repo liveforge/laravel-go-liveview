@@ -156,6 +156,9 @@ func fileComponents(path string) []*compInfo {
 					continue
 				}
 				if len(fld.Names) == 0 {
+					if types.ExprString(fld.Type) == alias+".Pure" {
+						continue // a promise about its methods, not its base
+					}
 					switch e := fld.Type.(type) {
 					case *ast.SelectorExpr:
 						if x, ok := e.X.(*ast.Ident); ok && x.Name == alias && (e.Sel.Name == "Component" || e.Sel.Name == "LiveComponent" || e.Sel.Name == "Layout") {

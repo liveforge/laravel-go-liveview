@@ -13,6 +13,7 @@ import live "github.com/liveforge/laravel-go-liveview"
 //	<DatePicker name="starts" mode="datetime" min="2026-01-01" />
 type DatePicker struct {
 	live.Component
+	live.Pure
 	Name  string
 	Value string     `json:"value"`
 	Mode  PickerMode `json:"mode" default:"date"`

@@ -40,6 +40,7 @@ Look at a page the app already has before writing a new one, and follow it.
   | Tie an input to a value | `v-model="Name"` |
   | Show data | a method: `Rows(r *web.Request) ([]models.Order, error)` |
   | Keep it up to date with what others do | embed `live.Watch[models.Order]` in the page or component; model writes say so themselves, a query's `Update` needs `live.Changed[models.Order](r)` |
+  | Not draw a table again for a click elsewhere | embed `live.Pure` in the component when its methods read only its fields and arguments (no clock, no database) |
   | Open a dialog | `const open = ref(false)` and `<Dialog :open="open">`: plain Vue refs, no helper |
 
 - The browser is untrusted. A route's middleware runs on every event, but check in the handler, or in `Authorize`, that this user may change this record.

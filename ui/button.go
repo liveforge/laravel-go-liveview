@@ -24,6 +24,7 @@ import (
 // A link drawn as a button is <a class="lu-button lu-button-outline">.
 type Button struct {
 	live.Component
+	live.Pure
 	Variant  ButtonVariant `default:"primary"`
 	Size     ButtonSize    `default:"md"`
 	Type     ButtonType    `default:"button"`

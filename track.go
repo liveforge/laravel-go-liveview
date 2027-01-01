@@ -118,6 +118,7 @@ type reader struct {
 	lvd      bool            // the template declares $lvd (passRender)
 	ranges   int             // ranges the walk is inside
 	brk      bool            // a break of the range around the part
+	logged   bool            // the calls it makes are noted as it draws (pure.go)
 }
 
 func (rd *reader) fail(why string) {
@@ -202,6 +203,9 @@ func (rd *reader) node(n parse.Node, dot bool) {
 		case pure[n.Ident] || rd.pure[n.Ident] || strings.HasPrefix(n.Ident, "_html_template_"):
 		case n.Ident == "slotDot" || n.Ident == "slotArg" || n.Ident == "slotVar":
 			rd.fail("") // a slot's own body, tracked inside
+		case rd.logged && (n.Ident == "lvCtx" || n.Ident == "lvMethod"):
+		case n.Ident == "lvMethod":
+			rd.fail("calls a method of the page")
 		case n.Ident == "lvDefer":
 			rd.fail("reads a deferred method")
 		case n.Ident == "lvSlotList" || n.Ident == "lvSlotAppend":
@@ -228,7 +232,11 @@ func (rd *reader) pipe(p *parse.PipeNode, dot bool) {
 			continue
 		}
 		at := len(rd.reads)
-		for _, a := range c.Args {
+		args := c.Args
+		if len(args) > 1 && finds(args[0], rd.logged) {
+			args = args[2:] // $ finds the render, and isn't read
+		}
+		for _, a := range args {
 			rd.node(a, dot)
 		}
 		if len(c.Args) == 3 && len(rd.reads) == at+2 && !rd.reads[at].eq {
@@ -243,6 +251,13 @@ func (rd *reader) pipe(p *parse.PipeNode, dot bool) {
 		}
 		rd.declared[v.Ident[0]] = true
 	}
+}
+
+// finds reports whether fn is a function whose first argument, $, only
+// finds the render it is in.
+func finds(fn parse.Node, logged bool) bool {
+	id, ok := fn.(*parse.IdentifierNode)
+	return ok && (id.Ident == "liveScope" || id.Ident == "liveScopeAttr" || logged && (id.Ident == "lvCtx" || id.Ident == "lvMethod"))
 }
 
 // isPath reports whether n is a value read as it is: the dot, a field or
@@ -713,6 +728,13 @@ func hashValue(h *maphash.Hash, v reflect.Value, depth int, seen map[uintptr]boo
 		}
 		u64(sum)
 	case reflect.Struct:
+		// A time by what it says, not its zone's whole history.
+		if v.Type() == timeType {
+			u64(v.Field(0).Uint())
+			u64(uint64(v.Field(1).Int()))
+			u64(uint64(v.Field(2).Pointer()))
+			return true
+		}
 		// A State by its value: its cell also holds a version that every
 		// assignment moves and its owner, which a render doesn't show.
 		if isState(v.Type()) && v.CanInterface() {

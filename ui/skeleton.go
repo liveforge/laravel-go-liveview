@@ -11,6 +11,7 @@ import live "github.com/liveforge/laravel-go-liveview"
 //	<Skeleton shape="block" class="h-40" />
 type Skeleton struct {
 	live.Component
+	live.Pure
 	Shape SkeletonShape `default:"line"`
 	// Lines is how many lines a line skeleton draws; the last is shorter.
 	Lines int `default:"1"`

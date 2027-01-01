@@ -8,6 +8,7 @@ import live "github.com/liveforge/laravel-go-liveview"
 //	<Badge tone="warning" variant="outline" dot>Pending</Badge>
 type Badge struct {
 	live.Component
+	live.Pure
 	Tone    Tone         `default:"neutral"`
 	Variant BadgeVariant `default:"soft"`
 	// Dot puts a dot of the tone's colour before the label.
