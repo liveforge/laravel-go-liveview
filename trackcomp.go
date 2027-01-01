@@ -24,7 +24,7 @@ type trackCtx struct {
 	comps map[string]*componentType
 	orig  map[string]*parse.ListNode // each template before tracking wrapped its parts
 	pure  map[string]bool            // Config.PureFuncs
-	memo  map[string]string          // tag -> why it isn't pure ("" when it is)
+	memo  map[string]string          // tag, and " logged" -> why it isn't pure ("" when it is)
 	// report is, in development, each part that runs on every render and
 	// why: "file:line:col: why".
 	report []string
@@ -65,7 +65,7 @@ func (rd *reader) template(n *parse.TemplateNode, dot bool) {
 		rd.fail("calls the template " + n.Name)
 		return
 	}
-	if why := rd.cx.impure(tag); why != "" {
+	if why := rd.cx.impure(tag, rd.logged); why != "" {
 		rd.fail("draws <" + ct.typ.Name() + ">, which " + why)
 		return
 	}
@@ -182,18 +182,24 @@ func xnewArgs(n *parse.TemplateNode) []parse.Node {
 	return p.Cmds[0].Args[1:]
 }
 
-// impure says why the component tag isn't pure; "" when it is.
-func (cx *trackCtx) impure(tag string) string {
-	if why, ok := cx.memo[tag]; ok {
+// impure says why the component tag isn't pure; "" when it is. logged
+// says the calls it makes of context functions are noted as it draws, in
+// something that is Pure (pure.go).
+func (cx *trackCtx) impure(tag string, logged bool) string {
+	key := tag
+	if logged {
+		key += " logged"
+	}
+	if why, ok := cx.memo[key]; ok {
 		return why
 	}
-	cx.memo[tag] = "draws itself" // a component inside itself: not tracked
-	why := cx.checkComponent(tag)
-	cx.memo[tag] = why
+	cx.memo[key] = "draws itself" // a component inside itself: not tracked
+	why := cx.checkComponent(tag, logged)
+	cx.memo[key] = why
 	return why
 }
 
-func (cx *trackCtx) checkComponent(tag string) string {
+func (cx *trackCtx) checkComponent(tag string, logged bool) string {
 	ct := cx.comps[tag]
 	if ct == nil || ct == suspenseCT {
 		return "isn't a plain component"
@@ -228,7 +234,7 @@ func (cx *trackCtx) checkComponent(tag string) string {
 	if root == nil {
 		return "has no template"
 	}
-	rd := &reader{declared: map[string]bool{}, ok: true, pure: cx.pure, cx: cx}
+	rd := &reader{declared: map[string]bool{}, ok: true, pure: cx.pure, cx: cx, logged: logged}
 	rd.node(root, true)
 	if !rd.ok {
 		return rd.why

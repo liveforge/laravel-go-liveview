@@ -17,6 +17,7 @@ type reuseRow struct {
 	State string
 	At    time.Time
 	Calm  calmRow
+	Seen  *time.Time
 }
 
 var reuseClock atomic.Int64
@@ -34,6 +35,12 @@ func (r calmRow) Twice() int { return r.ID * 2 }
 type ReuseChip struct {
 	Component
 	Text     string
+	Children Node
+}
+
+// ReuseGate shows its content to an admin.
+type ReuseGate struct {
+	Component
 	Children Node
 }
 
@@ -58,6 +65,7 @@ func (*ReuseTable) CellOf(c reuseCol, r *reuseRow) (template.HTML, error) {
 }
 
 var _, _ = Register[ReuseChip](), Register[ReuseTable]()
+var _ = Register[ReuseGate]()
 
 type reusePage struct {
 	Rows []*reuseRow
@@ -69,6 +77,7 @@ type reusePage struct {
 func (*reusePage) Template() string           { return "reuse_page" }
 func (p *reusePage) Hello(s string) string    { return p.Who + ":" + s }
 func (p *reusePage) Of(r *reuseRow) string    { return p.Who + r.State }
+func (p *reusePage) Year(at *time.Time) int   { return at.Year() }
 func (p *reusePage) Tick(ctx context.Context) { p.N++ }
 
 type reuseWho struct{}
@@ -80,7 +89,13 @@ func reuseEngine(t testing.TB, memory int, page string) (*Engine, *atomic.Int64)
 	var drawn atomic.Int64
 	table := ""
 	if strings.Contains(page, "<ReuseTable") {
-		table = `import ReuseTable from "./components/reuse_table"`
+		table = `import ReuseTable from "./components/reuse_table"; `
+	}
+	if strings.Contains(page, "<ReuseChip") {
+		table += `import ReuseChip from "./components/reuse_chip"; `
+	}
+	if strings.Contains(page, "<ReuseGate") {
+		table += `import ReuseGate from "./components/reuse_gate"; `
 	}
 	e, err := New(Config{
 		DrawingMemory: memory,
@@ -90,8 +105,9 @@ func reuseEngine(t testing.TB, memory int, page string) (*Engine, *atomic.Int64)
 			return template.FuncMap{"may": func(string) bool { return who == "admin" }}
 		},
 		Templates: fstest.MapFS{
-			"reuse_page.html":             {Data: []byte(`<script setup>import ReuseChip from "./components/reuse_chip"; ` + table + `</script><p>{{ N }}</p>` + page)},
+			"reuse_page.html":             {Data: []byte(`<script setup>` + table + `</script><p>{{ N }}</p>` + page)},
 			"components/reuse_chip.html":  {Data: []byte(`<b>{{ count(Text) }}{{ Children }}</b>`)},
+			"components/reuse_gate.html":  {Data: []byte(`<i><q :if='may("see")'>{{ Children }}</q><s :if="Children != ''">.</s></i>`)},
 			"components/reuse_table.html": {Data: []byte(`<table><tr :for="_, row := range Rows"><td :for="_, c := range Columns">{{ CellOf(c, row) }}</td></tr></table>`)},
 		},
 	})
@@ -224,6 +240,51 @@ func TestDrawingsThatMayChangeAreNotKept(t *testing.T) {
 	}
 }
 
+// And a click elsewhere draws it again, though the table's fields stay:
+// what the method says may have changed. With every render checked.
+func TestClockInACellIsDrawnForEachEvent(t *testing.T) {
+	e, _ := reuseEngine(t, 0, fmt.Sprintf(reuseTable, `<ReuseChip :text="row.State" />{{ row.Age }}<i :if="row.ID == N">this</i>`))
+	reuseClock.Store(10)
+	_, s := reuseVisit(t, e, "ann", &reusePage{Rows: reuseRows(3), N: -1})
+	b := newBrowser()
+	b.apply(t, s.Render().Trees)
+	for i := range 4 {
+		reuseClock.Store(int64(20 + i))
+		b.taken(t, s, s.Event(context.Background(), "Tick", nil))
+		seen(t, s, fmt.Sprint("age ", 20+i))
+	}
+}
+
+// A component in a cell may ask about the visitor: its answer is checked
+// like the page's own.
+func TestComponentInACellAsksAboutTheVisitor(t *testing.T) {
+	page := fmt.Sprintf(reuseTable, `<ReuseGate>{{ row.ID }}</ReuseGate>`)
+	e, _ := reuseEngine(t, 0, page)
+	for _, line := range e.Untracked() {
+		if strings.Contains(line, "ReuseTable") || strings.Contains(line, "a slot that") {
+			t.Error(line)
+		}
+	}
+	for i := range 9 {
+		who := []string{"admin", "ann"}[i%2]
+		if got, _ := reuseVisit(t, e, who, &reusePage{Rows: reuseRows(2)}); strings.Contains(got, "<q>") != (who == "admin") {
+			t.Errorf("%s: %s", who, got)
+		}
+	}
+}
+
+// Cells first drawn by an event, and found then to be no one else's, are
+// drawn the same in the check that follows.
+func TestCellsFirstDrawnByAnEvent(t *testing.T) {
+	e, _ := reuseEngine(t, 0, `<div :if="N > 0">`+fmt.Sprintf(reuseTable, `<ReuseGate>{{ Of(row) }}</ReuseGate>`)+`</div>`)
+	_, s := reuseVisit(t, e, "admin", &reusePage{Rows: reuseRows(2)})
+	b := newBrowser()
+	b.apply(t, s.Render().Trees)
+	for range 3 {
+		b.taken(t, s, s.Event(context.Background(), "Tick", nil))
+	}
+}
+
 // A call given a row of the page is not made for another page: that row
 // is still the first one's, which goes on changing it.
 func TestCallsOfAPagesRowsAreNotShared(t *testing.T) {
@@ -241,6 +302,49 @@ func TestCallsOfAPagesRowsAreNotShared(t *testing.T) {
 		if n := len(e.reuse.shards[i].by); n != 0 {
 			t.Errorf("%d drawings kept with another page's rows", n)
 		}
+	}
+}
+
+// One given a time of the row is, with a time of its own.
+func TestCallsOfATimeAreShared(t *testing.T) {
+	calmly(t)
+	e, drawn := reuseEngine(t, 0, fmt.Sprintf(reuseTable, `<ReuseChip :text="row.State" />{{ Year(row.Seen) }}`))
+	rows := func(year int) []*reuseRow {
+		at := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+		return []*reuseRow{{State: "s", Seen: &at}}
+	}
+	first := rows(2020)
+	for range 3 {
+		reuseVisit(t, e, "ann", &reusePage{Rows: first})
+	}
+	if n := drawn.Load(); n != 2 {
+		t.Errorf("drew %d chips, want 2", n)
+	}
+	*first[0].Seen = first[0].Seen.AddDate(5, 0, 0)
+	for year, rows := range map[int][]*reuseRow{2020: rows(2020), 2025: first, 2030: rows(2030)} {
+		if got, _ := reuseVisit(t, e, "bob", &reusePage{Rows: rows}); !strings.Contains(got, fmt.Sprint("</b>", year)) {
+			t.Errorf("%d: %s", year, got)
+		}
+	}
+}
+
+// A table that can't be shared doesn't keep the others from it.
+func TestOneTableDoesNotSpoilAnother(t *testing.T) {
+	calmly(t)
+	e, drawn := reuseEngine(t, 0, fmt.Sprintf(reuseTable, `{{ Of(row) }}`)+fmt.Sprintf(reuseTable, `<ReuseChip :text="row.State" />`))
+	for range 3 {
+		reuseVisit(t, e, "ann", &reusePage{Rows: reuseRows(2)})
+	}
+	bodies := 0
+	for i := range e.reuse.shards {
+		for _, el := range e.reuse.shards[i].by {
+			if strings.HasPrefix(el.Value.(*reused).html, "<table") {
+				bodies++
+			}
+		}
+	}
+	if n := drawn.Load(); n != 4 || bodies != 1 {
+		t.Errorf("drew %d chips, want 4, and kept %d tables, want 1", n, bodies)
 	}
 }
 

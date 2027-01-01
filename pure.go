@@ -44,8 +44,8 @@ func isPure(t reflect.Type) bool {
 type drawLog struct {
 	calls []loggedCall
 	bad   bool // something it did can't be compared
-	// impure is set when it may be another for someone else, or later: it
-	// stays in the browser that has it, and isn't used again (reuse.go).
+	// impure is set when it may be another for someone else, or later, as
+	// a row's method may read the clock: it is drawn each time.
 	impure bool
 }
 
@@ -126,6 +126,9 @@ func (l *drawLog) key(from reuseKey) (reuseKey, bool) {
 
 // sum is key for what one browser holds.
 func (l *drawLog) sum(fields reuseKey) (uint64, bool) {
+	if l != nil && l.impure {
+		return 0, false
+	}
 	k, ok := l.key(fields)
 	return k[0], ok
 }
