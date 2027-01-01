@@ -3301,7 +3301,7 @@ These are measured on a 1,000-row table where one cell changes.
     alone. Named strings (`type Status string`) and the standard library's
     types need nothing.
   - So is one that gives a whole row to a method or to `can`:
-    `Label(row.Status)` is used again, `Label(row)` isn't.
+    `Label(row.Status)` and `Clock(row.StartsAt)` are used again, `Label(row)` isn't.
   - All visitors share one store of `Config.DrawingMemory` bytes. What no
     one asked for in ten minutes goes.
   - Tests, and runs with `LIVE_VERIFY=1`, draw each such part again and
@@ -3334,7 +3334,9 @@ These are measured on a 1,000-row table where one cell changes.
   like the ones above, even when its template calls its methods and it
   takes `live.Slot[T]` columns, as a table does. What the columns read of
   the page is checked before each draw: its fields, what its methods
-  answer, and context functions such as `can`. A click elsewhere on the
+  answer, and context functions such as `can`. One that calls a method of
+  a row's own type has the table drawn each time, as that may read the
+  clock, unless the row's type embeds `live.Pure` too. A click elsewhere on the
   page then leaves a table of 50 rows alone (0.13 ms instead of 8.5 ms).
   The `ui` kit's `DataTable` is one.
 

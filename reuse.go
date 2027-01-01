@@ -8,6 +8,7 @@ import (
 	"log"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -222,6 +223,13 @@ func (s *templateSet) reusing(r *renderPass, root any, key reuseKey, name string
 		r.log, r.s.track = around, was
 		return html, l, err
 	}
+	// One that turned out not to be is drawn the same way, without marks:
+	// each drawing of a page is then as the last.
+	if _, no := s.spoiled.Load(name); no {
+		html, l, err := really(inner)
+		around.take(l)
+		return html, l, err
+	}
 	if html, l, ok := s.find(u, key, root); ok {
 		if verifyTracking {
 			now, _, err := really(false)
@@ -241,36 +249,50 @@ func (s *templateSet) reusing(r *renderPass, root any, key reuseKey, name string
 	around.take(l)
 	switch {
 	case err != nil:
-	case l.bad || l.impure || !l.plain():
+	case l.bad || l.impure:
 		s.spoiled.Store(name, true)
-	case !strings.Contains(html, mKeep): // what this browser has isn't drawn
-		s.keep(u, key, l, html)
+	case strings.Contains(html, mKeep): // what this browser has isn't drawn
+	default:
+		if own, ok := l.own(); ok {
+			s.keep(u, key, own, html)
+		} else {
+			s.spoiled.Store(name, true)
+		}
 	}
 	return html, l, err
 }
 
-// plain reports whether the calls were given plain values alone. Another
-// page makes them again, so they can't have the rows of this one, which it
-// goes on changing.
-func (l *drawLog) plain() bool {
-	for _, c := range l.calls {
-		for _, a := range c.args {
-			if k := reflect.ValueOf(a).Kind(); k > reflect.Complex128 && k != reflect.String {
-				return false
+// own is the calls with arguments of their own. Another page makes them
+// again, so they can't have what this one goes on changing: ok is false
+// when one was given a whole row.
+func (l *drawLog) own() (*drawLog, bool) {
+	plain := func(t reflect.Type) bool {
+		return t.Kind() <= reflect.Complex128 || t.Kind() == reflect.String || t == timeType
+	}
+	out := &drawLog{calls: slices.Clone(l.calls)}
+	for i, c := range out.calls {
+		args := slices.Clone(c.args)
+		for j, a := range args {
+			v := reflect.ValueOf(a)
+			switch {
+			case !v.IsValid() || plain(v.Type()):
+			case v.Kind() == reflect.Pointer && plain(v.Type().Elem()):
+				if !v.IsNil() {
+					p := reflect.New(v.Type().Elem())
+					p.Elem().Set(v.Elem())
+					args[j] = p.Interface()
+				}
+			default:
+				return nil, false
 			}
 		}
+		out.calls[i].args = args
 	}
-	return true
+	return out, true
 }
 
-// reuses reports whether the part called name can be one drawn before.
-func (s *templateSet) reuses(r *renderPass, name string) bool {
-	if r.s == nil || r.ahead != nil || r.s.e.reuse == nil {
-		return false
-	}
-	_, no := s.spoiled.Load(name)
-	return !no
-}
+// reuses reports whether r takes parts from those drawn before.
+func (r *renderPass) reuses() bool { return r.s != nil && r.ahead == nil && r.s.e.reuse != nil }
 
 // slotKey starts the key of what a Slot[T]'s content draws: everything but
 // the value it is given. ok is false when it can't be told.
@@ -361,8 +383,10 @@ func settled(t reflect.Type, name string) bool {
 			return true
 		}
 	}
-	return settledPackages[t.PkgPath()]
+	return settledPackages[t.PkgPath()] || t.PkgPath() == slotPackage && strings.HasPrefix(t.Name(), "Slot[")
 }
+
+var slotPackage = reflect.TypeFor[Slot[int]]().PkgPath()
 
 var settledPackages = map[string]bool{"time": true, "net/url": true, "html/template": true, "math/big": true, "net/netip": true,
 	"database/sql": true, "encoding/json": true, "github.com/shopspring/decimal": true}
@@ -424,7 +448,7 @@ func (c *compiling) item(pipe *parse.PipeNode, list, elseList *parse.ListNode) s
 			return body(x, dot)
 		}
 		s := c.set.of
-		use := s != nil && s.reuses(f.r, name)
+		use := s != nil && f.r.reuses()
 		mark, key, ok := checkPart(f, data, id, vals[0], use, vals[1:])
 		if cap(mark) > 1 {
 			x.w.Write(mark[:cap(mark)])

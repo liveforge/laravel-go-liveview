@@ -225,7 +225,7 @@ func (s *templateSet) setArgSlot(sv reflect.Value, as *argSlot, e slotEntry, r *
 	var key reuseKey
 	known, ok := false, false
 	fn := func(v any) (template.HTML, error) {
-		if _, told := s.slotReads[e.tmpl]; told && s.reuses(r, e.tmpl) {
+		if _, told := s.slotReads[e.tmpl]; told && r.reuses() {
 			if !known {
 				key, ok = s.slotKey(r, e, root, dot, live)
 				known = true

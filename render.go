@@ -70,7 +70,8 @@ type frame struct {
 	hashed bool
 	pure   bool // what it draws from is known: drawn is pureHash's
 	drawn  reuseKey
-	caller any // the page or component whose template its slots are
+	site   string // where its tag is
+	caller any    // the page or component whose template its slots are
 	// from is the ref a form's props come from, in an early drawing, and
 	// skip leaves its place empty.
 	from string
@@ -293,8 +294,8 @@ func (s *templateSet) funcs() template.FuncMap {
 			body := func() (string, error) { return draw(s.t, "x-"+tag+":live", root) }
 			var html string
 			var log *drawLog
-			name := "<" + s.comps[tag].typ.Name() + ">"
-			if load := root.(componentHolder).liveComponent().load; f.pure && load.record == 0 && load.changes == 0 && !load.on && s.reuses(f.r, name) {
+			name := "<" + s.comps[tag].typ.Name() + "> in " + f.site
+			if load := root.(componentHolder).liveComponent().load; f.pure && load.record == 0 && load.changes == 0 && !load.on && f.r.reuses() {
 				html, log, err = s.reusing(f.r, f.caller, f.drawn.in(f.cid), name, false, body)
 			} else {
 				html, err = body()
@@ -669,7 +670,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			old, kept := sh.held[cid]
 			fr.held = fr.hashed && !mounted && r.s.track && sh.trees[cid] != nil && kept && old == fr.hash
 		} else if s.holdPure[tag] {
-			fr.caller = root
+			fr.caller, fr.site = root, typeLabel(reflect.TypeOf(root))+" ("+site+")"
 			if fr.drawn, fr.pure = s.pureHash(ct, sv, comp, slots, root, dot); fr.pure {
 				sh := r.s.sh
 				if old, kept := sh.held[cid]; kept && !mounted && r.s.track && sh.trees[cid] != nil {
