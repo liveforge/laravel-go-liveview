@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -219,7 +220,11 @@ tail {{ Kind }}
 	got := ""
 	for try := 0; try < 2 && got == ""; try++ { // Chrome itself doesn't always start
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-		cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--user-data-dir="+t.TempDir(), "--remote-debugging-port=0", srv.URL)
+		dir, err := os.MkdirTemp("", "patches") // not TempDir, which fails the test when Chrome still writes in it
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(ctx, chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--user-data-dir="+dir, "--remote-debugging-port=0", srv.URL)
 		if err := cmd.Start(); err != nil {
 			cancel()
 			t.Fatal(err)
@@ -230,6 +235,12 @@ tail {{ Kind }}
 		}
 		cancel()
 		cmd.Wait()
+		for range 20 {
+			if os.RemoveAll(dir) == nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	if got == "" {
 		t.Fatal("no result")
