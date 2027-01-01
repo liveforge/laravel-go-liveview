@@ -232,6 +232,11 @@ type Config struct {
 	// user.
 	OwnerValid func(r *http.Request, owner string) bool
 
+	// NoCompression sends pages and replies as they are. Otherwise they go
+	// out gzipped to a browser that takes it, unless the host encodes the
+	// response itself.
+	NoCompression bool
+
 	// NoSecurityHeaders leaves out the headers a page's response gets
 	// when neither its handler nor the host set them:
 	// X-Frame-Options: SAMEORIGIN, X-Content-Type-Options: nosniff and

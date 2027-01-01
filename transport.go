@@ -142,7 +142,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 	e.reclaim(r.PathValue("id"), m.K, r)
 	s := e.borrow(r.PathValue("id"), r)
 	if s == nil {
-		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, m.Ref)})
+		e.writeMsgs(w, r, []serverMsg{e.reload(r.PathValue("id"), r, m.Ref)})
 		return
 	}
 	if (m.T == "join" || m.J) && m.K != "" {
@@ -151,7 +151,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 	s.hmu.Lock()
 	defer s.hmu.Unlock()
 	if m.Ref != 0 && m.Ref == s.lastRef {
-		writeMsgs(w, s.lastReply) // a retry: the handler ran already
+		e.writeMsgs(w, r, s.lastReply) // a retry: the handler ran already
 		return
 	}
 	if m.T != "join" {
@@ -161,7 +161,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !ok {
-			writeMsgs(w, []serverMsg{s.tooMany(m.Ref)})
+			e.writeMsgs(w, r, []serverMsg{s.tooMany(m.Ref)})
 			return
 		}
 	}
@@ -176,7 +176,7 @@ func (e *Engine) servePost(w http.ResponseWriter, r *http.Request) {
 	if m.Ref != 0 { // a join runs again safely, and may come after what was sent with it
 		s.lastRef, s.lastReply = m.Ref, msgs
 	}
-	writeMsgs(w, msgs)
+	e.writeMsgs(w, r, msgs)
 }
 
 // handle answers one message from the browser, on any transport but the
@@ -217,11 +217,11 @@ func (s *Session) handle(ctx context.Context, m clientMsg) []serverMsg {
 	return []serverMsg{{T: "ok", Ref: m.Ref}}
 }
 
-func writeMsgs(w http.ResponseWriter, msgs []serverMsg) {
+func (e *Engine) writeMsgs(w http.ResponseWriter, r *http.Request, msgs []serverMsg) {
 	nosniff(w)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(msgs)
+	e.writeJSON(w, r, msgs)
 }
 
 // maxQueued bounds the messages waiting for a browser that isn't reading.
@@ -329,11 +329,11 @@ func (e *Engine) servePoll(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 		case <-time.After(2 * time.Second):
 		}
-		writeMsgs(w, []serverMsg{})
+		e.writeMsgs(w, r, []serverMsg{})
 		return
 	}
 	if s == nil {
-		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
+		e.writeMsgs(w, r, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
 		return
 	}
 	s.setLeft(false)
@@ -341,14 +341,14 @@ func (e *Engine) servePoll(w http.ResponseWriter, r *http.Request) {
 	defer t.Stop()
 	for {
 		if msgs := s.drain(); len(msgs) > 0 {
-			writeMsgs(w, msgs)
+			e.writeMsgs(w, r, msgs)
 			return
 		}
 		select {
 		case <-r.Context().Done():
 			return
 		case <-t.C:
-			writeMsgs(w, []serverMsg{})
+			e.writeMsgs(w, r, []serverMsg{})
 			return
 		case <-s.outSig:
 		}

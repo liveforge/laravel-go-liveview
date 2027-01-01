@@ -3384,6 +3384,8 @@
     // In a long list most rows are as they were: telling so at once saves
     // walking each. Not everywhere, as each level would compare again.
     const long = wants.length > 16;
+    let ids = null; // what to's children are called, once it matters
+    const wanted = (id) => (ids = ids || new Set(wants.map((w) => (w.nodeType === 1 ? idOf(w) : "")))).has(id);
     for (const want of wants) {
       live();
       let match = null;
@@ -3402,7 +3404,7 @@
         continue;
       } else if (want.nodeType === 1 && idOf(want) && keyed.has(idOf(want))) match = keyed.get(idOf(want));
       else if (cur && cur !== around && same(cur, want)) match = cur;
-      else if (cur && !around && want.nodeType === 1 && cur.nodeType === 1 && !(idOf(cur) && wants.some((w) => w.nodeType === 1 && idOf(w) === idOf(cur))) && !cur.matches(controls) && !cur.querySelector(controls)) {
+      else if (cur && !around && want.nodeType === 1 && cur.nodeType === 1 && !(idOf(cur) && wanted(idOf(cur))) && !cur.matches(controls) && !cur.querySelector(controls)) {
         // What stood here is gone (a "Loading…" line): the next one is
         // this one, not to be drawn anew with what was typed in it.
         const next = cur.nextElementSibling;

@@ -235,12 +235,12 @@ func (e *Engine) serveUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	s := e.heldSession(r.PathValue("id"), r)
 	if s == nil {
-		writeMsgs(w, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
+		e.writeMsgs(w, r, []serverMsg{e.reload(r.PathValue("id"), r, 0)})
 		return
 	}
 	cid, field := r.URL.Query().Get("c"), r.URL.Query().Get("field")
 	if token := r.URL.Query().Get("token"); token != "" {
-		s.finishDirect(withBase(r.Context(), w, r), w, cid, field, token)
+		s.finishDirect(withBase(r.Context(), w, r), w, r, cid, field, token)
 		return
 	}
 	s.mu.Lock()
@@ -262,7 +262,7 @@ func (e *Engine) serveUpload(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			err = &PublicError{Msg: "live: that component is gone; reload the page"}
 		}
-		writeMsgs(w, []serverMsg{{T: "ok", Patch: s.fail(r.Context(), err, nil)}})
+		e.writeMsgs(w, r, []serverMsg{{T: "ok", Patch: s.fail(r.Context(), err, nil)}})
 		return
 	}
 
@@ -282,7 +282,7 @@ func (e *Engine) serveUpload(w http.ResponseWriter, r *http.Request) {
 	if p.Error != "" && up.file != nil {
 		up.file.remove()
 	}
-	writeMsgs(w, []serverMsg{{T: "ok", Patch: p}})
+	e.writeMsgs(w, r, []serverMsg{{T: "ok", Patch: p}})
 }
 
 // receive streams the request's body, the file, to a temporary file and
