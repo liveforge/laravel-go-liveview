@@ -2,7 +2,6 @@ package live
 
 import (
 	"fmt"
-	"hash/maphash"
 	"html/template"
 	"reflect"
 	"strings"
@@ -45,6 +44,9 @@ func isPure(t reflect.Type) bool {
 type drawLog struct {
 	calls []loggedCall
 	bad   bool // something it did can't be compared
+	// impure is set when it may be another for someone else, or later: it
+	// stays in the browser that has it, and isn't used again (reuse.go).
+	impure bool
 }
 
 // maxLogged is how many calls are worth making again.
@@ -54,7 +56,7 @@ type loggedCall struct {
 	method bool // of the caller; else a context function
 	name   string
 	args   []any
-	sum    uint64 // of what it answered
+	sum    reuseKey // of what it answered
 }
 
 func (l *drawLog) note(method bool, name string, args []any, result any) {
@@ -69,49 +71,81 @@ func (l *drawLog) note(method bool, name string, args []any, result any) {
 	l.calls = append(l.calls, loggedCall{method, name, args, sum})
 }
 
-func hashOf(v any) (uint64, bool) {
-	var h maphash.Hash
-	h.SetSeed(seed)
-	ok := hashValue(&h, reflect.ValueOf(v), 0, nil)
-	return h.Sum64(), ok
+func hashOf(v any) (reuseKey, bool) {
+	h := newDigest()
+	defer h.free()
+	ok := hashValue(h, reflect.ValueOf(v), 0, nil)
+	return h.key(), ok
 }
 
-// sum is the whole draw's hash: fields is its component's and slots'.
-func (l *drawLog) sum(fields uint64) (uint64, bool) {
-	if l == nil || l.bad {
-		return 0, false
+// take adds what a part of the draw did.
+func (l *drawLog) take(part *drawLog) {
+	if l == nil {
+		return
 	}
-	var h maphash.Hash
-	h.SetSeed(seed)
-	maphash.WriteComparable(&h, fields)
+	l.impure = l.impure || part.impure
+	if l.bad || part.bad || len(l.calls)+len(part.calls) > maxLogged {
+		l.bad, l.calls = true, nil
+		return
+	}
+	l.calls = append(l.calls, part.calls...)
+}
+
+// write writes the calls and, with answers, what they answered.
+func (l *drawLog) write(h *digest, answers bool) bool {
 	for _, c := range l.calls {
-		if !c.write(&h, c.sum) {
-			return 0, false
+		h.bool(c.method)
+		h.text(c.name)
+		h.tag(0)
+		h.num(uint64(len(c.args)))
+		for _, a := range c.args {
+			if !hashValue(h, reflect.ValueOf(&a).Elem(), 0, nil) {
+				return false
+			}
+		}
+		if answers {
+			h.num(c.sum[0])
+			h.num(c.sum[1])
 		}
 	}
-	return h.Sum64(), true
-}
-
-func (c loggedCall) write(h *maphash.Hash, sum uint64) bool {
-	maphash.WriteComparable(h, c.method)
-	h.WriteString(c.name)
-	for _, a := range c.args {
-		if !hashValue(h, reflect.ValueOf(a), 0, nil) {
-			return false
-		}
-	}
-	maphash.WriteComparable(h, sum)
 	return true
 }
 
-// again makes the last draw's calls again for the caller whose data is
-// root, and is the hash its draw would have; ok is false when one can't be
-// made.
-func (s *templateSet) again(l *drawLog, root any, fields uint64) (uint64, bool) {
+// key is the whole draw's: from is its fields' and slots'.
+func (l *drawLog) key(from reuseKey) (reuseKey, bool) {
 	if l == nil || l.bad {
-		return 0, false
+		return reuseKey{}, false
 	}
-	now := &drawLog{calls: make([]loggedCall, len(l.calls))}
+	h := newDigest()
+	defer h.free()
+	h.num(from[0])
+	h.num(from[1])
+	ok := l.write(h, true)
+	return h.key(), ok
+}
+
+// sum is key for what one browser holds.
+func (l *drawLog) sum(fields reuseKey) (uint64, bool) {
+	k, ok := l.key(fields)
+	return k[0], ok
+}
+
+// sameCalls reports whether two draws asked the same.
+func (l *drawLog) sameCalls(o *drawLog) bool {
+	a, b := newDigest(), newDigest()
+	defer a.free()
+	defer b.free()
+	return len(l.calls) == len(o.calls) && l.write(a, false) && o.write(b, false) && string(a.b) == string(b.b)
+}
+
+// remake makes a draw's calls again for the caller whose data is root:
+// they are what its draw would make, while they answer the same. It is nil
+// when one can't be made.
+func (s *templateSet) remake(l *drawLog, root any) *drawLog {
+	if l == nil || l.bad {
+		return nil
+	}
+	now := &drawLog{impure: l.impure, calls: make([]loggedCall, len(l.calls))}
 	for i, c := range l.calls {
 		var out any
 		var err error
@@ -124,15 +158,15 @@ func (s *templateSet) again(l *drawLog, root any, fields uint64) (uint64, bool) 
 			}
 		}
 		if err != nil {
-			return 0, false
+			return nil
 		}
 		sum, ok := hashOf(out)
 		if !ok {
-			return 0, false
+			return nil
 		}
 		now.calls[i] = loggedCall{c.method, c.name, c.args, sum}
 	}
-	return now.sum(fields)
+	return now
 }
 
 // callMethod calls the method name of data, or of a field of it
@@ -301,10 +335,18 @@ var streamerT = reflect.TypeFor[streamer]()
 // pureHash hashes everything a draw of a Pure component depends on but the
 // calls it makes: its fields, its attributes, and what its slots read of
 // their caller, whose data is root.
-func (s *templateSet) pureHash(ct *componentType, sv reflect.Value, comp *Component, slots []slotEntry, root, dot any) (uint64, bool) {
-	var h maphash.Hash
-	h.SetSeed(seed)
-	maphash.WriteComparable(&h, comp.load.changes)
+func (s *templateSet) pureHash(ct *componentType, sv reflect.Value, comp *Component, slots []slotEntry, root, dot any) (reuseKey, bool) {
+	none := reuseKey{}
+	f, err := frameOf(root)
+	if err != nil {
+		return none, false
+	}
+	h := newDigest()
+	defer h.free()
+	h.text(s.id)
+	h.text(ct.tag)
+	h.tag(0)
+	h.num(uint64(comp.load.changes))
 	asOf := map[int]*argSlot{}
 	for _, as := range ct.argSlots {
 		asOf[as.index] = as
@@ -317,57 +359,69 @@ func (s *templateSet) pureHash(ct *componentType, sv reflect.Value, comp *Compon
 		as := asOf[i]
 		switch {
 		case as == nil:
-			if !hashValue(&h, sv.Field(i), 0, nil) {
-				return 0, false
+			if !hashValue(h, sv.Field(i), 0, nil) {
+				return none, false
 			}
 		case as.repeated:
 			rows := sv.Field(i)
-			maphash.WriteComparable(&h, rows.Len())
+			h.num(uint64(rows.Len()))
 			for j := range rows.Len() {
 				for k := range rows.Index(j).NumField() {
-					if k != as.slot && !hashValue(&h, rows.Index(j).Field(k), 0, nil) {
-						return 0, false
+					if k != as.slot && !hashValue(h, rows.Index(j).Field(k), 0, nil) {
+						return none, false
 					}
 				}
 			}
 		}
 	}
 	for _, a := range comp.extra {
-		h.WriteString(a.name)
-		h.WriteByte(0)
-		if !hashValue(&h, reflect.ValueOf(a.value), 0, nil) {
-			return 0, false
+		h.text(a.name)
+		h.tag(0)
+		if !hashValue(h, reflect.ValueOf(a.value), 0, nil) {
+			return none, false
 		}
 	}
 	plain := dot
 	if sc, ok := dot.(slotScope); ok {
 		plain = sc.dot
-		if !hashValue(&h, reflect.ValueOf(sc.vars), 0, nil) {
-			return 0, false
+		if !hashValue(h, reflect.ValueOf(sc.vars), 0, nil) {
+			return none, false
 		}
 	}
 	for _, e := range slots {
-		reads, ok := s.slotReads[e.tmpl]
-		if !ok {
-			return 0, false
-		}
-		h.WriteString(e.tmpl)
-		if !hashValue(&h, reflect.ValueOf(e.vars), 0, nil) {
-			return 0, false
-		}
-		for _, r := range reads {
-			base := root
-			switch r.base {
-			case '.':
-				base = plain
-			case 'v':
-				base = lvArg(root)
-			}
-			v, ok := follow(reflect.ValueOf(base), r.path)
-			if !ok || !hashValue(&h, v, 0, nil) {
-				return 0, false
-			}
+		if !hashValue(h, reflect.ValueOf(e.vars), 0, nil) || !s.slotHash(h, f, e, root, plain) {
+			return none, false
 		}
 	}
-	return h.Sum64(), true
+	return h.key(), true
+}
+
+// slotHash writes what a Slot[T]'s content reads of its caller, whose
+// frame is f: its $ is root and its dot is dot.
+func (s *templateSet) slotHash(h *digest, f *frame, e slotEntry, root, dot any) bool {
+	reads, ok := s.slotReads[e.tmpl]
+	if !ok {
+		return false
+	}
+	h.text(e.tmpl)
+	h.tag(0)
+	for _, r := range reads {
+		base := root
+		switch r.base {
+		case '.':
+			base = dot
+		case 'v':
+			base = lvArg(root)
+		}
+		if len(r.path) > 0 {
+			if _, waits := f.slots[r.path[0]]; waits && (r.base == '$' || r.base == '.' && f.owns(base)) {
+				return false // a slot of the caller's own, not drawn yet
+			}
+		}
+		v, ok := follow(reflect.ValueOf(base), r.path)
+		if !ok || !hashValue(h, v, 0, nil) {
+			return false
+		}
+	}
+	return true
 }

@@ -212,7 +212,7 @@ func (s *templateSet) setArgSlot(sv reflect.Value, as *argSlot, e slotEntry, r *
 		}
 		dot = sc
 	}
-	fn := func(v any) (template.HTML, error) {
+	plain := func(v any) (string, error) {
 		r.dots = append(r.dots, dot)
 		r.slotArgs = append(r.slotArgs, v)
 		r.slotLive = append(r.slotLive, live)
@@ -220,6 +220,22 @@ func (s *templateSet) setArgSlot(sv reflect.Value, as *argSlot, e slotEntry, r *
 		r.dots = r.dots[:len(r.dots)-1]
 		r.slotArgs = r.slotArgs[:len(r.slotArgs)-1]
 		r.slotLive = r.slotLive[:len(r.slotLive)-1]
+		return html, err
+	}
+	var key reuseKey
+	known, ok := false, false
+	fn := func(v any) (template.HTML, error) {
+		if _, told := s.slotReads[e.tmpl]; told && s.reuses(r, e.tmpl) {
+			if !known {
+				key, ok = s.slotKey(r, e, root, dot, live)
+				known = true
+			}
+			if k, hashed := key.with(v); ok && hashed {
+				html, _, err := s.reusing(r, root, k, e.tmpl, true, func() (string, error) { return plain(v) })
+				return template.HTML(html), err
+			}
+		}
+		html, err := plain(v)
 		return template.HTML(html), err
 	}
 	f := sv.Field(as.index)

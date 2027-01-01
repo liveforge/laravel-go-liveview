@@ -3,7 +3,6 @@ package live
 import (
 	"context"
 	"fmt"
-	"hash/maphash"
 	"html/template"
 	"reflect"
 	"strings"
@@ -29,6 +28,7 @@ type renderPass struct {
 	around   string           // the live component whose slots are being drawn
 	occ      map[occKey]int   // per instance and tracked part, how often it ran
 	log      *drawLog         // the calls of the Pure component being drawn
+	unmarked int              // inside drawings that are used elsewhere: their parts aren't marked
 	ctxFns   template.FuncMap // Config.ContextFuncs for ctx, made on first use
 	ahead    *Session         // an early drawing for this session's browser, with s nil: see ahead.go
 }
@@ -68,7 +68,9 @@ type frame struct {
 	// hash is holdHash's, when hashed.
 	hash   uint64
 	hashed bool
-	pure   bool // hash is pureHash's
+	pure   bool // what it draws from is known: drawn is pureHash's
+	drawn  reuseKey
+	caller any // the page or component whose template its slots are
 	// from is the ref a form's props come from, in an early drawing, and
 	// skip leaves its place empty.
 	from string
@@ -288,8 +290,16 @@ func (s *templateSet) funcs() template.FuncMap {
 			if f.r.log = nil; f.pure {
 				f.r.log = &drawLog{}
 			}
-			html, err := draw(s.t, "x-"+tag+":live", root)
-			log := f.r.log
+			body := func() (string, error) { return draw(s.t, "x-"+tag+":live", root) }
+			var html string
+			var log *drawLog
+			name := "<" + s.comps[tag].typ.Name() + ">"
+			if load := root.(componentHolder).liveComponent().load; f.pure && load.record == 0 && load.changes == 0 && !load.on && s.reuses(f.r, name) {
+				html, log, err = s.reusing(f.r, f.caller, f.drawn.in(f.cid), name, false, body)
+			} else {
+				html, err = body()
+				log = f.r.log
+			}
 			if f.r.log = around; around != nil {
 				around.bad = true // another one inside it
 			}
@@ -298,7 +308,7 @@ func (s *templateSet) funcs() template.FuncMap {
 			}
 			if f.pure && f.r.s != nil {
 				f.r.s.comps[f.path].log = log
-				if sum, ok := log.sum(f.hash); ok {
+				if sum, ok := log.sum(f.drawn); ok {
 					f.r.s.sh.pending[f.cid] = sum
 				}
 			}
@@ -659,10 +669,11 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			old, kept := sh.held[cid]
 			fr.held = fr.hashed && !mounted && r.s.track && sh.trees[cid] != nil && kept && old == fr.hash
 		} else if s.holdPure[tag] {
-			if fr.hash, fr.pure = s.pureHash(ct, sv, comp, slots, root, dot); fr.pure {
+			fr.caller = root
+			if fr.drawn, fr.pure = s.pureHash(ct, sv, comp, slots, root, dot); fr.pure {
 				sh := r.s.sh
 				if old, kept := sh.held[cid]; kept && !mounted && r.s.track && sh.trees[cid] != nil {
-					now, ok := s.again(entry.log, root, fr.hash)
+					now, ok := s.remake(entry.log, root).sum(fr.drawn)
 					fr.held = ok && old == now
 					if fr.held {
 						sh.pending[cid] = now
@@ -678,19 +689,19 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 // holdHash hashes what a held component's render reads of it: fields,
 // and the attributes it was passed. ok is false when they can't be hashed.
 func holdHash(sv reflect.Value, comp *Component, fields [][]int) (uint64, bool) {
-	var h maphash.Hash
-	h.SetSeed(seed)
-	hashValue(&h, reflect.ValueOf(comp.load.changes), 0, nil)
+	h := newDigest()
+	defer h.free()
+	hashValue(h, reflect.ValueOf(comp.load.changes), 0, nil)
 	for _, ix := range fields {
 		f, err := sv.FieldByIndexErr(ix)
-		if err != nil || !hashValue(&h, f, 0, nil) {
+		if err != nil || !hashValue(h, f, 0, nil) {
 			return 0, false
 		}
 	}
 	for _, a := range comp.extra {
-		h.WriteString(a.name)
-		h.WriteByte(0)
-		if !hashValue(&h, reflect.ValueOf(a.value), 0, nil) {
+		h.text(a.name)
+		h.tag(0)
+		if !hashValue(h, reflect.ValueOf(a.value), 0, nil) {
 			return 0, false
 		}
 	}

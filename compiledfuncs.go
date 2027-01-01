@@ -52,6 +52,7 @@ func (c *compiling) escaper(id *parse.IdentifierNode, node parse.Node, args []ar
 		if !piped {
 			final = args[0].as(x, dot, anyType)
 		}
+		x.says(final)
 		var b bytes.Buffer
 		err := t.Execute(&b, escaped{anyOf(final)})
 		return x.result(reflect.ValueOf(b.String()), errors.Unwrap(err), node, id.Ident)
@@ -160,6 +161,9 @@ func (c *compiling) builtin(id *parse.IdentifierNode, node parse.Node, nodes []p
 			x.args[at+n-1] = final
 		}
 		in := x.args[at : at+n : at+n]
+		if name == "call" {
+			x.unsettled()
+		}
 		v, err := safely(func() (reflect.Value, error) { return fn(in) })
 		x.drop(in)
 		return x.result(v, err, node, name)

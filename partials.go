@@ -103,6 +103,9 @@ func (s *templateSet) renderBlock(root any, args []any) (template.HTML, error) {
 	if s.needs[name] {
 		data = lvPartial(root, data)
 	}
+	if f, err := frameOf(root); err == nil && f.r.log != nil {
+		f.r.log.impure = true // what it draws isn't followed
+	}
 	html, err := draw(s.t, name, data)
 	return template.HTML(html), err
 }

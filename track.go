@@ -1,9 +1,7 @@
 package live
 
 import (
-	"encoding/binary"
 	"fmt"
-	"hash/maphash"
 	"html/template"
 	"math"
 	"reflect"
@@ -46,7 +44,8 @@ type read struct {
 
 type partInfo struct {
 	reads  []read
-	parent int // for an item: its range's part; -1 for a block
+	reuse  bool // an item that draws components: see reuse.go
+	parent int  // for an item: its range's part; -1 for a block
 }
 
 var htmlType = reflect.TypeFor[template.HTML]()
@@ -495,12 +494,21 @@ func (tr tracker) trackItems(r *parse.RangeNode, parent int) {
 		tr.track(r.ElseList)
 		return
 	}
-	id := addPart(partInfo{reads: rd.reads, parent: parent}, body)
+	id := addPart(partInfo{reads: rd.reads, parent: parent, reuse: drawsComponent(body)}, body)
 	nodes := []parse.Node{l.Nodes[0]}
 	nodes = append(nodes, wrapper(id, rd.vars, append([]parse.Node(nil), body...))...)
 	nodes = append(nodes, l.Nodes[len(l.Nodes)-1])
 	l.Nodes = nodes
 	tr.track(r.ElseList)
+}
+
+// drawsComponent reports whether nodes call a component.
+func drawsComponent(nodes []parse.Node) bool {
+	found := false
+	for _, n := range nodes {
+		walk(n, true, func(n parse.Node, _ bool) { found = found || isIdent(n, "xnew") })
+	}
+	return found
 }
 
 // lvSkip is a part's check: a keep marker when the browser holds the part
@@ -511,26 +519,32 @@ func lvSkip(root any, id int, dot any, vars ...any) lvMark {
 	if err != nil || f.r.s == nil {
 		return noMark
 	}
-	p := part(id)
-	var h maphash.Hash
-	h.SetSeed(seed)
-	var b [8]byte
-	binary.LittleEndian.PutUint64(b[:], uint64(id))
-	h.Write(b[:])
+	m, _, _ := checkPart(f, root, id, dot, false, vars)
+	return m
+}
+
+// checkPart is lvSkip for the template of f, whose $ is root; with key, it
+// is also what finds the part among those drawn before, if ok.
+func checkPart(f *frame, root any, id int, dot any, key bool, vars []any) (m lvMark, k reuseKey, ok bool) {
 	r := f.r
+	if r.unmarked > 0 {
+		return noMark, k, false
+	}
+	p := part(id)
+	h := newDigest()
+	defer h.free()
+	h.num(uint64(id))
 	if r.occ == nil {
 		r.occ = map[occKey]int{}
 	}
-	key := occKey{f.cid, id}
-	occ := r.occ[key]
+	at := occKey{f.cid, id}
+	occ := r.occ[at]
 	if p.parent >= 0 {
 		occ = r.occ[occKey{f.cid, p.parent}] // the range this item is in
 	} else {
 		occ++
-		r.occ[key] = occ
+		r.occ[at] = occ
 	}
-	binary.LittleEndian.PutUint64(b[:], uint64(occ))
-	h.Write(b[:])
 	value := func(rd read) (reflect.Value, bool) {
 		if len(f.slots) > 0 && len(rd.path) > 0 && (rd.base == '$' || rd.base == '.' && f.owns(dot)) {
 			if _, lazy := f.slots[rd.path[0]]; lazy {
@@ -554,32 +568,41 @@ func lvSkip(root any, id int, dot any, vars ...any) lvMark {
 	for i := 0; i < len(p.reads); i++ {
 		v, ok := value(p.reads[i])
 		if !ok {
-			return noMark
+			return noMark, k, false
 		}
 		if p.reads[i].eq {
 			other, ok := value(p.reads[i+1])
 			if !ok {
-				return noMark
+				return noMark, k, false
 			}
 			if same, ok := equal(v, other); ok {
 				i++
 				if same {
-					h.WriteByte(3)
+					h.tag(3)
 				} else {
-					h.WriteByte(4)
+					h.tag(4)
 				}
 				continue
 			}
 		}
-		if !hashValue(&h, v, 0, nil) {
-			return noMark
+		if !hashValue(h, v, 0, nil) {
+			return noMark, k, false
 		}
 	}
+	if key {
+		n := len(h.b)
+		h.text(f.cid)
+		h.tag(0)
+		h.bool(len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1]) // what liveScope says
+		k, ok = h.key(), true
+		h.b = h.b[:n]
+	}
+	h.num(uint64(occ))
 	sum := h.Sum64()
 	if sum == 0 {
 		sum = 1 // 0 means "no hash"
 	}
-	m := make([]byte, 19)
+	m = make(lvMark, 19)
 	m[0], m[1], m[18] = 0, 'h', 0
 	const digits = "0123456789abcdef"
 	for i := 0; i < 16; i++ {
@@ -591,9 +614,9 @@ func lvSkip(root any, id int, dot any, vars ...any) lvMark {
 	}
 	if r.s.track && r.s.sh.deps[inst][sum] {
 		m[1] = 's'
-		return lvMark(m[:0])
+		return m[:0], k, ok
 	}
-	return lvMark(m)
+	return m, k, ok
 }
 
 type occKey struct {
@@ -654,25 +677,21 @@ func fieldIndex(t reflect.Type, name string) []int {
 
 // hashValue writes v, followed deeply, into h; false for what can't be
 // hashed (a func or a channel) or nests too deep.
-func hashValue(h *maphash.Hash, v reflect.Value, depth int, seen map[uintptr]bool) bool {
+func hashValue(h *digest, v reflect.Value, depth int, seen map[uintptr]bool) bool {
 	if depth > 32 {
 		return false
 	}
-	var b [8]byte
-	u64 := func(x uint64) {
-		binary.LittleEndian.PutUint64(b[:], x)
-		h.Write(b[:])
-	}
+	u64 := h.num
 	if !v.IsValid() {
-		h.WriteByte(0)
+		h.tag(0)
 		return true
 	}
 	switch v.Kind() {
 	case reflect.Bool:
 		if v.Bool() {
-			h.WriteByte(1)
+			h.tag(1)
 		} else {
-			h.WriteByte(2)
+			h.tag(2)
 		}
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		u64(uint64(v.Int()))
@@ -693,15 +712,16 @@ func hashValue(h *maphash.Hash, v reflect.Value, depth int, seen map[uintptr]boo
 			str = strings.ReplaceAll(str, mKeep, mDep)
 		}
 		u64(uint64(len(str)))
-		h.WriteString(str)
+		h.text(str)
 	case reflect.Slice, reflect.Array:
 		if v.Kind() == reflect.Slice && v.IsNil() {
-			h.WriteByte(0)
+			h.tag(0)
 			return true
 		}
+		h.tag(1)
 		u64(uint64(v.Len()))
 		if v.Type().Elem().Kind() == reflect.Uint8 && v.Kind() == reflect.Slice {
-			h.Write(v.Bytes())
+			h.bytes(v.Bytes())
 			return true
 		}
 		for i := 0; i < v.Len(); i++ {
@@ -711,22 +731,27 @@ func hashValue(h *maphash.Hash, v reflect.Value, depth int, seen map[uintptr]boo
 		}
 	case reflect.Map:
 		if v.IsNil() {
-			h.WriteByte(0)
+			h.tag(0)
 			return true
 		}
+		h.tag(1)
 		u64(uint64(v.Len()))
 		// Entries in any order: sum their own hashes.
-		var sum uint64
+		var sum reuseKey
+		e := newDigest()
+		defer e.free()
 		it := v.MapRange()
 		for it.Next() {
-			var e maphash.Hash
-			e.SetSeed(seed)
-			if !hashValue(&e, it.Key(), depth+1, seen) || !hashValue(&e, it.Value(), depth+1, seen) {
+			e.b = e.b[:0]
+			if !hashValue(e, it.Key(), depth+1, seen) || !hashValue(e, it.Value(), depth+1, seen) {
 				return false
 			}
-			sum += e.Sum64()
+			k := e.key()
+			sum[0] += k[0]
+			sum[1] += k[1]
 		}
-		u64(sum)
+		u64(sum[0])
+		u64(sum[1])
 	case reflect.Struct:
 		// A time by what it says, not its zone's whole history.
 		if v.Type() == timeType {
@@ -747,7 +772,7 @@ func hashValue(h *maphash.Hash, v reflect.Value, depth int, seen map[uintptr]boo
 		}
 	case reflect.Pointer:
 		if v.IsNil() {
-			h.WriteByte(0)
+			h.tag(0)
 			return true
 		}
 		if seen == nil {
@@ -760,14 +785,15 @@ func hashValue(h *maphash.Hash, v reflect.Value, depth int, seen map[uintptr]boo
 		}
 		seen[p] = true
 		defer delete(seen, p)
-		h.WriteByte(3)
+		h.tag(3)
 		return hashValue(h, v.Elem(), depth+1, seen)
 	case reflect.Interface:
 		if v.IsNil() {
-			h.WriteByte(0)
+			h.tag(0)
 			return true
 		}
-		h.WriteString(v.Elem().Type().String())
+		h.tag(1)
+		u64(uint64(reflect.ValueOf(v.Elem().Type()).Pointer())) // types of two packages may share a name
 		return hashValue(h, v.Elem(), depth+1, seen)
 	default: // func, chan, unsafe pointer
 		return v.IsNil()
