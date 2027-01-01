@@ -79,6 +79,7 @@ import PureWrap from "./components/pure_wrap"</script>
 <PureTable :rows="Rows"><slot:column label="a" v-slot="{ row }"><b>{{ Tone(row.State) }}</b><i :if="row.ID == Sel">picked</i><u :if="big">big</u><s :if='may("x")' @click="Pick(row.ID)">may</s></slot:column></PureTable>
 <PureWrap :rows="Rows" :level="Level" />`
 	e, err := New(Config{
+		DrawingMemory: -1, // each cell drawn is counted
 		ContextFuncs: func(context.Context) template.FuncMap {
 			return template.FuncMap{"may": func(string) bool { return pureMay }}
 		},

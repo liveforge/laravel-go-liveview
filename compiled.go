@@ -33,6 +33,7 @@ type compiledSet struct {
 	funcs   map[string]reflect.Value
 	mu      sync.Mutex
 	progs   map[string]*program
+	of      *templateSet
 }
 
 // program is one template, compiled when it is first run.
@@ -53,6 +54,7 @@ type run struct {
 	w     *bytes.Buffer
 	prog  *program
 	at    parse.Node // for errors
+	data  any        // what it was run with
 	vars  []reflect.Value
 	base  int             // where the template's own variables start
 	args  []reflect.Value // of the calls being made
@@ -93,6 +95,7 @@ func (cs *compiledSet) program(name string) *program {
 func (cs *compiledSet) execute(w io.Writer, name string, data any) (err error) {
 	p := cs.program(name)
 	if p == nil || !p.ready() {
+		(&run{data: data}).unsettled() // what it calls isn't seen
 		return cs.interpret(w, name, data)
 	}
 	buf, direct := w.(*bytes.Buffer)
@@ -105,7 +108,7 @@ func (cs *compiledSet) execute(w io.Writer, name string, data any) (err error) {
 		}()
 	}
 	x := runs.Get().(*run)
-	x.w = buf
+	x.w, x.data = buf, data
 	defer func() {
 		clear(x.vars[:cap(x.vars)])
 		clear(x.args[:cap(x.args)])
@@ -287,6 +290,7 @@ func (c *compiling) template(n *parse.TemplateNode) step {
 		if with.IsValid() {
 			data = with.Interface()
 		}
+		x.unsettled()
 		if err := c.set.interpret(x.w, n.Name, data); err != nil {
 			var exec texttemplate.ExecError
 			if errors.As(err, &exec) {
@@ -306,6 +310,9 @@ func (c *compiling) within(fn func()) {
 }
 
 func (c *compiling) branch(n parse.Node, pipe *parse.PipeNode, list, elseList *parse.ListNode, with bool) step {
+	if s := c.item(pipe, list, elseList); s != nil {
+		return s
+	}
 	var cond value
 	var then, other step
 	c.within(func() {
@@ -494,6 +501,7 @@ func (x *run) print(n parse.Node, v reflect.Value) {
 	if writePlain(x.w, v) {
 		return
 	}
+	x.says(v)
 	p, ok := printable(v)
 	if !ok {
 		x.fail("can't print %s of type %s", n, v.Type())
@@ -668,6 +676,7 @@ type place struct {
 	addr   bool // the value could be addressed, which finds more methods
 	index  int  // of the field, or
 	method int  // of the method, when it is one; else -1
+	moody  bool // the method may say something else each time
 	sig    *signature
 }
 
@@ -682,6 +691,9 @@ func (f *field) read(x *run, dot, of, final reflect.Value) reflect.Value {
 		}
 		if p.addr {
 			v = v.Addr()
+		}
+		if p.moody {
+			x.unsettled()
 		}
 		if f.name == "LiveAttrs" {
 			// Each component's root calls this one.
@@ -706,8 +718,12 @@ func (f *field) read(x *run, dot, of, final reflect.Value) reflect.Value {
 	}
 	if m, ok := ptr.Type().MethodByName(f.name); ok {
 		sig := signatureOf(ptr.Method(m.Index).Type())
+		moody := !settled(ptr.Type(), f.name)
+		if moody {
+			x.unsettled()
+		}
 		if !isNil {
-			f.seen.Store(&place{typ: v.Type(), addr: v.CanAddr(), method: m.Index, sig: sig})
+			f.seen.Store(&place{typ: v.Type(), addr: v.CanAddr(), method: m.Index, moody: moody, sig: sig})
 		}
 		return x.invoke(dot, ptr.Method(m.Index), sig, f.node, f.name, f.args, f.piped, final)
 	}

@@ -243,23 +243,23 @@ func draw(t *template.Template, name string, data any) (string, error) {
 
 // stripMarkers is a render's plain HTML.
 func stripMarkers(s string) string {
-	if !strings.Contains(s, "\x00") {
+	k := strings.IndexByte(s, 0)
+	if k < 0 {
 		return s
 	}
 	var b strings.Builder
 	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] != 0 || i+1 >= len(s) {
-			b.WriteByte(s[i])
-			continue
-		}
-		i++
-		if s[i] == 'c' || s[i] == 'h' || s[i] == 's' || s[i] == 't' {
-			if k := strings.IndexByte(s[i+1:], 0); k >= 0 {
-				i += k + 1
+	for ; k >= 0 && k+1 < len(s); k = strings.IndexByte(s, 0) {
+		b.WriteString(s[:k])
+		c := s[k+1]
+		s = s[k+2:]
+		if c == 'c' || c == 'h' || c == 's' || c == 't' {
+			if end := strings.IndexByte(s, 0); end >= 0 {
+				s = s[end+1:]
 			}
 		}
 	}
+	b.WriteString(s)
 	return b.String()
 }
 

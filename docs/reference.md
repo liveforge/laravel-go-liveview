@@ -2336,6 +2336,7 @@ Other editors can run `live lsp` as an HTML language server.
 | `Prefix` | `/_live` | where `Runtime()` is mounted |
 | `SessionTTL` | 1 minute | how long a session waits for its browser to join, or to rejoin |
 | `MaxSessions` | 10000 | sessions a process holds, pending or joined; negative for no cap. When full, the oldest pages no browser has reached yet (and expired ones) are dropped; if none can be, a new page answers 503 with `Retry-After`, logged once |
+| `DrawingMemory` | 32 MiB | bytes of markup kept to use again, for all visitors together (see Performance); negative keeps none |
 | `EventRate`, `EventBurst` | 20 a second, bursts of 60 | messages a session's browser may send (events, patches); a negative `EventRate` turns it off. One over the limit doesn't run: it fails with "Too many events." (status 429, through `ErrorText`). A browser that keeps on is disconnected: its websocket closes (policy violation), an HTTP POST answers 429 and the browser retries with backoff. A presign counts too |
 | `MaxMessage` | 1 MiB | the largest message the browser may send over the websocket or an HTTP POST: a larger websocket message closes it, a larger POST answers 400. Uploads have their field's `max` instead |
 | `ErrorText` | `PublicError` text, else a generic message | the text a visitor sees for a failed event; any other failure is logged with `slog` (the app's log, the terminal with `LOG_CHANNEL=stderr`), with a panic's stack under `Dev`. A value the browser sent that doesn't fit its field shows plainly (`live: Count: must be a number`); under `Dev`, with the JSON decoder's text |
@@ -3287,6 +3288,24 @@ These are measured on a 1,000-row table where one cell changes.
   `html/template` does. What it writes, and its errors, are the same.
   Nothing has to be built or generated. `LIVE_COMPILE=0` has
   `html/template` draw everything, to compare.
+- **Drawn once for everyone.** What a table's cells, a `live.Pure`
+  component or a list item with components in it drew is kept, and used
+  for the next visitor when everything it was drawn from is the same. A
+  page of 50 rows with the `ui` kit takes 0.4 ms the third time instead of
+  2.4 ms. What differs between visitors makes a drawing of its own: the
+  page's fields and methods, and context functions such as `can`, are read
+  again each time. So nobody sees a button meant for someone else.
+  - A cell that calls a method of your own types, such as
+    `{{ row.Age }}`, is drawn each time, as the method may read the clock.
+    Embed `live.Pure` in the row's type when its methods read its fields
+    alone. Named strings (`type Status string`) and the standard library's
+    types need nothing.
+  - So is one that gives a whole row to a method or to `can`:
+    `Label(row.Status)` is used again, `Label(row)` isn't.
+  - All visitors share one store of `Config.DrawingMemory` bytes. What no
+    one asked for in ten minutes goes.
+  - Tests, and runs with `LIVE_VERIFY=1`, draw each such part again and
+    fail when it differs.
 - **Keys.** Give list items an `id` (or `key`) on their first element. A
   reordered list then moves its items instead of sending them again.
 - **Memory.** The server keeps no rendered HTML. What the browser holds is

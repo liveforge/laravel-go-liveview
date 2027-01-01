@@ -109,6 +109,12 @@ type Config struct {
 	// reached yet go first; when none can, a new page answers 503.
 	MaxSessions int
 
+	// DrawingMemory is how many bytes of markup the server keeps to use
+	// again: a table's rows drawn for one visitor are there for the next,
+	// when everything they were drawn from is the same. 32 MiB when zero;
+	// nothing is kept when negative.
+	DrawingMemory int
+
 	// EventRate is how many messages a second a session's browser may
 	// send (events, patches), with bursts of EventBurst; 20 and 60 when
 	// zero, no limit when EventRate is negative. A message over it fails
@@ -391,7 +397,8 @@ func Errorf(format string, a ...any) error { return &PublicError{Msg: fmt.Sprint
 
 // Engine renders live pages and runs their sessions.
 type Engine struct {
-	cfg Config
+	cfg   Config
+	reuse *reuse // drawings used again; nil when off
 
 	mu         sync.RWMutex
 	tmpl       *template.Template
@@ -482,7 +489,7 @@ func New(cfg Config) (*Engine, error) {
 	if cfg.Bus != nil {
 		setBus(cfg.Bus)
 	}
-	e := &Engine{cfg: cfg, colocated: appColocated(colocatedPackages()), formKey: formKeyOf(cfg)}
+	e := &Engine{cfg: cfg, reuse: newReuse(cfg.DrawingMemory), colocated: appColocated(colocatedPackages()), formKey: formKeyOf(cfg)}
 	// The registered types' names, which the first parse takes in: a page
 	// among them doesn't make it parse again (addDeferred, addStates).
 	comps := registered()
@@ -1217,6 +1224,7 @@ func Proto(page any) func() any {
 func (e *Engine) sweep() {
 	for range time.Tick(e.cfg.SessionTTL) {
 		now := time.Now()
+		e.reuse.sweep(now.Add(-reuseIdle))
 		e.pending.Range(func(k, v any) bool {
 			if p := v.(*pendingSession); now.After(p.expires) && e.pending.CompareAndDelete(k, v) {
 				e.release(p.s)

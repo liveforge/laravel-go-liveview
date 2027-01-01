@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"text/template/parse"
 
 	"github.com/liveforge/laravel-go-liveview/internal/tmplcheck"
@@ -55,7 +56,14 @@ type templateSet struct {
 	// needs are the templates that find the render through $.
 	needs     map[string]bool
 	ownRender bool // render is live's, not the app's
+	// id tells these templates from those of another engine, or of the
+	// files before they changed; spoiled are the parts that turned out to
+	// draw something else each time (reuse.go).
+	id      string
+	spoiled sync.Map
 }
+
+var setCount atomic.Int64
 
 // componentFile is what the compiler knows of a component's template.
 type componentFile struct {
@@ -86,7 +94,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	// page (Engine.Page) reports it.
 	broken := map[string]error{}
 	comps := registered()
-	set := &templateSet{comps: comps, ctxFuncs: fo.context}
+	set := &templateSet{id: fmt.Sprintf("%d\x00", setCount.Add(1)), comps: comps, ctxFuncs: fo.context}
 	t, called := template.New(""), map[string]reflect.Value{}
 	give := func(all ...template.FuncMap) {
 		for _, fns := range all {
@@ -735,6 +743,9 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		*fo.untracked = cx.report
 	}
 	set.t = t
+	if known, ok := dispatched.Load(t); ok {
+		known.(*compiledSet).of = set
+	}
 	return t, handlers, scripts, broken, nil
 }
 
