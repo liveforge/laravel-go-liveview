@@ -1149,6 +1149,9 @@ func (t *Table) CellOf(row Order, i int) Cell { return Cell{Row: row, Index: i} 
 - A repeated slot is named for its field in the singular (`Cols` is
   `<slot:col>`); the row's other fields take the tag's attributes
   (`label`, `:wide="Wide"`).
+- Embed `live.Pure` in a component with such slots when its methods read
+  only its fields and arguments. It isn't drawn again then for a click
+  elsewhere on the page (see [Performance](#making-a-page-fast)).
 - A lone `Slot[T]` field is a slot of its own name, written once.
   `Given` reports whether the caller wrote it.
 - `v-slot` goes on a `<slot:…>` tag. Children and other `live.Node`
@@ -3269,13 +3272,62 @@ commands above. It is written once and is yours to change.
 
 ## Performance
 
-These are measured on a 1,000-row table where one cell changes.
+Nothing here needs setting up. One line in your own table component, a
+few `id`s and small habits in the templates get the most out of it.
+
+One cell of a 1,000-row table changes:
 
 | | |
 |---|---|
 | Bytes sent | about 70 |
-| Server time per event | 1.7 ms |
+| Server time per event | 0.9 ms |
 | Memory per open tab | about 190 KB, of which 44 KB is the rows' own data |
+
+A page with the `ui` kit's `DataTable`, 50 rows:
+
+| | |
+|---|---|
+| First page, new rows | 2.4 ms |
+| First page, rows drawn before for anyone | 0.4 ms |
+| A click elsewhere on the page | 0.07 ms on the server, about 1 ms in the browser |
+
+They were measured on an Apple M1 Pro.
+
+### Making a page fast
+
+- **Give rows an `id`** (or a `key`) on their first element. A reordered
+  list then moves its items, and the browser changes one row alone.
+- **Embed `live.Pure` in your own table component**, when its methods read
+  only its fields and arguments. The `ui` kit's `DataTable` has it.
+
+  ```go
+  type DataTable struct {
+  	live.LiveComponent
+  	live.Pure
+  	Rows    any
+  	Columns []Column
+  }
+  ```
+
+  A click elsewhere on the page then leaves the table alone, and its rows
+  are drawn once for all visitors. If its template calls a method of
+  another type, such as `{{ column.Classes }}`, embed it in that type too.
+- **Embed it in a row's type** whose methods the cells call
+  (`{{ row.FullName }}`), and in the small components they draw, when those
+  read only their fields.
+- **Leave it out where a method reads something else**: the clock, a
+  package variable, the database. `Expired()`, which compares with
+  `time.Now()`, is one. It would keep its old answer. Tests fail when a
+  page shows one whose answer changed.
+- **Give functions values, not rows**: `{{ Label(row.Status) }}` is used
+  again for other visitors, `{{ Label(row) }}` is drawn for each.
+- **Use a [`ref`](#page-scripts)** for what needs no server:
+  opening a dialog, switching a tab. It changes at once.
+
+`Engine.Untracked()` says what can't be skipped, and why; with
+`Config.ReportUntracked` it is logged as the app starts.
+
+### How it works
 
 - **Patches.** Templates render to trees. The static markup is sent once
   per connection, then only the values that changed. Loops send keep,
@@ -3288,28 +3340,6 @@ These are measured on a 1,000-row table where one cell changes.
   `html/template` does. What it writes, and its errors, are the same.
   Nothing has to be built or generated. `LIVE_COMPILE=0` has
   `html/template` draw everything, to compare.
-- **Drawn once for everyone.** What a table's cells, a `live.Pure`
-  component or a list item with components in it drew is kept, and used
-  for the next visitor when everything it was drawn from is the same. A
-  page of 50 rows with the `ui` kit takes 0.4 ms the third time instead of
-  2.4 ms. What differs between visitors makes a drawing of its own: the
-  page's fields and methods, and context functions such as `can`, are read
-  again each time. So nobody sees a button meant for someone else.
-  - A cell that calls a method of your own types, such as
-    `{{ row.Age }}`, is drawn each time, as the method may read the clock.
-    Embed `live.Pure` in the row's type when its methods read its fields
-    alone. Named strings (`type Status string`) and the standard library's
-    types need nothing.
-  - So is one that gives a whole row to a method or to `can`:
-    `Label(row.Status)` and `Clock(row.StartsAt)` are used again, `Label(row)` isn't.
-  - All visitors share one store of `Config.DrawingMemory` bytes. What no
-    one asked for in ten minutes goes.
-  - Tests, and runs with `LIVE_VERIFY=1`, draw each such part again and
-    fail when it differs.
-- **Keys.** Give list items an `id` (or `key`) on their first element. A
-  reordered list then moves its items instead of sending them again.
-- **Memory.** The server keeps no rendered HTML. What the browser holds is
-  kept as hashes, and the static markup is kept once per process.
 - **Skipped parts.** Each `if`, `with` and `range`, and each item of a
   range, is skipped on an event when the fields it reads haven't changed.
   A part that calls a method, a template or one of your functions (unless
@@ -3329,28 +3359,32 @@ These are measured on a 1,000-row table where one cell changes.
   live component) isn't drawn again while those fields and its
   attributes hold what the browser last got. Its own events still draw
   it as usual.
-- **`live.Pure`.** A component whose methods read only its fields and
-  their arguments can say so by embedding `live.Pure`. It is then held
-  like the ones above, even when its template calls its methods and it
-  takes `live.Slot[T]` columns, as a table does. What the columns read of
-  the page is checked before each draw: its fields, what its methods
-  answer, and context functions such as `can`. One that calls a method of
-  a row's own type has the table drawn each time, as that may read the
-  clock, unless the row's type embeds `live.Pure` too. A click elsewhere on the
-  page then leaves a table of 50 rows alone (0.13 ms instead of 8.5 ms).
-  The `ui` kit's `DataTable` is one.
-
-  ```go
-  type DataTable struct {
-  	live.LiveComponent
-  	live.Pure
-  	Rows any
-  }
-  ```
-
-  A method that reads something else (the clock, a package variable, the
-  database) would keep showing its old answer, so leave `live.Pure` out
-  there. Tests fail when a page has such a method and its answer changes.
+- **`live.Pure` components.** One that embeds `live.Pure` is held like
+  those, also when its template calls its methods and it takes
+  `live.Slot[T]` columns, as a table does. What the columns read of the
+  page is checked before each draw: its fields, what its methods answer,
+  and context functions such as `can`. When a cell calls a method of a
+  type without `live.Pure`, the table is drawn each time, as the method
+  may read the clock.
+- **Drawn once for everyone.** What a table's cells, a `live.Pure`
+  component and a list item with components in it drew is kept the second
+  time it is drawn, and then used for every visitor for whom everything it
+  was drawn from is the same.
+  - What differs between visitors is a drawing of its own. The page's
+    methods and context functions such as `can` are called again for each
+    visitor, so nobody sees a button meant for someone else.
+  - A cell that calls a method of a type without `live.Pure` is drawn each
+    time. Named strings (`type Status string`), and types of the standard
+    library such as `time.Time`, need nothing.
+  - All visitors share one store of `Config.DrawingMemory` bytes, 32 MiB
+    unless you set it; a negative number keeps none. What no one asked
+    for in ten minutes goes.
+  - Tests, and runs with `LIVE_VERIFY=1`, draw each such part again and
+    fail when it differs.
+- **Memory.** For each open tab the server keeps the page's Go values, and
+  hashes of what the browser shows. The page's HTML is kept only until the
+  browser has joined. The static markup, and the drawings used again, are
+  kept once for the process.
 - **What always runs.** `Engine.Untracked()` lists the parts that can't
   be skipped, each as `file:line:col: why`, such as `draws <RowMenu>,
   which has an Init hook` or `calls icon, which isn't pure`, and the live
@@ -3372,8 +3406,9 @@ These are measured on a 1,000-row table where one cell changes.
   the rest alone: a counter above a table of 200 rows takes about 1 ms.
   When a script or the user changed something there since (an attribute, a
   typed value that isn't bound), the component is drawn whole that once,
-  which puts it back to what the server has. What the script of a component changed in its own
-  markup stays when the patch is elsewhere.
+  which puts it back to what the server has. What a component's own script
+  changed in its markup stays when the patch is elsewhere: an open menu
+  stays open.
 - When a patch changes only some items of a loop (up to 250), and each
   item is one element with an `id`, the browser morphs those elements
   alone. Give long tables' rows an `id`. Don't change the DOM inside a
@@ -3383,8 +3418,8 @@ These are measured on a 1,000-row table where one cell changes.
   carrying the page meanwhile (see [Transports](#transports)). The server
   keeps the session for `Config.SessionTTL` and sends every tree as it now
   is. The first join takes the page's first render when nothing changed
-  since, and leaves the page as it is. Events made while offline are sent after the client rejoins. If the
-  session is gone, after a deploy or a long sleep for example, the page
+  since, and leaves the page as it is. Events made while offline are sent
+  after the client rejoins. If the session is gone, after a deploy or a long sleep for example, the page
   mounts again in place: it is fetched and its root swapped, without a
   reload, so the scroll position and `live:"url"` fields stay. When the
   page's owner changed, or its scripts and styles did, it reloads.
