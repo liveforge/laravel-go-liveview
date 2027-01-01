@@ -1,7 +1,6 @@
 package live
 
 import (
-	"bytes"
 	"fmt"
 	"html/template"
 	"strconv"
@@ -104,9 +103,8 @@ func (s *templateSet) renderBlock(root any, args []any) (template.HTML, error) {
 	if s.needs[name] {
 		data = lvPartial(root, data)
 	}
-	var b bytes.Buffer
-	err := executeTo(s.t, &b, name, data)
-	return template.HTML(b.String()), err
+	html, err := draw(s.t, name, data)
+	return template.HTML(html), err
 }
 
 // viewFunc is the context function that renders one of the app's other

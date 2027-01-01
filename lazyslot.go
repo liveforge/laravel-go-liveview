@@ -1,7 +1,6 @@
 package live
 
 import (
-	"bytes"
 	"fmt"
 	"html/template"
 	"reflect"
@@ -99,11 +98,10 @@ func (s *templateSet) lvSlot(root, dot any, name string) (any, error) {
 
 // drawSlot draws a slot's contents, with its caller's $ and dot.
 func (s *templateSet) drawSlot(r *renderPass, p pendingSlot) (string, error) {
-	var buf bytes.Buffer
 	r.dots = append(r.dots, p.dot)
 	r.slotLive = append(r.slotLive, p.inLive)
-	err := executeTo(s.t, &buf, p.name, p.root)
+	html, err := draw(s.t, p.name, p.root)
 	r.dots = r.dots[:len(r.dots)-1]
 	r.slotLive = r.slotLive[:len(r.slotLive)-1]
-	return buf.String(), err
+	return html, err
 }

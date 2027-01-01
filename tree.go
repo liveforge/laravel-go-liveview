@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io"
 	"math/bits"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,8 +47,8 @@ type lvCall struct {
 // maxDispatch is how many templates lvCall's bits tell apart.
 const maxDispatch = 1 << 16
 
-// dispatched maps a template set to its templates' numbers.
-var dispatched sync.Map // *template.Template -> map[string]int
+// dispatched maps a template set to how its templates run.
+var dispatched sync.Map // *template.Template -> *compiledSet
 
 func callTo(n int, data any) *lvCall {
 	bit := func(i int) bool { return n>>i&1 == 1 }
@@ -76,7 +77,7 @@ func dispatchTree(b *strings.Builder, names []string, bit int) {
 
 // prepare escapes the set through the dispatch template and marks the
 // escaped trees.
-func prepare(t *template.Template, tracking bool, pure map[string]bool, comps map[string]*componentType) (*trackCtx, error) {
+func prepare(t *template.Template, tracking bool, pure map[string]bool, comps map[string]*componentType, funcs map[string]reflect.Value) (*trackCtx, error) {
 	var names []string
 	for _, tt := range t.Templates() {
 		n := tt.Name()
@@ -92,7 +93,8 @@ func prepare(t *template.Template, tracking bool, pure map[string]bool, comps ma
 	for i, n := range names {
 		numbers[n] = i
 	}
-	dispatched.Store(t, numbers)
+	set := &compiledSet{t: t, numbers: numbers, funcs: funcs, progs: map[string]*program{}}
+	dispatched.Store(t, set)
 	var b strings.Builder
 	b.WriteString(`{{define "` + dispatch + `"}}{{if .On}}`)
 	if len(names) > 0 {
@@ -111,6 +113,9 @@ func prepare(t *template.Template, tracking bool, pure map[string]bool, comps ma
 			continue
 		}
 		markList(tt.Tree.Root, "")
+		if _, ok := numbers[tt.Name()]; ok && compileTemplates {
+			set.progs[tt.Name()] = &program{name: tt.Name(), set: set, tree: tt.Tree}
+		}
 	}
 	if !tracking {
 		return nil, nil
@@ -208,15 +213,32 @@ func isMarkerCall(n *parse.ActionNode) bool {
 	return ok && (id.Ident == "lvC" || id.Ident == "lvE" || id.Ident == "lvBody")
 }
 
-// executeTo runs template name through the dispatch template.
+// executeTo runs template name.
 func executeTo(t *template.Template, w io.Writer, name string, data any) error {
-	numbers, _ := dispatched.Load(t)
-	byName, _ := numbers.(map[string]int)
-	n, ok := byName[name]
-	if !ok {
+	known, _ := dispatched.Load(t)
+	set, _ := known.(*compiledSet)
+	if set == nil {
 		return fmt.Errorf("html/template: no such template %q", name)
 	}
-	return explainNil(t.ExecuteTemplate(w, dispatch, callTo(n, data)))
+	if _, ok := set.numbers[name]; !ok {
+		return fmt.Errorf("html/template: no such template %q", name)
+	}
+	return explainNil(set.execute(w, name, data))
+}
+
+var drawings = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
+// draw is what template name draws of data: what it had drawn, when there
+// is an error.
+func draw(t *template.Template, name string, data any) (string, error) {
+	b := drawings.Get().(*bytes.Buffer)
+	b.Reset()
+	err := executeTo(t, b, name, data)
+	out := b.String()
+	if b.Cap() <= 1<<20 { // a huge page's isn't kept
+		drawings.Put(b)
+	}
+	return out, err
 }
 
 // stripMarkers is a render's plain HTML.

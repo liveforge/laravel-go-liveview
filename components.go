@@ -87,8 +87,17 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	broken := map[string]error{}
 	comps := registered()
 	set := &templateSet{comps: comps, ctxFuncs: fo.context}
-	t := template.New("").Funcs(builtinFuncs).Funcs(skipFuncs).Funcs(partialFuncs).Funcs(set.funcs())
-	t = t.Funcs(template.FuncMap{"dump": func(v any) template.HTML {
+	t, called := template.New(""), map[string]reflect.Value{}
+	give := func(all ...template.FuncMap) {
+		for _, fns := range all {
+			t = t.Funcs(fns)
+			for n, fn := range fns {
+				called[n] = reflect.ValueOf(fn)
+			}
+		}
+	}
+	give(builtinFuncs, skipFuncs, partialFuncs, set.funcs())
+	give(template.FuncMap{"dump": func(v any) template.HTML {
 		// A value as Go writes it, in Config.Dev only.
 		if !fo.dev {
 			return ""
@@ -96,18 +105,18 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 		return template.HTML(`<pre class="dump">` + template.HTMLEscapeString(fmt.Sprintf("%#v", v)) + `</pre>`)
 	}})
 	if fo.islandAssets != nil {
-		t = t.Funcs(islandFuncs(fo.islandAssets))
+		give(islandFuncs(fo.islandAssets))
 	}
 	pure, ctxNames := fo.names()
 	if fo.funcs["render"] == nil && !ctxNames["render"] {
 		ctxNames["render"], set.ownRender = true, true // see renderBlock
-		t = t.Funcs(template.FuncMap{"render": func(string, any) (template.HTML, error) { return "", nil }})
+		give(template.FuncMap{"render": func(string, any) (template.HTML, error) { return "", nil }})
 	}
-	t = t.Funcs(fo.pure)
+	give(fo.pure)
 	if fo.context != nil {
-		t = t.Funcs(fo.context(context.Background()))
+		give(fo.context(context.Background()))
 	}
-	t = t.Funcs(fo.funcs).Funcs(goSyntaxFuncs).Funcs(helperFuncs())
+	give(fo.funcs, goSyntaxFuncs, helperFuncs())
 	// The function names, for Go syntax to tell a call from a field.
 	goFuncs := map[string]bool{"dump": true}
 	for _, m := range []map[string]any{builtinFuncs, skipFuncs, partialFuncs, set.funcs(), fo.pure, fo.funcs, goSyntaxFuncs} {
@@ -686,7 +695,7 @@ func loadTemplates(fsys fs.FS, tracking, vite bool, fo funcOptions) (*template.T
 	passContext(t, ctxNames)
 	set.needs = passRender(t)
 	passCalls(t)
-	cx, err := prepare(t, tracking, pure, comps)
+	cx, err := prepare(t, tracking, pure, comps, called)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("live: %w", err)
 	}
@@ -2210,67 +2219,79 @@ func distance(a, b string) int {
 
 // funcs are the component runtime: xnew builds a component for one use.
 // renderAttrs renders the caller's fallthrough attributes over the
-// component's defaults: class is appended to, the rest replace. A true
-// value is a bare attribute; false and nil leave it out.
-func renderAttrs(data map[string]any, defaults []any) (template.HTMLAttr, error) {
+// component's defaults, name and value pairs: class is appended to, the
+// rest replace. A true value is a bare attribute; false and nil leave it
+// out.
+func renderAttrs(caller []attrKV, defaults []any) (template.HTMLAttr, error) {
 	if len(defaults)%2 != 0 {
 		return "", fmt.Errorf("live: attrs takes name, value pairs")
 	}
-	vals := map[string]any{}
-	own := map[string]bool{}
-	var order []string
+	var few [12]attrKV
+	all := few[:0]
+	set := func(name string, v any) *attrKV {
+		for i := range all {
+			if all[i].name == name {
+				return &all[i]
+			}
+		}
+		all = append(all, attrKV{name, v})
+		return nil
+	}
+	var own []string
 	for i := 0; i < len(defaults); i += 2 {
 		k, ok := defaults[i].(string)
 		if !ok {
 			return "", fmt.Errorf("live: attrs: name %v is not a string", defaults[i])
 		}
 		if name, ok := strings.CutPrefix(k, "$own:"); ok {
-			own[name] = true
+			own = append(own, name)
 			continue
 		}
-		if _, seen := vals[k]; !seen {
-			order = append(order, k)
+		if had := set(k, defaults[i+1]); had != nil {
+			had.value = defaults[i+1]
 		}
-		vals[k] = defaults[i+1]
 	}
-	caller, _ := data["$attrs"].(map[string]any)
-	callerOrder, _ := data["$order"].([]string)
-	for _, k := range callerOrder {
-		if own[k] {
+	for _, a := range caller {
+		if slices.Contains(own, a.name) {
 			continue // the element's own value is dynamic: it wins
 		}
-		v := caller[k]
-		if _, seen := vals[k]; !seen {
-			order = append(order, k)
-			vals[k] = v
-			continue
+		had := set(a.name, a.value)
+		switch {
+		case had == nil:
+		case a.name == "class":
+			had.value = strings.TrimSpace(fmt.Sprint(had.value) + " " + fmt.Sprint(a.value))
+		default:
+			had.value = a.value
 		}
-		if k == "class" {
-			vals[k] = strings.TrimSpace(fmt.Sprint(vals[k]) + " " + fmt.Sprint(v))
-			continue
-		}
-		vals[k] = v
 	}
 	var sb strings.Builder
-	for _, k := range order {
-		if !validAttrName(k) {
-			return "", fmt.Errorf("live: attrs: %q is not an attribute name", k)
+	for _, a := range all {
+		if !validAttrName(a.name) {
+			return "", fmt.Errorf("live: attrs: %q is not an attribute name", a.name)
 		}
-		switch v := vals[k].(type) {
+		switch v := a.value.(type) {
 		case nil:
 		case bool:
 			if v {
-				sb.WriteString(" " + k)
+				sb.WriteByte(' ')
+				sb.WriteString(a.name)
 			}
 		default:
-			text := fmt.Sprint(v)
-			switch lk := strings.ToLower(k); {
+			text, ok := v.(string)
+			if !ok {
+				text = fmt.Sprint(v)
+			}
+			switch lk := strings.ToLower(a.name); {
 			case urlAttrs[lk] && !safeURL(text):
 				text = "#ZgotmplZ" // as html/template writes an unsafe URL
 			case lk == "srcdoc":
 				return "", fmt.Errorf("live: attrs: srcdoc is HTML, which a component doesn't take as an attribute")
 			}
-			sb.WriteString(" " + k + `="` + template.HTMLEscapeString(text) + `"`)
+			sb.WriteByte(' ')
+			sb.WriteString(a.name)
+			sb.WriteString(`="`)
+			sb.WriteString(template.HTMLEscapeString(text))
+			sb.WriteByte('"')
 		}
 	}
 	return template.HTMLAttr(strings.TrimPrefix(sb.String(), " ")), nil
