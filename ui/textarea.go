@@ -13,6 +13,7 @@ import (
 //	<Textarea label="Note" name="note" rows="4" max-length="500" help="The customer sees this." />
 type Textarea struct {
 	live.Component
+	live.Pure
 	Label       string
 	Name        string
 	Value       string

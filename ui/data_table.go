@@ -143,6 +143,7 @@ type tableRows interface {
 // the "Showing a–b of N" line.
 type DataTable struct {
 	live.LiveComponent
+	live.Pure
 	Columns []Column
 	// Rows is a slice the table draws itself, a row each, with its
 	// columns' cells. Without it the owner draws the rows as children.

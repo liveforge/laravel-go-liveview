@@ -14,6 +14,7 @@ import live "github.com/liveforge/laravel-go-liveview"
 //	</form>
 type Input struct {
 	live.Component
+	live.Pure
 	Label       string
 	Name        string
 	Type        InputType `default:"text"`

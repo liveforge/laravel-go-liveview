@@ -3305,6 +3305,26 @@ These are measured on a 1,000-row table where one cell changes.
   live component) isn't drawn again while those fields and its
   attributes hold what the browser last got. Its own events still draw
   it as usual.
+- **`live.Pure`.** A component whose methods read only its fields and
+  their arguments can say so by embedding `live.Pure`. It is then held
+  like the ones above, even when its template calls its methods and it
+  takes `live.Slot[T]` columns, as a table does. What the columns read of
+  the page is checked before each draw: its fields, what its methods
+  answer, and context functions such as `can`. A click elsewhere on the
+  page then leaves a table of 50 rows alone (0.13 ms instead of 8.5 ms).
+  The `ui` kit's `DataTable` is one.
+
+  ```go
+  type DataTable struct {
+  	live.LiveComponent
+  	live.Pure
+  	Rows any
+  }
+  ```
+
+  A method that reads something else (the clock, a package variable, the
+  database) would keep showing its old answer, so leave `live.Pure` out
+  there. Tests fail when a page has such a method and its answer changes.
 - **What always runs.** `Engine.Untracked()` lists the parts that can't
   be skipped, each as `file:line:col: why`, such as `draws <RowMenu>,
   which has an Init hook` or `calls icon, which isn't pure`, and the live

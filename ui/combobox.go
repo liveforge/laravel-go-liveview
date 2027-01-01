@@ -28,6 +28,7 @@ type Option struct {
 //	<Combobox label="District" name="district" url="/regions/{region}/districts" fetch="once" />
 type Combobox struct {
 	live.Component
+	live.Pure
 	Label   string
 	Name    string
 	Value   string   `json:"value"`

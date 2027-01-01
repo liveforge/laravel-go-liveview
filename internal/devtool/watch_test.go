@@ -47,3 +47,43 @@ type Other struct{ ID int }
 		t.Errorf("a Watch hid the misspelled field: %s", d)
 	}
 }
+
+// live.Pure is a promise, not a type the component is made from.
+func TestPureIsNoPropAndNoBase(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "components")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module app\n"), 0o644)
+	p := filepath.Join(dir, "table.go")
+	os.WriteFile(p, []byte(`package components
+
+import live "github.com/liveforge/laravel-go-liveview"
+
+type Table struct {
+	live.Pure
+	live.LiveComponent
+	Title string
+}
+
+type Plain struct {
+	live.Pure
+	Title string
+}
+`), 0o644)
+	cs := fileComponents(p)
+	if len(cs) != 1 || cs[0].base != "" || len(cs[0].Props) != 1 || !cs[0].Live {
+		t.Fatalf("components %+v", cs)
+	}
+
+	lsp := start(t, root)
+	uri := pathURI(filepath.Join(dir, "table.html"))
+	var notes []map[string]any
+	lsp.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": "html", "version": 1, "text": "<p>{{ Titel }}</p>\n<p>{{ "}})
+	res := string(lsp.call("textDocument/completion", map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{1, 6}}, &notes))
+	if !strings.Contains(res, `"label":"Title"`) || strings.Contains(res, `"label":"Pure"`) {
+		t.Errorf("completion: %s", res)
+	}
+	if d := fmt.Sprint(notes); !strings.Contains(d, "Titel (did you mean Title?)") {
+		t.Errorf("live.Pure hid the misspelled field: %s", d)
+	}
+}

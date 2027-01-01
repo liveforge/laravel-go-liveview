@@ -89,7 +89,7 @@ func (rd *reader) template(n *parse.TemplateNode, dot bool) {
 				rd.node(c, dot)
 			}
 			for _, name := range names {
-				reads, why := rd.cx.slotReads(name)
+				reads, why := rd.cx.slotReads(name, rd.logged)
 				if why != "" {
 					rd.fail("draws <" + ct.typ.Name() + "> with a slot that " + why)
 					return
@@ -214,9 +214,10 @@ func (cx *trackCtx) checkComponent(tag string) string {
 	if _, ok := reflect.PointerTo(ct.typ).MethodByName("Mount"); ok {
 		return "has a Mount hook"
 	}
+	pure := isPure(ct.typ)
 	for i := 0; i < ct.typ.NumField(); i++ {
 		f := ct.typ.Field(i)
-		if f.Anonymous && f.Type == componentT {
+		if f.Anonymous && (f.Type == componentT || f.Type == pureT) {
 			continue
 		}
 		if !f.IsExported() || injectedField(f) || f.Tag.Get("live") == "-" {
@@ -237,7 +238,7 @@ func (cx *trackCtx) checkComponent(tag string) string {
 			continue
 		}
 		name := r.path[0]
-		if _, ok := ct.typ.FieldByName(name); !ok && !componentMethods[name] {
+		if _, ok := ct.typ.FieldByName(name); !ok && !componentMethods[name] && !pure {
 			return "calls its method " + name
 		}
 	}
@@ -254,18 +255,24 @@ type slotRead struct {
 // slotReads is what the slot template name reads of its caller: a
 // slot's body is {{$lvd := lvArg $}}{{range slotDot $}}…{{end}}, run
 // with the caller's $ and dot. why is "" when it can be tracked.
-func (cx *trackCtx) slotReads(name string) ([]slotRead, string) {
+func (cx *trackCtx) slotReads(name string, logged bool) ([]slotRead, string) {
 	root := cx.orig[name]
 	if root == nil {
 		return nil, "isn't there"
 	}
+	rd := &reader{declared: map[string]bool{}, ok: true, pure: cx.pure, cx: cx, lvd: true, logged: logged}
 	var body *parse.ListNode
 	for _, n := range root.Nodes {
 		switch n := n.(type) {
 		case *parse.TextNode:
 			continue
 		case *parse.ActionNode:
-			if isDeclArg(n) || isSlotVar(n) {
+			if isDeclArg(n) {
+				continue
+			}
+			if isSlotVar(n) {
+				// A variable of its caller, which the call passes: read there.
+				rd.declared[n.Pipe.Decl[0].Ident[0]] = true
 				continue
 			}
 		case *parse.RangeNode:
@@ -279,7 +286,6 @@ func (cx *trackCtx) slotReads(name string) ([]slotRead, string) {
 	if body == nil {
 		return nil, ""
 	}
-	rd := &reader{declared: map[string]bool{}, ok: true, pure: cx.pure, cx: cx}
 	rd.node(body, true)
 	if !rd.ok {
 		return nil, rd.why

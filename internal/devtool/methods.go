@@ -145,7 +145,7 @@ func typesIndex(root string) map[string]*typeInfo {
 					qt.File, qt.Line, qt.Col = p, pos.Line, pos.Column
 					for _, fl := range st.Fields.List {
 						typ := types.ExprString(fl.Type)
-						if strings.HasPrefix(typ, "live.Watch[") {
+						if strings.HasPrefix(typ, "live.Watch[") || typ == "live.Pure" {
 							continue // nothing a template reads
 						}
 						if len(fl.Names) == 0 {

@@ -11,6 +11,7 @@ import live "github.com/liveforge/laravel-go-liveview"
 //	<Checkbox name="notify" label="Email me" description="About new products in my size." checked />
 type Checkbox struct {
 	live.Component
+	live.Pure
 	Label       string
 	Description string
 	Name        string
@@ -40,6 +41,7 @@ func (c *Checkbox) Message(formError string) string {
 //	<Switch name="alerts" label="Stock alerts" description="A message when an item is back." checked />
 type Switch struct {
 	live.Component
+	live.Pure
 	Label       string
 	Description string
 	Name        string

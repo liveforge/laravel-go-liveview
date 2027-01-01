@@ -29,6 +29,7 @@ type renderPass struct {
 	owners   []any
 	around   string           // the live component whose slots are being drawn
 	occ      map[occKey]int   // per instance and tracked part, how often it ran
+	log      *drawLog         // the calls of the Pure component being drawn
 	ctxFns   template.FuncMap // Config.ContextFuncs for ctx, made on first use
 	ahead    *Session         // an early drawing for this session's browser, with s nil: see ahead.go
 }
@@ -68,6 +69,7 @@ type frame struct {
 	// hash is holdHash's, when hashed.
 	hash   uint64
 	hashed bool
+	pure   bool // hash is pureHash's
 	// from is the ref a form's props come from, in an early drawing, and
 	// skip leaves its place empty.
 	from string
@@ -136,10 +138,15 @@ func (s *templateSet) funcs() template.FuncMap {
 			if err != nil {
 				return nil, err
 			}
-			return callFunc(name, fn, args)
+			out, err := callFunc(name, fn, args)
+			if f, ferr := frameOf(root); ferr == nil && err == nil {
+				f.r.log.note(false, name, args, out)
+			}
+			return out, err
 		},
 		// lvDefer reads a deferred method (see passDefer).
-		"lvDefer": s.lvDefer,
+		"lvDefer":  s.lvDefer,
+		"lvMethod": lvMethod,
 		// lvState reads a State's value (see passState); lvShown is
 		// whether a component with a show State is drawn.
 		"lvState": lvState,
@@ -283,8 +290,23 @@ func (s *templateSet) funcs() template.FuncMap {
 				return aheadHole, nil
 			}
 			var buf bytes.Buffer
-			if err := executeTo(s.t, &buf, "x-"+tag+":live", root); err != nil {
+			around := f.r.log
+			if f.r.log = nil; f.pure {
+				f.r.log = &drawLog{}
+			}
+			err = executeTo(s.t, &buf, "x-"+tag+":live", root)
+			log := f.r.log
+			if f.r.log = around; around != nil {
+				around.bad = true // another one inside it
+			}
+			if err != nil {
 				return "", err
+			}
+			if f.pure && f.r.s != nil {
+				f.r.s.comps[f.path].log = log
+				if sum, ok := log.sum(f.hash); ok {
+					f.r.s.sh.pending[f.cid] = sum
+				}
 			}
 			if f.from != "" {
 				return template.HTML(fromRef(buf.String(), f.from, s.comps[tag].shown)), nil
@@ -456,6 +478,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 	defer func() { r.around = around }()
 	var passed []string
 	var lazy map[string]pendingSlot
+	var slots []slotEntry // of its Slot[T] fields
 	on := map[string]string{}
 	for i := 0; i+1 < len(kv); i += 2 {
 		k := kv[i].(string)
@@ -495,6 +518,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 				if err := s.setArgSlot(sv, ct.argSlots[strings.TrimPrefix(k, "$aslots:")], e, r, root, dot, inLive); err != nil {
 					return nil, err
 				}
+				slots = append(slots, e)
 			}
 		case strings.HasPrefix(k, "$aslot:"):
 			e, ok := val.(slotEntry)
@@ -505,6 +529,7 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			if err := s.setArgSlot(sv, ct.argSlots[strings.TrimPrefix(k, "$aslot:")], e, r, root, dot, inLive); err != nil {
 				return nil, err
 			}
+			slots = append(slots, e)
 		case strings.HasPrefix(k, "$extra:"):
 			name := strings.TrimPrefix(k, "$extra:")
 			val = comp.addExtra(name, val)
@@ -636,6 +661,17 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 			sh := r.s.sh
 			old, kept := sh.held[cid]
 			fr.held = fr.hashed && !mounted && r.s.track && sh.trees[cid] != nil && kept && old == fr.hash
+		} else if s.holdPure[tag] {
+			if fr.hash, fr.pure = s.pureHash(ct, sv, comp, slots, root, dot); fr.pure {
+				sh := r.s.sh
+				if old, kept := sh.held[cid]; kept && !mounted && r.s.track && sh.trees[cid] != nil {
+					now, ok := s.again(entry.log, root, fr.hash)
+					fr.held = ok && old == now
+					if fr.held {
+						sh.pending[cid] = now
+					}
+				}
+			}
 		}
 	}
 	r.enterAs(v.Interface(), fr)
@@ -679,7 +715,8 @@ type liveEntry struct {
 	load     Async[reflect.Value]
 	loadHook string
 
-	fieldsAt uint64 // the last change its fields are sure to have seen
+	log      *drawLog // the last draw's calls, for a Pure component
+	fieldsAt uint64   // the last change its fields are sure to have seen
 }
 
 // propValues is what the parent passed: a live component's other
