@@ -3282,6 +3282,11 @@ These are measured on a 1,000-row table where one cell changes.
   referred to by id, or patched by tokens when they change a little. Each
   live component has its own tree, so an event in one sends nothing for
   the others.
+- **Compiled templates.** The first time a template is drawn it is turned
+  into Go functions, which draw it about 2.5 times as fast as
+  `html/template` does. What it writes, and its errors, are the same.
+  Nothing has to be built or generated. `LIVE_COMPILE=0` has
+  `html/template` draw everything, to compare.
 - **Keys.** Give list items an `id` (or `key`) on their first element. A
   reordered list then moves its items instead of sending them again.
 - **Memory.** The server keeps no rendered HTML. What the browser holds is

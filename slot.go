@@ -1,7 +1,6 @@
 package live
 
 import (
-	"bytes"
 	"fmt"
 	"html/template"
 	"reflect"
@@ -214,15 +213,14 @@ func (s *templateSet) setArgSlot(sv reflect.Value, as *argSlot, e slotEntry, r *
 		dot = sc
 	}
 	fn := func(v any) (template.HTML, error) {
-		var buf bytes.Buffer
 		r.dots = append(r.dots, dot)
 		r.slotArgs = append(r.slotArgs, v)
 		r.slotLive = append(r.slotLive, live)
-		err := executeTo(s.t, &buf, e.tmpl, root)
+		html, err := draw(s.t, e.tmpl, root)
 		r.dots = r.dots[:len(r.dots)-1]
 		r.slotArgs = r.slotArgs[:len(r.slotArgs)-1]
 		r.slotLive = r.slotLive[:len(r.slotLive)-1]
-		return template.HTML(buf.String()), err
+		return template.HTML(html), err
 	}
 	f := sv.Field(as.index)
 	if !as.repeated {

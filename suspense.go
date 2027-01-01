@@ -1,7 +1,6 @@
 package live
 
 import (
-	"bytes"
 	"fmt"
 	"log"
 	"reflect"
@@ -108,13 +107,12 @@ func (s *templateSet) suspend(f *frame, root, dot any, kv []any) (any, error) {
 		if name == "" {
 			return "", nil
 		}
-		var buf bytes.Buffer
 		r.dots = append(r.dots, dot)
 		r.slotLive = append(r.slotLive, len(r.slotLive) > 0 && r.slotLive[len(r.slotLive)-1])
-		err := executeTo(s.t, &buf, name, root)
+		html, err := draw(s.t, name, root)
 		r.dots = r.dots[:len(r.dots)-1]
 		r.slotLive = r.slotLive[:len(r.slotLive)-1]
-		return Node(buf.String()), err
+		return Node(html), err
 	}
 	sp := &suspense{}
 	var err error

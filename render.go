@@ -1,7 +1,6 @@
 package live
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"hash/maphash"
@@ -118,11 +117,7 @@ func (e *Engine) execute(t *template.Template, r *renderPass, name string, root 
 	adoptStates(r.s, reflect.ValueOf(root), path, cid)
 	r.enter(root, path, cid)
 	defer r.done()
-	var buf bytes.Buffer
-	if err := executeTo(t, &buf, name, root); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
+	return draw(t, name, root)
 }
 
 func (s *templateSet) funcs() template.FuncMap {
@@ -235,8 +230,8 @@ func (s *templateSet) funcs() template.FuncMap {
 				return nil, err
 			}
 			ct := s.comps[tag]
-			var buf bytes.Buffer
-			if err := executeTo(s.t, &buf, "x-"+tag+":own", root); err != nil {
+			own, err := draw(s.t, "x-"+tag+":own", root)
+			if err != nil {
 				return nil, err
 			}
 			rv := reflect.ValueOf(root).Elem()
@@ -251,7 +246,7 @@ func (s *templateSet) funcs() template.FuncMap {
 					}
 				}
 			}
-			bv.Field(ct.base.slots[""]).SetString(buf.String())
+			bv.Field(ct.base.slots[""]).SetString(own)
 			b := bv.Addr().Interface()
 			f.r.enter(b, f.path, f.cid)
 			return b, nil
@@ -289,12 +284,11 @@ func (s *templateSet) funcs() template.FuncMap {
 			if f.skip {
 				return aheadHole, nil
 			}
-			var buf bytes.Buffer
 			around := f.r.log
 			if f.r.log = nil; f.pure {
 				f.r.log = &drawLog{}
 			}
-			err = executeTo(s.t, &buf, "x-"+tag+":live", root)
+			html, err := draw(s.t, "x-"+tag+":live", root)
 			log := f.r.log
 			if f.r.log = around; around != nil {
 				around.bad = true // another one inside it
@@ -309,12 +303,12 @@ func (s *templateSet) funcs() template.FuncMap {
 				}
 			}
 			if f.from != "" {
-				return template.HTML(fromRef(buf.String(), f.from, s.comps[tag].shown)), nil
+				return template.HTML(fromRef(html, f.from, s.comps[tag].shown)), nil
 			}
 			if f.r.s != nil {
-				return template.HTML(f.r.s.comps[f.path].loadedBody(buf.String())), nil
+				return template.HTML(f.r.s.comps[f.path].loadedBody(html)), nil
 			}
-			return template.HTML(buf.String()), nil
+			return template.HTML(html), nil
 		},
 		"lvE": func() template.HTML { return template.HTML(mInstEnd) },
 	}
@@ -479,7 +473,10 @@ func (s *templateSet) xnew(root, dot any, tag, site string, kv ...any) (any, err
 	var passed []string
 	var lazy map[string]pendingSlot
 	var slots []slotEntry // of its Slot[T] fields
-	on := map[string]string{}
+	var on map[string]string
+	if entry != nil {
+		on = map[string]string{}
+	}
 	for i := 0; i+1 < len(kv); i += 2 {
 		k := kv[i].(string)
 		val := kv[i+1]

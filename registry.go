@@ -64,20 +64,14 @@ type attrKV struct {
 // LiveAttrs renders the caller's extra attributes merged over the
 // element's own; templates get it from the compiler, not by hand.
 func (c *Component) LiveAttrs(own ...any) (template.HTMLAttr, error) {
-	var callerOrder []string
-	caller := map[string]any{}
+	var caller []attrKV
 	if c != nil {
-		for _, a := range c.extra {
-			if _, seen := caller[a.name]; !seen {
-				callerOrder = append(callerOrder, a.name)
-			}
-			caller[a.name] = a.value
-		}
+		caller = c.extra
 	}
 	if c != nil && c.cid != "" {
 		own = append(append([]any{"data-lv-c", c.cid}, c.load.attrs(c.cid)...), own...)
 	}
-	a, err := renderAttrs(map[string]any{"$attrs": caller, "$order": callerOrder}, own)
+	a, err := renderAttrs(caller, own)
 	if a != "" {
 		a = " " + a // the compiler writes <tag{{$.LiveAttrs}}>
 	}
