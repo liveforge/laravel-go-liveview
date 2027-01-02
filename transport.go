@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -210,7 +211,13 @@ func (s *Session) handle(ctx context.Context, m clientMsg) []serverMsg {
 		hidden, _ := m.Args["hidden"].(bool)
 		s.setHidden(hidden)
 	case "event":
-		return []serverMsg{{T: "ok", Ref: m.Ref, Patch: s.ComponentEvent(ctx, m.C, m.Name, m.Args)}}
+		p := s.ComponentEvent(ctx, m.C, m.Name, m.Args)
+		to := s.takeMove(m.At, &p)
+		msgs := []serverMsg{{T: "ok", Ref: m.Ref, Patch: p}}
+		if to != "" {
+			msgs = append(msgs, serverMsg{T: "ok", Patch: s.patchTo(ctx, to)})
+		}
+		return msgs
 	case "patch":
 		return []serverMsg{{T: "ok", Ref: m.Ref, Patch: s.patchTo(ctx, m.URL)}}
 	}
@@ -353,6 +360,43 @@ func (e *Engine) servePoll(w http.ResponseWriter, r *http.Request) {
 		case <-s.outSig:
 		}
 	}
+}
+
+// takeMove takes out of an event's patch the command that moves the page
+// to another address of its own, and returns the address: the server then
+// sends the page there at once, where the browser would ask for it in a
+// second round trip. It returns "" when the browser has to go itself: it
+// isn't at the page's own path (at), the address is another page's or has
+// a hash, or the handler sends it elsewhere too.
+func (s *Session) takeMove(at string, p *Patch) string {
+	if at == "" || p.Error != "" || p.Page != "" {
+		return ""
+	}
+	move := -1
+	for i, c := range p.JS {
+		if !navOps[c.Op] {
+			continue
+		}
+		if move >= 0 || c.Op != "patch" || c.Target != "" {
+			return ""
+		}
+		move = i
+	}
+	if move < 0 {
+		return ""
+	}
+	to, _ := p.JS[move].Arg.(string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.req == nil || s.req.URL.EscapedPath() != at {
+		return ""
+	}
+	u, err := url.Parse(to)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Fragment != "" || s.req.URL.ResolveReference(u).EscapedPath() != at {
+		return ""
+	}
+	p.JS = slices.Delete(slices.Clone(p.JS), move, move+1)
+	return to
 }
 
 // patchTo moves the page to u, an address of the same route: the page
