@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,8 +72,11 @@ type unit struct {
 	dir, pkg string
 	test     bool
 	types    []string
-	html     bool   // its folder's templates are registered here (live.Files)
-	public   string // public/'s embed.FS variable, registered here (live.Public)
+	html     bool // its folder's templates are registered here (live.Files)
+	// scripts are the files of its folder that the module's templates
+	// import, embedded with the templates.
+	scripts []string
+	public  string // public/'s embed.FS variable, registered here (live.Public)
 	// sends are the type names the module's live.Send calls send, when
 	// the scan read every one (live.Sends): nil when it couldn't.
 	sends []string
@@ -98,6 +102,7 @@ func (o *overlay) refresh() (bool, error) {
 		}
 	}
 	modPath := modulePath(o.root)
+	embedImports(units)
 	for i := range units {
 		u := &units[i]
 		if !u.html || modPath == "" {
@@ -195,7 +200,9 @@ func source(u unit, inTree bool) []byte {
 	}
 	if u.html {
 		fmt.Fprintf(&b, "%s%s\n\npackage %s\n\nimport (\n\t\"embed\"\n\n\t_live %q\n%s)\n\n", generatedHeader, where, u.pkg, livePath, imports.String())
-		embeds := strings.Join(append([]string{"*.html"}, setupScripts(u.dir)...), " ")
+		scripts := append(setupScripts(u.dir), u.scripts...)
+		slices.Sort(scripts)
+		embeds := strings.Join(append([]string{"*.html"}, slices.Compact(scripts)...), " ")
 		fmt.Fprintf(&b, "// The templates beside this package's components.\n//\n//go:embed %s\nvar _liveFiles embed.FS\n\nvar (\n\t_ = _live.Files(_liveFiles)\n", embeds)
 	} else {
 		fmt.Fprintf(&b, "%s%s\n\npackage %s\n\nimport _live %q\n\nvar (\n", generatedHeader, where, u.pkg, livePath)
@@ -576,6 +583,60 @@ func setupScripts(dir string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+var (
+	scriptBlock = regexp.MustCompile(`(?s)<script\b[^>]*>(.*?)</script>`)
+	// scriptImport is the engine's importSpec: the relative imports it
+	// serves itself, and so reads from the templates.
+	scriptImport = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}/[^"'\s]+\.m?js)["']`)
+)
+
+// embedImports gives each unit the scripts of its folder that a template
+// of any unit imports, itself or through another script. A file goes with
+// its own folder's templates: //go:embed can't reach into another's.
+func embedImports(units []unit) {
+	owner := map[string]*unit{}
+	for i := range units {
+		if units[i].html {
+			owner[units[i].dir] = &units[i]
+		}
+	}
+	seen := map[string]bool{}
+	var follow func(dir, src string)
+	follow = func(dir, src string) {
+		for _, m := range scriptImport.FindAllStringSubmatch(src, -1) {
+			file := filepath.Join(dir, filepath.FromSlash(m[1]))
+			u := owner[filepath.Dir(file)]
+			if u == nil || seen[file] {
+				continue
+			}
+			seen[file] = true
+			b, err := os.ReadFile(file)
+			if err != nil {
+				continue // the engine names the missing file
+			}
+			u.scripts = append(u.scripts, filepath.Base(file))
+			follow(filepath.Dir(file), string(b))
+		}
+	}
+	for dir := range owner {
+		for _, name := range setupScripts(dir) {
+			if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+				follow(dir, string(b))
+			}
+		}
+		pages, _ := filepath.Glob(filepath.Join(dir, "*.html"))
+		for _, page := range pages {
+			b, err := os.ReadFile(page)
+			if err != nil {
+				continue
+			}
+			for _, m := range scriptBlock.FindAllStringSubmatch(string(b), -1) {
+				follow(dir, m[1])
+			}
+		}
+	}
 }
 
 // hasHTML reports whether dir holds a template.
