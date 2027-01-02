@@ -1616,7 +1616,7 @@ A page's `<script setup>` may hold browser state and functions, as Vue's: the pa
 - Refs are deep (`items.value.push(x)` is seen); `v-model` on a number input gives a number. `watch`, `watchEffect`, `onMount` and `nextTick` are in scope.
 - **In the editor**, `live lsp` completes and describes the script's scope (`ref`, `computed`, `watch`…), the page's Go handlers and fields, the script's own names, `ctx`'s members in a function the template calls, and a ref's `.value`; it reports a `ctx` member that doesn't exist. **In tests**, `livetest`'s `SetRef` and `Ref` stand for the browser (see [Testing live pages](#testing-live-pages)).
 - **A page beside its Go files** (a struct embedding `live.LiveComponent`, as `live new page` writes) has a page script when its setup declares a `ref` or `computed`, or a function a lowercase `@event` calls; it is then read as a page only, not as a component tag too. A setup of imports, or of component code (`el`, `props`), stays a component's.
-- A layout's setup, and a page's that defines templates, still hold only imports. Under `Config.Vite` the page scripts are still served by the engine, so they import `.js` files by relative path, not npm packages.
+- A layout's setup, and a page's that defines templates, still hold only imports. Under `Config.Vite` the page scripts are still served by the engine, so they import `.js` files by relative path, not npm packages. A file they import sits in a folder of templates, its own page's or another's (`../../components/form_dialog.js`), and a build embeds it with them.
 
 **Security.** The browser is untrusted, as for any event:
 

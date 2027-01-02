@@ -150,7 +150,7 @@ func templateFS(root fs.FS, dev bool) (fs.FS, []*pkgFiles) {
 }
 
 // htmlOnly is a folder's .html files and the scripts beside them, as the
-// generated //go:embed (*.html and each <script setup src>) sees it.
+// generated //go:embed (*.html and the scripts they import) sees it.
 type htmlOnly struct{ fs.FS }
 
 func served(name string) bool {
