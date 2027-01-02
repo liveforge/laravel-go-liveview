@@ -102,6 +102,9 @@
     const eager = () => !joined && !joinedOnce && conn === post;
     const send = (msg) => {
       msg.ref = ++ref;
+      // Where the page is, for a handler that moves it: the server then
+      // answers with the page there (see moved).
+      if (msg.t === "event" && root === roots.find((r) => r.isConnected)) msg.at = new URL(here).pathname;
       if (msg.c === "ahead") return msg.ref; // of a component the server hasn't drawn
       if ((joined || eager()) && conn && !switching) conn(msg);
       else queue.push(msg);
@@ -306,8 +309,12 @@
       const dismissed = dismissals.delete(msg.ref);
       const submitted = root.lvSubmits.get(msg.ref);
       root.lvSubmits.delete(msg.ref);
-      const how = root.lvPatches.get(msg.ref);
+      // moved: the page at the address its handler moved it to, which the
+      // server sends without being asked.
+      const moved = msg.url && !msg.ref;
+      const how = moved ? {} : root.lvPatches.get(msg.ref);
       root.lvPatches.delete(msg.ref);
+      if (moved) remember();
       // An intervening join or resync may already include this save.
       // Keep its feedback and commands without rolling back newer trees.
       if (msg.v && msg.v <= root.lvV && pendingPosts.has(msg.ref)) {

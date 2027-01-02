@@ -47,6 +47,7 @@ type clientMsg struct {
 	C    string         `json:"c,omitempty"` // the live component, "" for the page
 	Args map[string]any `json:"args,omitempty"`
 	URL  string         `json:"url,omitempty"` // a patch's new address
+	At   string         `json:"at,omitempty"`  // an event's page, by its path: the browser takes the page where a handler moves it in the same reply
 	K    string         `json:"k,omitempty"`   // the loaded page's own key: see reclaim
 	J    bool           `json:"j,omitempty"`   // sent without waiting for the join's reply: it joins, if the join hasn't come
 }
@@ -311,7 +312,17 @@ func (e *Engine) serveSocket(w http.ResponseWriter, r *http.Request) {
 			p = s.ComponentEvent(evCtx, m.C, m.Name, m.Args)
 		}
 		cancel()
+		to := s.takeMove(m.At, &p)
 		if err := wsjson.Write(ctx, c, serverMsg{T: "ok", Ref: m.Ref, Patch: p}); err != nil {
+			return
+		}
+		if to == "" {
+			continue
+		}
+		evCtx, cancel = context.WithTimeout(withBase(ctx, nil, r), 30*time.Second)
+		p = s.patchTo(evCtx, to)
+		cancel()
+		if err := wsjson.Write(ctx, c, serverMsg{T: "ok", Patch: p}); err != nil {
 			return
 		}
 	}

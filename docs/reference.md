@@ -2775,6 +2775,9 @@ func (p *Orders) Orders(r *web.Request) (ui.Rows[models.Order], error) {
   `@query`: search, sort and paging move the address (`q`, `sort`, `dir`,
   `page`, `per_page`), keeping its other parameters. Two tables on a page
   would share them, so give the second its rows with `@query`.
+- It takes one round trip: the reply to the click brings the page at its
+  new address. So does any handler that moves the page within its own path
+  with `live.PushPatch` or a redirect.
 - In a test, `page.Find("#next").Click().Follow()` goes where the click
   moved the address.
 
